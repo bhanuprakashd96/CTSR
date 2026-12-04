@@ -61,6 +61,22 @@ async def test_second_validation_failure_raises_malformed_output(
     assert e.value.role == "lead" and model.requests == 2
 
 
+@tool
+def broken_lookup() -> str:
+    """Look something up, badly."""
+    raise KeyError("missing-key")
+
+
+async def test_unrelated_key_error_from_a_tool_propagates_without_a_retry(
+    s: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    model = ScriptedChatModel(script=[tool_call("broken_lookup", {}), GOOD, GOOD])
+    runner = runner_with(s, monkeypatch, model)
+    with pytest.raises(KeyError, match="missing-key"):
+        await runner.run("lead", system="s", user="q", schema=Out, tools=[broken_lookup])
+    assert model.requests == 1
+
+
 async def test_prior_messages_precede_the_user_turn(
     s: Settings, monkeypatch: pytest.MonkeyPatch
 ) -> None:

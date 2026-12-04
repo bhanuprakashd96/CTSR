@@ -25,6 +25,13 @@ REVISION_PROMPT = (
 )
 
 
+class _NoStructuredResponse(Exception):
+    """The agent finished without producing a structured response."""
+
+
+_SCHEMA_FAILURES = (StructuredOutputError, ValidationError, _NoStructuredResponse)
+
+
 class MalformedModelOutput(Exception):
     """The model's output still failed schema validation after one revision."""
 
@@ -85,11 +92,11 @@ class LangChainAgentRunner:
         conversation: list[AnyMessage] = [*(messages or []), HumanMessage(user)]
         try:
             return await self._invoke(agent, conversation, schema)
-        except (StructuredOutputError, ValidationError, LookupError) as first:
+        except _SCHEMA_FAILURES as first:
             conversation.append(HumanMessage(REVISION_PROMPT.format(detail=first)))
             try:
                 return await self._invoke(agent, conversation, schema)
-            except (StructuredOutputError, ValidationError, LookupError) as second:
+            except _SCHEMA_FAILURES as second:
                 raise MalformedModelOutput(role, str(second)) from second
 
     @staticmethod
@@ -97,5 +104,5 @@ class LangChainAgentRunner:
         result = await agent.ainvoke({"messages": conversation})  # type: ignore[attr-defined]
         output = result.get("structured_response")
         if not isinstance(output, schema):
-            raise LookupError("no structured response was produced")
+            raise _NoStructuredResponse("no structured response was produced")
         return output
