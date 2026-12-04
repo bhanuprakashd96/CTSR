@@ -2,6 +2,7 @@ from typing import Any
 
 import pytest
 from langchain.agents.middleware import AgentMiddleware
+from langchain_core.messages import AIMessage
 from langchain_core.tools import BaseTool
 from langgraph.store.base import BaseStore
 from pydantic import BaseModel
@@ -205,6 +206,32 @@ async def test_model_calls_past_the_ceiling_raise(
         await run_agent(store, tools, [BudgetMiddleware(CallBudget(tight))], script)
 
 
+async def test_model_token_usage_is_priced_and_charged(
+    s: Settings, store: BaseStore, tools: list[BaseTool]
+) -> None:
+    budget = CallBudget(s)
+    usage = {"input_tokens": 1_000_000, "output_tokens": 100_000, "total_tokens": 1_100_000}
+    script = [AIMessage(content="done", usage_metadata=usage)]
+    rates = {"input": 2.0, "output": 10.0}
+    await run_agent(store, tools, [BudgetMiddleware(budget, "ciso", rates)], script)
+    summary = await budget.summary(store, "default", "t1", 1)
+    assert summary["usd"] == pytest.approx(3.0)
+    assert summary["by_role"]["ciso"]["calls"] == 1
+
+
+async def test_model_spend_past_the_limit_raises(
+    s: Settings, store: BaseStore, tools: list[BaseTool]
+) -> None:
+    capped = s.model_copy(
+        update={"resilience": s.resilience.model_copy(update={"run_spend_limit_usd": 1.0})}
+    )
+    usage = {"input_tokens": 1_000_000, "output_tokens": 0, "total_tokens": 1_000_000}
+    script = [AIMessage(content="done", usage_metadata=usage)]
+    mw: list[AgentMiddleware] = [BudgetMiddleware(CallBudget(capped), "ciso", {"input": 2.0})]
+    with pytest.raises(BudgetExceeded):
+        await run_agent(store, tools, mw, script)
+
+
 class Source:
     def official_hosts(self) -> frozenset[str]:
         return OFFICIAL
@@ -308,3 +335,20 @@ def test_canonical_url_lowercases_host_drops_fragment_and_tracking_params() -> N
     url = "https://Cloud.Google.com/run?utm_source=x&keep=1&gclid=z#top"
     assert canonical_url(url, STRIP) == "https://cloud.google.com/run?keep=1"
     assert canonical_url("https://cloud.google.com", STRIP) == "https://cloud.google.com/"
+
+
+async def test_vendor_host_is_allowed_and_ledgered_as_vendor(
+    s: Settings, store: BaseStore, tools: list[BaseTool], calls: Calls
+) -> None:
+    ctx = make_ctx(s, Source())
+    vendor_page = "https://docs.grafana.com/intro"
+    script = [
+        tool_call("fetch_official_page", {"url": vendor_page}, "c1"),
+        tool_call("fetch_official_page", {"url": "https://medium.com/p"}, "c2"),
+        DONE,
+    ]
+    mw = middleware_for("ciso", ctx, vendor_hosts=frozenset({"grafana.com"}))
+    messages = await run_agent(store, tools, mw, script)
+    assert [m.status for m in tool_messages(messages)] == ["success", "error"]
+    [entry] = await values(store, "evidence", "default", "p1")
+    assert (entry["url"], entry["tier"]) == (vendor_page, "vendor")

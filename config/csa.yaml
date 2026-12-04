@@ -38,6 +38,7 @@ resilience:
   tool_timeout_s: 30
   run_model_call_ceiling: 20000   # runaway guard only, not a per-run cap
   run_spend_limit_usd: ~
+  model_usd_per_mtok: {input: 1.25, output: 10.0}   # flat estimate used to price model usage
 
 cache:
   tool_ttl_s: {docs: 86400, price: 3600, model: 3600, community: 86400}

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -76,13 +76,28 @@ class ToolPolicyMiddleware(AgentMiddleware):
 
 
 class BudgetMiddleware(AgentMiddleware):
-    """Charges the run budget: one call per model request, and the `cost_usd` a paid tool
-    reports in its result artifact. Cached results are never charged again."""
+    """Charges the run budget: one call per model request, the model's token usage priced at
+    `usd_per_mtok` (`input`/`output`), and the `cost_usd` a paid tool reports in its result
+    artifact. Cached results are never charged again."""
 
-    def __init__(self, budget: CallBudget, role: str | None = None) -> None:
+    def __init__(
+        self,
+        budget: CallBudget,
+        role: str | None = None,
+        usd_per_mtok: Mapping[str, float] | None = None,
+    ) -> None:
         super().__init__()
         self._budget = budget
         self._role = role
+        self._usd_per_mtok = dict(usd_per_mtok or {})
+
+    def _model_usd(self, response: ModelResponse[Any]) -> float:
+        usd = 0.0
+        for message in response.result:
+            usage = getattr(message, "usage_metadata", None) or {}
+            for kind, field in (("input", "input_tokens"), ("output", "output_tokens")):
+                usd += usage.get(field, 0) * self._usd_per_mtok.get(kind, 0.0) / 1_000_000
+        return usd
 
     async def _charge(self, usd: float, calls: int) -> None:
         ident = run_identity()
@@ -102,7 +117,11 @@ class BudgetMiddleware(AgentMiddleware):
         handler: Callable[[ModelRequest[Any]], Awaitable[ModelResponse[Any]]],
     ) -> ModelResponse[Any]:
         await self._charge(0.0, 1)
-        return await handler(request)
+        response = await handler(request)
+        usd = self._model_usd(response)
+        if usd > 0:
+            await self._charge(usd, 0)
+        return response
 
     async def awrap_tool_call(
         self,

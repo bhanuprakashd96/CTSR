@@ -76,6 +76,7 @@ class Resilience(_Frozen):
     tool_timeout_s: float
     run_model_call_ceiling: int
     run_spend_limit_usd: float | None
+    model_usd_per_mtok: dict[str, float]
 
 
 class Cache(_Frozen):
