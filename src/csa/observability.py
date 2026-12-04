@@ -15,8 +15,9 @@ from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.tracers.langchain import LangChainTracer
 
 from csa.config import Settings
+from csa.deliverables.package import all_records
 from csa.graph.state import DesignState
-from csa.schemas.decision import UNVERIFIED, DecisionRecord, Evidence
+from csa.schemas.decision import UNVERIFIED, Evidence
 
 LANGSMITH_FLAG = "LANGSMITH_TRACING"
 EVIDENCE_TIERS = ("official", "vendor", "community")
@@ -88,13 +89,14 @@ def timed_stage(thread_id: str, stage: str, role: str | None = None) -> Iterator
     log_event("stage_end", thread_id=thread_id, stage=stage, role=role, latency_ms=latency)
 
 
-def _state_records(state: DesignState) -> list[DecisionRecord]:
-    records: list[DecisionRecord] = []
-    if design := state.get("design"):
-        records += design.records
-    if approach := state.get("approach_record"):
-        records.append(approach)
-    return [*records, *state.get("feasibility_records", [])]
+def _state_evidence(state: DesignState) -> list[Evidence]:
+    """All evidence of the run, from the same places the package's sources and notes read."""
+    design, cost = state.get("design"), state.get("cost")
+    return [
+        *(e for r in all_records(state) for e in r.evidence),
+        *(e for f in (design.failure_modes if design else []) for e in f.evidence),
+        *(cost.evidence if cost else []),
+    ]
 
 
 def run_summary(
@@ -108,12 +110,10 @@ def run_summary(
     counted apart); community evidence is also counted per verification outcome."""
     spend = spend or {}
     by_role: Mapping[str, Mapping[str, Any]] = spend.get("by_role", {})
-    evidence: list[Evidence] = [e for r in _state_records(state) for e in r.evidence]
+    evidence = _state_evidence(state)
     sourced = [e for e in evidence if e.source_url != UNVERIFIED]
     tiers: Counter[str] = Counter(e.tier for e in sourced)
-    outcomes: Counter[str] = Counter(
-        e.verification for e in sourced if e.tier == "community"
-    )
+    outcomes: Counter[str] = Counter(e.verification for e in sourced if e.tier == "community")
     return {
         "spend_usd": float(spend.get("usd", 0.0)),
         "model_calls": int(spend.get("calls", 0)),

@@ -11,7 +11,8 @@ from csa.config import Settings, load_settings
 from csa.graph.state import DesignState
 from csa.observability import log_event, run_summary, timed_stage, tracing_callbacks
 from csa.schemas.decision import UNVERIFIED, DecisionRecord, Evidence
-from csa.schemas.design import CloudDesign
+from csa.schemas.design import CloudDesign, CostEstimate
+from csa.schemas.failure import FailureCategory, FailureMode
 
 LANGFUSE_ENV = {
     "LANGFUSE_PUBLIC_KEY": "pk-test",
@@ -126,6 +127,39 @@ def test_run_summary_counts_evidence_and_unverified() -> None:
         "community_unverified": 1,
         "conflicts_official": 1,
     }
+
+
+def failure_mode(evidence: list[Evidence]) -> FailureMode:
+    return FailureMode(
+        id="FM-1", requirement_ids=["REQ-1"], target="a", target_kind="component",
+        category=FailureCategory.dependency_outage, trigger="t", likelihood="low",
+        blast_radius="b", detection="d", mitigation="m", recovery="r", test="x",
+        evidence=evidence,
+    )  # fmt: skip
+
+
+def test_run_summary_counts_failure_mode_and_cost_evidence() -> None:
+    state: DesignState = {
+        "design": CloudDesign(
+            cloud="gcp",
+            records=[record("a", [ev()])],
+            failure_modes=[failure_mode([ev("vendor"), ev(url=UNVERIFIED)])],
+        ),
+        "cost": CostEstimate(
+            list_price_monthly_usd={"expected": 1.0},
+            by_record={},
+            evidence=[ev("community"), ev(url=UNVERIFIED)],
+        ),
+    }
+    got = run_summary(state)
+    assert got["evidence_by_tier"] == {"official": 1, "vendor": 1, "community": 1}
+    assert got["unverified_count"] == 2
+    assert got["community_verification"]["verified"] == 1
+
+
+def test_run_summary_counts_approach_record() -> None:
+    got = run_summary({"approach_record": record("ap", [ev("vendor")])})
+    assert got["evidence_by_tier"]["vendor"] == 1
 
 
 def test_run_summary_spend_roles_and_durations() -> None:
