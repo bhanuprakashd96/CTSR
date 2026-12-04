@@ -1,0 +1,64 @@
+id: nist-csf-2
+name: NIST Cybersecurity Framework 2.0
+version: '2.0'
+pack_build: seed
+scope: global
+owner_role: ciso
+stages:
+- gcp_design
+- review_board
+controls:
+- id: csf2:GV
+  title: Govern
+  summary: Set the organisation's cybersecurity risk strategy, roles, policy and oversight.
+  applies_to:
+  - org_policies
+  - compliance_mapping
+  source_url: https://www.nist.gov/cyberframework
+  severity: should
+- id: csf2:ID
+  title: Identify
+  summary: Know the assets, suppliers and risks the design has to protect.
+  applies_to:
+  - data_catalog_lineage
+  - compliance_mapping
+  source_url: https://www.nist.gov/cyberframework
+  severity: should
+- id: csf2:PR
+  title: Protect
+  summary: 'Apply safeguards: identity, data security, platform hardening and resilience.'
+  applies_to:
+  - authentication
+  - encryption
+  - access_control
+  source_url: https://www.nist.gov/cyberframework
+  severity: should
+- id: csf2:DE
+  title: Detect
+  summary: Find possible attacks and compromises through continuous monitoring.
+  applies_to:
+  - monitoring
+  - audit_logging
+  - alerting
+  source_url: https://www.nist.gov/cyberframework
+  severity: should
+- id: csf2:RS
+  title: Respond
+  summary: Manage and contain incidents with defined response and communication.
+  applies_to:
+  - incident_management
+  - runbooks
+  source_url: https://www.nist.gov/cyberframework
+  severity: should
+- id: csf2:RC
+  title: Recover
+  summary: Restore assets and operations affected by an incident, and communicate
+    recovery.
+  applies_to:
+  - disaster_recovery
+  - backup_retention
+  source_url: https://www.nist.gov/cyberframework
+  severity: should
+sources: []
+overrides: []
+regime: null

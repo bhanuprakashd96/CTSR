@@ -1,0 +1,66 @@
+id: soc2
+name: SOC 2 Trust Services Criteria
+version: '2017'
+pack_build: seed
+scope: global
+owner_role: compliance_dpo
+stages:
+- framing
+- gcp_design
+- review_board
+controls:
+- id: soc2:CC6
+  title: Logical and physical access controls
+  summary: Restrict logical and physical access to authorised users and remove it
+    when no longer needed.
+  applies_to:
+  - authentication
+  - authorization
+  - access_control
+  source_url: https://www.aicpa-cima.com/topic/audit-assurance/audit-and-assurance-greater-than-soc-2
+  severity: should
+- id: soc2:CC7
+  title: System operations
+  summary: Detect and respond to anomalies, security events and incidents.
+  applies_to:
+  - monitoring
+  - incident_management
+  - alerting
+  source_url: https://www.aicpa-cima.com/topic/audit-assurance/audit-and-assurance-greater-than-soc-2
+  severity: should
+- id: soc2:CC8
+  title: Change management
+  summary: Authorise, test and approve changes before they reach production.
+  applies_to:
+  - ci_cd
+  - release_strategy
+  source_url: https://www.aicpa-cima.com/topic/audit-assurance/audit-and-assurance-greater-than-soc-2
+  severity: should
+- id: soc2:A1
+  title: Availability
+  summary: Provide capacity, backup and recovery to meet availability commitments.
+  applies_to:
+  - availability_slo
+  - disaster_recovery
+  - backup_retention
+  source_url: https://www.aicpa-cima.com/topic/audit-assurance/audit-and-assurance-greater-than-soc-2
+  severity: should
+- id: soc2:C1
+  title: Confidentiality
+  summary: Identify, protect and dispose of confidential information.
+  applies_to:
+  - encryption
+  - dlp
+  source_url: https://www.aicpa-cima.com/topic/audit-assurance/audit-and-assurance-greater-than-soc-2
+  severity: should
+- id: soc2:PI1
+  title: Processing integrity
+  summary: Process data completely, accurately and on time.
+  applies_to:
+  - data_consistency
+  - idempotency_dedup
+  source_url: https://www.aicpa-cima.com/topic/audit-assurance/audit-and-assurance-greater-than-soc-2
+  severity: should
+sources: []
+overrides: []
+regime: SOC2

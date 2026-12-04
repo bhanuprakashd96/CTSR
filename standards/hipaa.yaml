@@ -1,0 +1,65 @@
+id: hipaa
+name: HIPAA Security Rule
+version: current
+pack_build: seed
+scope: global
+owner_role: compliance_dpo
+stages:
+- framing
+- gcp_design
+- review_board
+controls:
+- id: hipaa:164.308
+  title: Administrative safeguards
+  summary: Run a risk analysis, manage workforce access and keep contingency plans
+    for ePHI.
+  applies_to:
+  - compliance_mapping
+  - disaster_recovery
+  - backup_retention
+  source_url: https://www.hhs.gov/hipaa/for-professionals/security/index.html
+  severity: must
+- id: hipaa:164.312a1
+  title: Access control
+  summary: Give each user a unique identity and restrict ePHI access to authorised
+    persons, with emergency access.
+  applies_to:
+  - authentication
+  - authorization
+  - access_control
+  source_url: https://www.hhs.gov/hipaa/for-professionals/security/index.html
+  severity: must
+- id: hipaa:164.312b
+  title: Audit controls
+  summary: Record and examine activity in systems that hold or use ePHI.
+  applies_to:
+  - audit_logging
+  - monitoring
+  source_url: https://www.hhs.gov/hipaa/for-professionals/security/index.html
+  severity: must
+- id: hipaa:164.312c1
+  title: Integrity
+  summary: Protect ePHI from improper alteration or destruction.
+  applies_to:
+  - data_consistency
+  - backup_retention
+  source_url: https://www.hhs.gov/hipaa/for-professionals/security/index.html
+  severity: must
+- id: hipaa:164.312d
+  title: Person or entity authentication
+  summary: Verify that a person or system seeking ePHI access is who they claim.
+  applies_to:
+  - authentication
+  source_url: https://www.hhs.gov/hipaa/for-professionals/security/index.html
+  severity: must
+- id: hipaa:164.312e1
+  title: Transmission security
+  summary: Guard ePHI against unauthorised access while it is transmitted.
+  applies_to:
+  - encryption
+  - networking
+  source_url: https://www.hhs.gov/hipaa/for-professionals/security/index.html
+  severity: must
+sources: []
+overrides: []
+regime: HIPAA

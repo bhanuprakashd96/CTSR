@@ -1,0 +1,115 @@
+id: twelve-factor
+name: The Twelve-Factor App
+version: current
+pack_build: seed
+scope: global
+owner_role: solution_architect
+stages:
+- ideation
+- feasibility
+- gcp_design
+- review_board
+controls:
+- id: 12f:1
+  title: Codebase
+  summary: One codebase tracked in version control, with many deploys.
+  applies_to:
+  - ci_cd
+  - versioning
+  source_url: https://12factor.net/codebase
+  severity: should
+- id: 12f:2
+  title: Dependencies
+  summary: Declare and isolate every dependency explicitly; never rely on system-wide
+    packages.
+  applies_to:
+  - ci_cd
+  source_url: https://12factor.net/dependencies
+  severity: should
+- id: 12f:3
+  title: Config
+  summary: Keep configuration that varies between deploys in the environment, not
+    in code.
+  applies_to:
+  - secrets
+  - environments
+  source_url: https://12factor.net/config
+  severity: should
+- id: 12f:4
+  title: Backing services
+  summary: Treat databases, queues and caches as attached resources reached through
+    configuration.
+  applies_to:
+  - operational_db
+  - messaging_eventing
+  source_url: https://12factor.net/backing-services
+  severity: should
+- id: 12f:5
+  title: Build, release, run
+  summary: Separate the build, release and run stages strictly.
+  applies_to:
+  - ci_cd
+  - release_strategy
+  source_url: https://12factor.net/build-release-run
+  severity: should
+- id: 12f:6
+  title: Processes
+  summary: Run as stateless, share-nothing processes; persist state in a backing service.
+  applies_to:
+  - compute_model
+  - data_consistency
+  source_url: https://12factor.net/processes
+  severity: should
+- id: 12f:7
+  title: Port binding
+  summary: Export services by binding to a port rather than relying on an injected
+    runtime server.
+  applies_to:
+  - compute_model
+  - networking
+  source_url: https://12factor.net/port-binding
+  severity: should
+- id: 12f:8
+  title: Concurrency
+  summary: Scale out through the process model, running more processes rather than
+    larger ones.
+  applies_to:
+  - scale_capacity
+  source_url: https://12factor.net/concurrency
+  severity: should
+- id: 12f:9
+  title: Disposability
+  summary: Start fast and shut down gracefully so processes can be replaced at any
+    time.
+  applies_to:
+  - graceful_degradation
+  - compute_model
+  source_url: https://12factor.net/disposability
+  severity: should
+- id: 12f:10
+  title: Dev/prod parity
+  summary: Keep development, staging and production as similar as possible.
+  applies_to:
+  - environments
+  source_url: https://12factor.net/dev-prod-parity
+  severity: should
+- id: 12f:11
+  title: Logs
+  summary: Treat logs as an event stream written to stdout and collected by the platform.
+  applies_to:
+  - observability
+  - audit_logging
+  source_url: https://12factor.net/logs
+  severity: should
+- id: 12f:12
+  title: Admin processes
+  summary: Run one-off administrative tasks in the same environment as the app's regular
+    processes.
+  applies_to:
+  - runbooks
+  - environments
+  source_url: https://12factor.net/admin-processes
+  severity: should
+sources: []
+overrides: []
+regime: null

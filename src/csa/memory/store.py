@@ -76,6 +76,14 @@ class NS:
         return (org, "standards_changes")
 
     @staticmethod
+    def enterprise_packs(org: str) -> tuple[str, ...]:
+        return (org, "standards", "enterprise")
+
+    @staticmethod
+    def standards_index(org: str) -> tuple[str, ...]:
+        return (org, "standards", "index")
+
+    @staticmethod
     def cache() -> tuple[str, ...]:
         return ("cache",)
 

@@ -1,0 +1,166 @@
+id: google-well-architected
+name: Google Cloud Well-Architected Framework
+version: current
+pack_build: seed
+scope: global
+owner_role: solution_architect
+stages:
+- framing
+- ideation
+- feasibility
+- gcp_design
+- cost_review
+- review_board
+controls:
+- id: gwaf:ops-1
+  title: Ensure operational readiness and performance using CloudOps
+  summary: Define service-level objectives, monitoring and on-call practice before
+    launch so operations can keep the workload within its targets.
+  applies_to:
+  - monitoring
+  - alerting
+  - incident_management
+  source_url: https://cloud.google.com/architecture/framework/operational-excellence
+  severity: should
+- id: gwaf:ops-2
+  title: Manage incidents and problems
+  summary: Detect, triage and resolve incidents with defined roles, runbooks and blameless
+    postmortems.
+  applies_to:
+  - incident_management
+  - runbooks
+  source_url: https://cloud.google.com/architecture/framework/operational-excellence
+  severity: should
+- id: gwaf:ops-3
+  title: Automate and manage change
+  summary: Ship change through automated, repeatable pipelines with a tested rollback
+    path.
+  applies_to:
+  - ci_cd
+  - release_strategy
+  - rollback
+  source_url: https://cloud.google.com/architecture/framework/operational-excellence
+  severity: should
+- id: gwaf:sec-1
+  title: Implement security by design
+  summary: Build security controls into the architecture from the first design decision
+    rather than adding them afterwards.
+  applies_to: []
+  source_url: https://cloud.google.com/architecture/framework/security
+  severity: should
+- id: gwaf:sec-2
+  title: Implement zero trust
+  summary: Authenticate and authorise every request on identity and context, and do
+    not trust a network location.
+  applies_to:
+  - authentication
+  - authorization
+  - access_control
+  source_url: https://cloud.google.com/architecture/framework/security
+  severity: should
+- id: gwaf:sec-3
+  title: Meet regulatory, compliance and privacy needs
+  summary: Map data residency, privacy and regulatory obligations to concrete controls
+    in the design.
+  applies_to:
+  - compliance_mapping
+  - regions_residency
+  - dlp
+  source_url: https://cloud.google.com/architecture/framework/security
+  severity: should
+- id: gwaf:rel-1
+  title: Define reliability based on user-experience goals
+  summary: Derive reliability targets from what users experience, and express them
+    as service-level objectives.
+  applies_to:
+  - availability_slo
+  - latency
+  source_url: https://cloud.google.com/architecture/framework/reliability
+  severity: should
+- id: gwaf:rel-2
+  title: Build high availability through redundancy
+  summary: Remove single points of failure by spreading components across zones, and
+    regions where the target requires it.
+  applies_to:
+  - multizone_failover
+  - disaster_recovery
+  source_url: https://cloud.google.com/architecture/framework/reliability
+  severity: should
+- id: gwaf:rel-3
+  title: Take advantage of horizontal scalability
+  summary: Scale out stateless components with demand instead of sizing one large
+    instance.
+  applies_to:
+  - scale_capacity
+  - compute_model
+  source_url: https://cloud.google.com/architecture/framework/reliability
+  severity: should
+- id: gwaf:rel-4
+  title: Detect potential failures by using observability
+  summary: Instrument services so failures are detected from signals before users
+    report them.
+  applies_to:
+  - observability
+  - monitoring
+  - alerting
+  source_url: https://cloud.google.com/architecture/framework/reliability
+  severity: should
+- id: gwaf:rel-5
+  title: Design for graceful degradation
+  summary: Keep core functions working with reduced features when a dependency fails.
+  applies_to:
+  - graceful_degradation
+  - circuit_breaking
+  - timeouts_retries
+  source_url: https://cloud.google.com/architecture/framework/reliability
+  severity: should
+- id: gwaf:rel-6
+  title: Perform testing for recovery from failures and data loss
+  summary: Rehearse failover and restore so recovery targets are demonstrated rather
+    than assumed.
+  applies_to:
+  - disaster_recovery
+  - backup_retention
+  - testing_strategy
+  source_url: https://cloud.google.com/architecture/framework/reliability
+  severity: should
+- id: gwaf:cost-1
+  title: Align cloud spending with business value
+  summary: Tie each cost to a workload outcome and set budgets that match the value
+    delivered.
+  applies_to:
+  - cost
+  - tagging_cost_governance
+  source_url: https://cloud.google.com/architecture/framework/cost-optimization
+  severity: should
+- id: gwaf:cost-2
+  title: Optimize resource usage
+  summary: Right-size resources and choose pricing models, such as committed use,
+    that match the demand pattern.
+  applies_to:
+  - cost
+  - compute_model
+  source_url: https://cloud.google.com/architecture/framework/cost-optimization
+  severity: should
+- id: gwaf:perf-1
+  title: Plan resource allocation
+  summary: Choose resource types and sizes from measured workload needs, and revisit
+    them as the workload changes.
+  applies_to:
+  - compute_model
+  - scale_capacity
+  - latency
+  source_url: https://cloud.google.com/architecture/framework/performance-optimization
+  severity: should
+- id: gwaf:perf-2
+  title: Take advantage of elasticity
+  summary: Provision and release capacity automatically as demand rises and falls.
+  applies_to:
+  - scale_capacity
+  - compute_model
+  - caching
+  source_url: https://cloud.google.com/architecture/framework/performance-optimization
+  severity: should
+sources: []
+overrides: []
+regime: null

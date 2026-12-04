@@ -1,0 +1,83 @@
+id: gdpr
+name: GDPR
+version: 2016/679
+pack_build: seed
+scope: global
+owner_role: compliance_dpo
+stages:
+- framing
+- gcp_design
+- review_board
+controls:
+- id: gdpr:art5
+  title: Principles relating to processing of personal data
+  summary: Process personal data lawfully, for stated purposes, minimised, accurate,
+    time-limited and securely.
+  applies_to:
+  - dlp
+  - backup_retention
+  - data_catalog_lineage
+  source_url: https://eur-lex.europa.eu/eli/reg/2016/679/oj
+  severity: must
+- id: gdpr:art25
+  title: Data protection by design and by default
+  summary: Build data-protection measures and privacy-protective defaults into the
+    design.
+  applies_to:
+  - dlp
+  - access_control
+  source_url: https://eur-lex.europa.eu/eli/reg/2016/679/oj
+  severity: must
+- id: gdpr:art28
+  title: Processor
+  summary: Use only processors that give sufficient guarantees and are bound by a
+    written contract.
+  applies_to:
+  - compliance_mapping
+  source_url: https://eur-lex.europa.eu/eli/reg/2016/679/oj
+  severity: must
+- id: gdpr:art30
+  title: Records of processing activities
+  summary: Keep a record of what personal data is processed, why, and where it goes.
+  applies_to:
+  - data_catalog_lineage
+  - compliance_mapping
+  source_url: https://eur-lex.europa.eu/eli/reg/2016/679/oj
+  severity: must
+- id: gdpr:art32
+  title: Security of processing
+  summary: Apply appropriate technical measures such as encryption, resilience and
+    regular testing.
+  applies_to:
+  - encryption
+  - access_control
+  - disaster_recovery
+  source_url: https://eur-lex.europa.eu/eli/reg/2016/679/oj
+  severity: must
+- id: gdpr:art33
+  title: Notification of a personal data breach
+  summary: Be able to detect a breach and notify the supervisory authority within
+    72 hours.
+  applies_to:
+  - incident_management
+  - audit_logging
+  source_url: https://eur-lex.europa.eu/eli/reg/2016/679/oj
+  severity: must
+- id: gdpr:art35
+  title: Data protection impact assessment
+  summary: Assess high-risk processing before it starts.
+  applies_to:
+  - compliance_mapping
+  source_url: https://eur-lex.europa.eu/eli/reg/2016/679/oj
+  severity: must
+- id: gdpr:ch5
+  title: Transfers of personal data to third countries
+  summary: Keep personal data transfers outside the EEA within an approved transfer
+    mechanism.
+  applies_to:
+  - regions_residency
+  source_url: https://eur-lex.europa.eu/eli/reg/2016/679/oj
+  severity: must
+sources: []
+overrides: []
+regime: GDPR

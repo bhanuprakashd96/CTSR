@@ -1,0 +1,79 @@
+id: pci-dss
+name: PCI DSS
+version: 4.0.1
+pack_build: seed
+scope: global
+owner_role: compliance_dpo
+stages:
+- framing
+- gcp_design
+- review_board
+controls:
+- id: pci-dss:req1
+  title: Install and maintain network security controls
+  summary: Control traffic into and out of the cardholder data environment.
+  applies_to:
+  - networking
+  - waf_ddos
+  source_url: https://www.pcisecuritystandards.org/standards/pci-dss/
+  severity: must
+- id: pci-dss:req2
+  title: Apply secure configurations to all system components
+  summary: Change vendor defaults and harden every component.
+  applies_to:
+  - org_policies
+  - environments
+  source_url: https://www.pcisecuritystandards.org/standards/pci-dss/
+  severity: must
+- id: pci-dss:req3
+  title: Protect stored account data
+  summary: Keep account data to the minimum and render stored data unreadable.
+  applies_to:
+  - encryption
+  - dlp
+  - backup_retention
+  source_url: https://www.pcisecuritystandards.org/standards/pci-dss/
+  severity: must
+- id: pci-dss:req4
+  title: Protect cardholder data with strong cryptography during transmission
+  summary: Encrypt cardholder data over open, public networks.
+  applies_to:
+  - encryption
+  - networking
+  source_url: https://www.pcisecuritystandards.org/standards/pci-dss/
+  severity: must
+- id: pci-dss:req6
+  title: Develop and maintain secure systems and software
+  summary: Patch known vulnerabilities and protect web applications.
+  applies_to:
+  - ci_cd
+  - waf_ddos
+  source_url: https://www.pcisecuritystandards.org/standards/pci-dss/
+  severity: must
+- id: pci-dss:req7
+  title: Restrict access by business need to know
+  summary: Limit access to system components and cardholder data to those who need
+    it.
+  applies_to:
+  - authorization
+  - access_control
+  source_url: https://www.pcisecuritystandards.org/standards/pci-dss/
+  severity: must
+- id: pci-dss:req8
+  title: Identify users and authenticate access
+  summary: Give every user a unique identity and require strong authentication.
+  applies_to:
+  - authentication
+  source_url: https://www.pcisecuritystandards.org/standards/pci-dss/
+  severity: must
+- id: pci-dss:req10
+  title: Log and monitor all access
+  summary: Log access to system components and cardholder data, and review the logs.
+  applies_to:
+  - audit_logging
+  - monitoring
+  source_url: https://www.pcisecuritystandards.org/standards/pci-dss/
+  severity: must
+sources: []
+overrides: []
+regime: PCI-DSS

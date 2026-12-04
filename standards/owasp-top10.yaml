@@ -1,0 +1,94 @@
+id: owasp-top10
+name: OWASP Top 10
+version: '2021'
+pack_build: seed
+scope: global
+owner_role: ciso
+stages:
+- gcp_design
+- review_board
+controls:
+- id: owasp-top10:A01
+  title: Broken Access Control
+  summary: Enforce authorisation on the server for every request and deny by default.
+  applies_to:
+  - authorization
+  - access_control
+  source_url: https://owasp.org/Top10/A01_2021-Broken_Access_Control/
+  severity: must
+- id: owasp-top10:A02
+  title: Cryptographic Failures
+  summary: Protect data in transit and at rest with current algorithms and managed
+    keys.
+  applies_to:
+  - encryption
+  - secrets
+  source_url: https://owasp.org/Top10/A02_2021-Cryptographic_Failures/
+  severity: must
+- id: owasp-top10:A03
+  title: Injection
+  summary: Keep untrusted data out of interpreters through parameterised queries and
+    validation.
+  applies_to:
+  - guardrails
+  - api_gateway
+  source_url: https://owasp.org/Top10/A03_2021-Injection/
+  severity: must
+- id: owasp-top10:A04
+  title: Insecure Design
+  summary: Use threat modelling and secure design patterns before implementation.
+  applies_to: []
+  source_url: https://owasp.org/Top10/A04_2021-Insecure_Design/
+  severity: should
+- id: owasp-top10:A05
+  title: Security Misconfiguration
+  summary: Harden defaults, remove unused features and keep environment configuration
+    consistent.
+  applies_to:
+  - org_policies
+  - environments
+  source_url: https://owasp.org/Top10/A05_2021-Security_Misconfiguration/
+  severity: should
+- id: owasp-top10:A06
+  title: Vulnerable and Outdated Components
+  summary: Inventory dependencies and patch or replace components with known vulnerabilities.
+  applies_to:
+  - ci_cd
+  source_url: https://owasp.org/Top10/A06_2021-Vulnerable_and_Outdated_Components/
+  severity: should
+- id: owasp-top10:A07
+  title: Identification and Authentication Failures
+  summary: Use strong, managed authentication with multi-factor and safe session handling.
+  applies_to:
+  - authentication
+  source_url: https://owasp.org/Top10/A07_2021-Identification_and_Authentication_Failures/
+  severity: must
+- id: owasp-top10:A08
+  title: Software and Data Integrity Failures
+  summary: Verify the integrity of code, updates and pipeline artifacts.
+  applies_to:
+  - ci_cd
+  - release_strategy
+  source_url: https://owasp.org/Top10/A08_2021-Software_and_Data_Integrity_Failures/
+  severity: should
+- id: owasp-top10:A09
+  title: Security Logging and Monitoring Failures
+  summary: Log security-relevant events, protect the logs and alert on suspicious
+    activity.
+  applies_to:
+  - audit_logging
+  - monitoring
+  - alerting
+  source_url: https://owasp.org/Top10/A09_2021-Security_Logging_and_Monitoring_Failures/
+  severity: must
+- id: owasp-top10:A10
+  title: Server-Side Request Forgery
+  summary: Validate and restrict outbound requests that use user-supplied URLs.
+  applies_to:
+  - networking
+  - api_integration
+  source_url: https://owasp.org/Top10/A10_2021-Server-Side_Request_Forgery_%28SSRF%29/
+  severity: should
+sources: []
+overrides: []
+regime: null

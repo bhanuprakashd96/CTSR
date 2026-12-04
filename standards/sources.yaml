@@ -1,0 +1,319 @@
+# Official sources per standards pack. `hosts` is the allow-list for every download (redirect
+# hops included) and for every control's `source_url`. `access: summary_only` marks a paywalled
+# or registration-gated standard: its pack holds the public titles and summaries only.
+# Some official hosts (iso.org, eur-lex.europa.eu) refuse automated downloads; `build` then reports
+# the pack as failed and keeps any existing pack file.
+version: 1
+defaults:
+  extract_chunk_chars: 40000
+packs:
+  - id: togaf
+    name: TOGAF Standard
+    version: "10"
+    owner_role: enterprise_architect
+    stages: [framing, ideation, feasibility, gcp_design, review_board]
+    access: summary_only
+    hosts: [www.opengroup.org, pubs.opengroup.org]
+    sources:
+      - {url: "https://www.opengroup.org/togaf", media_type: text/html}
+  - id: iso-42010
+    name: ISO/IEC/IEEE 42010 Architecture description
+    version: "2022"
+    owner_role: enterprise_architect
+    stages: [framing, gcp_design, review_board, composer]
+    access: summary_only
+    hosts: [www.iso.org]
+    sources:
+      - {url: "https://www.iso.org/standard/74393.html", media_type: text/html}
+  - id: c4-model
+    name: C4 model
+    version: "current"
+    owner_role: enterprise_architect
+    stages: [gcp_design, composer]
+    hosts: [c4model.com]
+    sources:
+      - {url: "https://c4model.com/", media_type: text/html}
+  - id: arc42
+    name: arc42 architecture template
+    version: "9.0"
+    owner_role: enterprise_architect
+    stages: [composer, review_board]
+    hosts: [arc42.org, docs.arc42.org]
+    sources:
+      - {url: "https://arc42.org/overview", media_type: text/html}
+  - id: adr
+    name: Architectural Decision Records
+    version: "current"
+    owner_role: enterprise_architect
+    stages: [gcp_design, review_board, composer]
+    hosts: [adr.github.io]
+    sources:
+      - {url: "https://adr.github.io/", media_type: text/html}
+  - id: google-well-architected
+    name: Google Cloud Well-Architected Framework
+    version: "current"
+    owner_role: solution_architect
+    stages: [framing, ideation, feasibility, gcp_design, cost_review, review_board]
+    hosts: [cloud.google.com, docs.cloud.google.com]
+    sources:
+      - {url: "https://cloud.google.com/architecture/framework/operational-excellence", media_type: text/html}
+      - {url: "https://cloud.google.com/architecture/framework/security", media_type: text/html}
+      - {url: "https://cloud.google.com/architecture/framework/reliability", media_type: text/html}
+      - {url: "https://cloud.google.com/architecture/framework/cost-optimization", media_type: text/html}
+      - {url: "https://cloud.google.com/architecture/framework/performance-optimization", media_type: text/html}
+      - {url: "https://cloud.google.com/architecture/framework/sustainability", media_type: text/html}
+  - id: google-cloud-adoption-framework
+    name: Google Cloud Adoption Framework
+    version: "current"
+    owner_role: solution_architect
+    stages: [framing, ideation, gcp_design, planning]
+    hosts: [cloud.google.com, docs.cloud.google.com]
+    sources:
+      - {url: "https://cloud.google.com/adoption-framework", media_type: text/html}
+  - id: aws-well-architected
+    name: AWS Well-Architected Framework
+    version: "current"
+    owner_role: solution_architect
+    stages: [framing, ideation, feasibility, review_board]
+    hosts: [docs.aws.amazon.com]
+    sources:
+      - {url: "https://docs.aws.amazon.com/wellarchitected/latest/framework/welcome.html", media_type: text/html}
+  - id: azure-well-architected
+    name: Azure Well-Architected Framework
+    version: "current"
+    owner_role: solution_architect
+    stages: [framing, ideation, feasibility, review_board]
+    hosts: [learn.microsoft.com]
+    sources:
+      - {url: "https://learn.microsoft.com/en-us/azure/well-architected/", media_type: text/html}
+  - id: aws-cloud-adoption-framework
+    name: AWS Cloud Adoption Framework
+    version: "current"
+    owner_role: solution_architect
+    stages: [framing, planning]
+    hosts: [aws.amazon.com, docs.aws.amazon.com]
+    sources:
+      - {url: "https://aws.amazon.com/cloud-adoption-framework/", media_type: text/html}
+  - id: azure-cloud-adoption-framework
+    name: Microsoft Cloud Adoption Framework for Azure
+    version: "current"
+    owner_role: solution_architect
+    stages: [framing, planning]
+    hosts: [learn.microsoft.com]
+    sources:
+      - {url: "https://learn.microsoft.com/en-us/azure/cloud-adoption-framework/", media_type: text/html}
+  - id: twelve-factor
+    name: The Twelve-Factor App
+    version: "current"
+    owner_role: solution_architect
+    stages: [ideation, feasibility, gcp_design, review_board]
+    hosts: [12factor.net]
+    sources:
+      - {url: "https://12factor.net/", media_type: text/html}
+  - id: pmbok
+    name: PMBOK Guide
+    version: "7"
+    owner_role: project_manager
+    stages: [planning, review_board, composer]
+    access: summary_only
+    hosts: [www.pmi.org]
+    sources:
+      - {url: "https://www.pmi.org/standards/pmbok", media_type: text/html}
+  - id: prince2
+    name: PRINCE2
+    version: "7"
+    owner_role: project_manager
+    stages: [planning, review_board, composer]
+    access: summary_only
+    hosts: [www.axelos.com]
+    sources:
+      - {url: "https://www.axelos.com/certifications/propath/prince2-project-management", media_type: text/html}
+  - id: itil-4
+    name: ITIL 4
+    version: "4"
+    owner_role: sre
+    stages: [gcp_design, planning, review_board]
+    access: summary_only
+    hosts: [www.axelos.com]
+    sources:
+      - {url: "https://www.axelos.com/certifications/itil-service-management/itil-4-foundation", media_type: text/html}
+  - id: google-sre
+    name: Google SRE practices (SLOs and error budgets)
+    version: "current"
+    owner_role: sre
+    stages: [feasibility, gcp_design, review_board]
+    hosts: [sre.google]
+    sources:
+      - {url: "https://sre.google/sre-book/service-level-objectives/", media_type: text/html}
+      - {url: "https://sre.google/workbook/implementing-slos/", media_type: text/html}
+  - id: dora
+    name: DORA metrics
+    version: "current"
+    owner_role: sre
+    stages: [gcp_design, review_board]
+    hosts: [dora.dev]
+    sources:
+      - {url: "https://dora.dev/guides/dora-metrics-four-keys/", media_type: text/html}
+  - id: iso-25010
+    name: ISO/IEC 25010 product quality model
+    version: "2023"
+    owner_role: qa_lead
+    stages: [feasibility, gcp_design, review_board]
+    access: summary_only
+    hosts: [www.iso.org]
+    sources:
+      - {url: "https://www.iso.org/standard/78176.html", media_type: text/html}
+  - id: testing-pyramid
+    name: The practical test pyramid
+    version: "current"
+    owner_role: qa_lead
+    stages: [gcp_design, review_board]
+    hosts: [martinfowler.com]
+    sources:
+      - {url: "https://martinfowler.com/articles/practical-test-pyramid.html", media_type: text/html}
+  - id: iso-27001-27002
+    name: ISO/IEC 27001 and 27002
+    version: "2022"
+    owner_role: ciso
+    stages: [gcp_design, review_board]
+    access: summary_only
+    hosts: [www.iso.org]
+    sources:
+      - {url: "https://www.iso.org/standard/27001", media_type: text/html}
+  - id: nist-csf-2
+    name: NIST Cybersecurity Framework 2.0
+    version: "2.0"
+    owner_role: ciso
+    stages: [gcp_design, review_board]
+    hosts: [www.nist.gov, nvlpubs.nist.gov]
+    sources:
+      - {url: "https://www.nist.gov/cyberframework", media_type: text/html}
+  - id: nist-800-53
+    name: NIST SP 800-53 Rev. 5
+    version: "5.1.1"
+    owner_role: ciso
+    stages: [gcp_design, review_board]
+    hosts: [csrc.nist.gov, nvlpubs.nist.gov]
+    sources:
+      - {url: "https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final", media_type: text/html}
+  - id: owasp-top10
+    name: OWASP Top 10
+    version: "2021"
+    owner_role: ciso
+    stages: [gcp_design, review_board]
+    hosts: [owasp.org, top10.owasp.org]
+    sources:
+      - {url: "https://owasp.org/Top10/", media_type: text/html}
+  - id: owasp-asvs
+    name: OWASP Application Security Verification Standard
+    version: "5.0"
+    owner_role: ciso
+    stages: [gcp_design, review_board]
+    hosts: [owasp.org, asvs.owasp.org]
+    sources:
+      - {url: "https://owasp.org/www-project-application-security-verification-standard/", media_type: text/html}
+  - id: cis-benchmarks
+    name: CIS Benchmarks
+    version: "current"
+    owner_role: ciso
+    stages: [gcp_design, review_board]
+    access: summary_only
+    hosts: [www.cisecurity.org]
+    sources:
+      - {url: "https://www.cisecurity.org/cis-benchmarks", media_type: text/html}
+  - id: zero-trust
+    name: NIST SP 800-207 Zero Trust Architecture
+    version: "1"
+    owner_role: ciso
+    stages: [gcp_design, review_board]
+    hosts: [csrc.nist.gov, nvlpubs.nist.gov]
+    sources:
+      - {url: "https://csrc.nist.gov/pubs/sp/800/207/final", media_type: text/html}
+  - id: nist-ai-rmf
+    name: NIST AI Risk Management Framework
+    version: "1.0"
+    owner_role: ai_ml_lead
+    stages: [ideation, feasibility, gcp_design, review_board]
+    hosts: [www.nist.gov, nvlpubs.nist.gov]
+    sources:
+      - {url: "https://www.nist.gov/itl/ai-risk-management-framework", media_type: text/html}
+  - id: iso-42001
+    name: ISO/IEC 42001 AI management system
+    version: "2023"
+    owner_role: ai_ml_lead
+    stages: [gcp_design, review_board]
+    access: summary_only
+    hosts: [www.iso.org]
+    sources:
+      - {url: "https://www.iso.org/standard/81230.html", media_type: text/html}
+  - id: owasp-llm-top10
+    name: OWASP Top 10 for LLM Applications
+    version: "2025"
+    owner_role: ai_ml_lead
+    stages: [gcp_design, review_board]
+    hosts: [genai.owasp.org]
+    sources:
+      - {url: "https://genai.owasp.org/llm-top-10/", media_type: text/html}
+  - id: eu-ai-act
+    name: EU AI Act risk classes
+    version: "2024/1689"
+    owner_role: compliance_dpo
+    stages: [framing, gcp_design, review_board]
+    hosts: [eur-lex.europa.eu, digital-strategy.ec.europa.eu]
+    sources:
+      - {url: "https://digital-strategy.ec.europa.eu/en/policies/regulatory-framework-ai", media_type: text/html}
+  - id: dama-dmbok
+    name: DAMA-DMBOK
+    version: "2"
+    owner_role: data_architect
+    stages: [gcp_design, review_board]
+    access: summary_only
+    hosts: [dama.org]
+    sources:
+      - {url: "https://dama.org/cpages/body-of-knowledge", media_type: text/html}
+  - id: finops-framework
+    name: FinOps Framework
+    version: "current"
+    owner_role: finops
+    stages: [cost_review, planning, review_board]
+    hosts: [www.finops.org]
+    sources:
+      - {url: "https://www.finops.org/framework/", media_type: text/html}
+  - id: gdpr
+    name: GDPR
+    version: "2016/679"
+    owner_role: compliance_dpo
+    stages: [framing, gcp_design, review_board]
+    regime: GDPR
+    hosts: [eur-lex.europa.eu]
+    sources:
+      - {url: "https://eur-lex.europa.eu/eli/reg/2016/679/oj", media_type: text/html}
+  - id: hipaa
+    name: HIPAA Security Rule
+    version: "current"
+    owner_role: compliance_dpo
+    stages: [framing, gcp_design, review_board]
+    regime: HIPAA
+    hosts: [www.hhs.gov, www.govinfo.gov]
+    sources:
+      - {url: "https://www.govinfo.gov/content/pkg/CFR-2023-title45-vol2/xml/CFR-2023-title45-vol2-part164.xml", media_type: text/html}
+  - id: pci-dss
+    name: PCI DSS
+    version: "4.0.1"
+    owner_role: compliance_dpo
+    stages: [framing, gcp_design, review_board]
+    regime: PCI-DSS
+    access: summary_only
+    hosts: [www.pcisecuritystandards.org]
+    sources:
+      - {url: "https://www.pcisecuritystandards.org/standards/pci-dss/", media_type: text/html}
+  - id: soc2
+    name: SOC 2 Trust Services Criteria
+    version: "2017"
+    owner_role: compliance_dpo
+    stages: [framing, gcp_design, review_board]
+    regime: SOC2
+    access: summary_only
+    hosts: [www.aicpa-cima.com]
+    sources:
+      - {url: "https://www.aicpa-cima.com/topic/audit-assurance/audit-and-assurance-greater-than-soc-2", media_type: text/html}

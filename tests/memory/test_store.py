@@ -20,7 +20,8 @@ def test_namespaces_start_with_org_except_cache() -> None:
         NS.profile(org), NS.org_docs(org), NS.project_docs(org, project), NS.versions(org, project),
         NS.design_summaries(org), NS.requirements(org), NS.programs(org), NS.audit(org, thread),
         NS.budget(org, thread, 2), NS.evidence(org, project), NS.version_idem(org, project),
-        NS.req_idem(org), NS.standards_changes(org),
+        NS.req_idem(org), NS.standards_changes(org), NS.enterprise_packs(org),
+        NS.standards_index(org),
     ]  # fmt: skip
     assert all(ns[0] == org for ns in built)
     assert len(set(built)) == len(built)
