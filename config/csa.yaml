@@ -100,6 +100,7 @@ skills:
   enterprise_dir: skills/enterprise/
   assignments:             # {role: [skill names]}
     framing: [requirement-elicitation]
+    feasibility: [oss-evaluation, right-sizing]
 
 standards:
   packs_dir: standards/
