@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 
 import pytest
@@ -27,3 +28,13 @@ def full_env() -> dict[str, str]:
 @pytest.fixture
 def s(default_yaml: Path, full_env: dict[str, str]) -> Settings:
     return load_settings(default_yaml, full_env)
+
+
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    """`live` tests reach real services: they run only with CSA_LIVE=1."""
+    if os.environ.get("CSA_LIVE") == "1":
+        return
+    skip = pytest.mark.skip(reason="live test: set CSA_LIVE=1")
+    for item in items:
+        if "live" in item.keywords:
+            item.add_marker(skip)

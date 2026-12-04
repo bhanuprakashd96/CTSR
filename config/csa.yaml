@@ -25,6 +25,9 @@ grounding:
   max_evidence_age_days: {price: 7, docs: 30, model: 7, oss: 30, standard: 180}
   retry_attempts: 1
   backoff_base_s: 0.5
+  max_page_chars: 20000     # page text returned to an agent per fetch
+  verify_max_pages: 3       # official pages read per verify_claim
+  verify_subject_match: 0.6 # share of a claim's subject words an official page must contain
   strip_query_params: [_gl, gclid, gbraid, wbraid, fbclid, msclkid, "utm_*"]
   web_search:
     provider: ~            # e.g. tavily, exa, google_pse; its key is CSA_WEB_SEARCH_API_KEY

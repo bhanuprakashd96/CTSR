@@ -66,6 +66,9 @@ class Grounding(_Frozen):
     max_evidence_age_days: dict[str, int]
     retry_attempts: int
     backoff_base_s: float
+    max_page_chars: int
+    verify_max_pages: int
+    verify_subject_match: float
     strip_query_params: tuple[str, ...]
     web_search: WebSearch
     community: Community

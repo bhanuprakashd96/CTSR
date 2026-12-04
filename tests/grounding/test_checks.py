@@ -1,0 +1,190 @@
+from __future__ import annotations
+
+from datetime import date
+from typing import Any
+
+import pytest
+from langgraph.store.memory import InMemoryStore
+
+from csa.config import Settings
+from csa.grounding.checks import evidence_defects, model_surface_defects
+from csa.grounding.source_map import SourceMap
+from csa.schemas.decision import Alternative
+from csa.schemas.profile import OrgProfile
+from tests.grounding.conftest import MODEL_PAGE, RUN_PAGE, evidence, ledger, record
+
+TODAY = date(2026, 12, 4)
+LAUNCH = "https://cloud.google.com/products"
+QUOTA = "https://cloud.google.com/run/quotas"
+
+
+@pytest.fixture
+def store() -> InMemoryStore:
+    return InMemoryStore()
+
+
+async def defects(
+    rec: Any,
+    gcp_map: SourceMap,
+    s: Settings,
+    store: InMemoryStore,
+    profile: OrgProfile | None = None,
+) -> list[str]:
+    return await evidence_defects(
+        rec, gcp_map, profile or OrgProfile(), s, store=store, org_id="default", project_id="p1",
+        today=TODAY,
+    )  # fmt: skip
+
+
+def full_evidence() -> list[Any]:
+    return [evidence(RUN_PAGE), evidence(LAUNCH, "launch_stage")]
+
+
+async def test_complete_ledgered_record_passes(
+    gcp_map: SourceMap, s: Settings, store: InMemoryStore
+) -> None:
+    await ledger(store, RUN_PAGE, LAUNCH)
+    assert (
+        await defects(record(layer="api_gateway", evidence=full_evidence()), gcp_map, s, store)
+        == []
+    )
+
+
+async def test_uncited_url_is_flagged_and_a_ledgered_one_passes(
+    gcp_map: SourceMap, s: Settings, store: InMemoryStore
+) -> None:
+    rec = record(layer="api_gateway", evidence=full_evidence())
+    flagged = await defects(rec, gcp_map, s, store)
+    assert [d for d in flagged if "ledger" in d] == [
+        f"r1: citation not in the evidence ledger: {RUN_PAGE}",
+        f"r1: citation not in the evidence ledger: {LAUNCH}",
+    ]
+    await ledger(store, RUN_PAGE, LAUNCH)
+    assert await defects(rec, gcp_map, s, store) == []
+    await ledger(store, RUN_PAGE, LAUNCH, org="other", project="p9")
+    other = await evidence_defects(
+        rec, gcp_map, OrgProfile(), s, store=store, org_id="other", project_id="p2", today=TODAY
+    )
+    assert len(other) == 2
+
+
+async def test_unverified_citation_needs_no_ledger_entry(
+    gcp_map: SourceMap, s: Settings, store: InMemoryStore
+) -> None:
+    rec = record(evidence=[evidence(RUN_PAGE), evidence("UNVERIFIED", "launch_stage")])
+    await ledger(store, RUN_PAGE)
+    assert await defects(rec, gcp_map, s, store) == []
+
+
+async def test_zero_evidence_and_not_needed(
+    gcp_map: SourceMap, s: Settings, store: InMemoryStore
+) -> None:
+    assert await defects(record(evidence=[]), gcp_map, s, store) == ["r1: no evidence"]
+    assert await defects(record(evidence=[], not_needed=True), gcp_map, s, store) == []
+
+
+async def test_missing_required_kinds_follow_layer_catalog_and_profile(
+    gcp_map: SourceMap, s: Settings, store: InMemoryStore
+) -> None:
+    await ledger(store, RUN_PAGE)
+    rec = record(layer="availability_slo", catalog_ids=["sku"], evidence=[evidence(RUN_PAGE)])
+    got = await defects(rec, gcp_map, s, store, OrgProfile(approved_regions=["us-central1"]))
+    assert sorted(got) == [
+        "r1: missing launch_stage evidence", "r1: missing price evidence",
+        "r1: missing quota evidence", "r1: missing region evidence", "r1: missing sla evidence",
+    ]  # fmt: skip
+
+
+async def test_community_only_decision_critical_fact_is_flagged(
+    gcp_map: SourceMap, s: Settings, store: InMemoryStore
+) -> None:
+    blog = "https://medium.com/limits"
+    community = evidence(
+        blog, "quota", tier="community", author="Ada", published_at=date(2026, 6, 1),
+        verification="community_unverified",
+    )  # fmt: skip
+    rec = record(evidence=[*full_evidence(), community])
+    await ledger(store, RUN_PAGE, LAUNCH, blog)
+    got = await defects(rec, gcp_map, s, store)
+    assert got == ["r1: quota rests only on community sources; confirm it on an official page"]
+    official_too = record(evidence=[*full_evidence(), community, evidence(QUOTA, "quota")])
+    await ledger(store, QUOTA)
+    assert await defects(official_too, gcp_map, s, store) == []
+
+
+async def test_stale_community_evidence_and_official_conflicts(
+    gcp_map: SourceMap, s: Settings, store: InMemoryStore
+) -> None:
+    blog = "https://medium.com/old"
+    old = evidence(
+        blog, "oss", tier="community", author="Ada", published_at=date(2024, 1, 1),
+        verification="community_unverified",
+    )  # fmt: skip
+    clash = evidence(QUOTA, "quota", verification="conflicts_official", claim="limit 5")
+    rec = record(evidence=[*full_evidence(), old, clash])
+    await ledger(store, RUN_PAGE, LAUNCH, blog, QUOTA)
+    got = await defects(rec, gcp_map, s, store)
+    assert f"r1: community source {blog} is older than 365 days" in got
+    assert "r1: claim 'limit 5' conflicts with an official source; use the official value" in got
+
+
+async def test_third_party_pick_needs_the_gcp_alternative(
+    gcp_map: SourceMap, s: Settings, store: InMemoryStore
+) -> None:
+    await ledger(store, RUN_PAGE, LAUNCH)
+    base: dict[str, Any] = {
+        "provider": "oss",
+        "vendor": "qdrant",
+        "chosen": "Qdrant",
+        "evidence": full_evidence(),
+    }
+    lacking = record(
+        **base,
+        alternatives=[Alternative(name="Pinecone", why_rejected="a"),
+                      Alternative(name="Weaviate", why_rejected="b")],
+    )  # fmt: skip
+    assert await defects(lacking, gcp_map, s, store) == [
+        "r1: third-party pick 'Qdrant' lacks the GCP alternative"
+    ]
+    has = record(
+        **base,
+        alternatives=[Alternative(name="Vertex AI Vector Search", why_rejected="a"),
+                      Alternative(name="Weaviate", why_rejected="b")],
+    )  # fmt: skip
+    assert await defects(has, gcp_map, s, store) == []
+
+
+def model_record(chosen: str, surfaces: list[str], surface: str = "vertex_ai") -> Any:
+    ev = [evidence(MODEL_PAGE, "model", surface=x) for x in surfaces]
+    return record(layer="models", chosen=chosen, model_surface=surface, evidence=ev)
+
+
+def test_model_record_requires_both_surfaces_when_available(gcp_map: SourceMap) -> None:
+    both = model_record("gemini-2.5-pro", ["vertex_ai", "gemini_api"])
+    assert model_surface_defects(both, gcp_map) == []
+    only_vertex = model_record("gemini-2.5-pro", ["vertex_ai"])
+    assert model_surface_defects(only_vertex, gcp_map) == [
+        "r1: Google model needs gemini_api model-page evidence"
+    ]
+    wrong_surface = model_record("gemini-2.5-pro", ["gemini_api"], surface="vertex_ai")
+    assert len(model_surface_defects(wrong_surface, gcp_map)) == 2
+    unverified_stand_in = record(
+        layer="models", chosen="gemma-3", model_surface="vertex_ai",
+        evidence=[evidence(MODEL_PAGE, "model", surface="vertex_ai"),
+                  evidence("UNVERIFIED", "model", surface="gemini_api")],
+    )  # fmt: skip
+    assert model_surface_defects(unverified_stand_in, gcp_map) == []
+
+
+def test_non_google_model_needs_only_its_chosen_surface(gcp_map: SourceMap) -> None:
+    assert model_surface_defects(model_record("claude-sonnet", ["vertex_ai"]), gcp_map) == []
+    no_evidence = model_record("claude-sonnet", [])
+    assert model_surface_defects(no_evidence, gcp_map) == [
+        "r1: no model evidence from the chosen surface vertex_ai"
+    ]
+
+
+def test_non_model_and_not_needed_records_have_no_surface_defects(gcp_map: SourceMap) -> None:
+    assert model_surface_defects(record(), gcp_map) == []
+    skipped = record(layer="models", not_needed=True, evidence=[])
+    assert model_surface_defects(skipped, gcp_map) == []

@@ -1,0 +1,120 @@
+"""Evidence freshness: age limits per kind and re-validation of a reopened design."""
+
+from __future__ import annotations
+
+import hashlib
+import re
+
+from csa.config import Settings
+from csa.grounding.fetch import FetchedPage
+from csa.grounding.tools import CREDENTIALED_API_HOSTS, GroundingTools, judge_claim
+from csa.hooks.evidence import UNVERIFIED, Clock, utcnow
+from csa.hooks.policy import host_allowed
+from csa.schemas.decision import CoverageArea, DecisionRecord, Evidence
+from csa.schemas.design import CloudDesign
+
+DEFAULT_AGE_KEY = "docs"
+AGE_KEY_BY_KIND = {"price": "price", "model": "model", "oss": "oss", "standard": "standard"}
+UNAGED_KINDS = frozenset({"document"})
+RETIREMENT = re.compile(r"deprecat|retire|sunset|end of life|discontinu|shut ?down", re.IGNORECASE)
+NAME_TOKEN = re.compile(r"[a-z0-9]+")
+PARENTHETICAL = re.compile(r"\([^)]*\)")
+CONTEXT_CHARS = 200
+
+
+def is_stale(evidence: Evidence, settings: Settings, now: Clock = utcnow) -> bool:
+    """True when the evidence is older than `grounding.max_evidence_age_days` for its kind
+    (price/model/oss/standard have their own limit, every other kind uses docs). `UNVERIFIED`
+    markers and imported documents never go stale: there is nothing to re-read."""
+    if evidence.source_url == UNVERIFIED or evidence.kind in UNAGED_KINDS:
+        return False
+    limit = settings.grounding.max_evidence_age_days[
+        AGE_KEY_BY_KIND.get(evidence.kind, DEFAULT_AGE_KEY)
+    ]
+    return (now() - evidence.retrieved_at).days > limit
+
+
+def _name_pattern(chosen: str) -> re.Pattern[str] | None:
+    """The whole chosen name as a phrase (case-insensitive, any separators between its tokens,
+    bounded so 'Run' does not match 'running'); None when the name has no tokens."""
+    tokens = NAME_TOKEN.findall(PARENTHETICAL.sub(" ", chosen).lower())
+    if not tokens:
+        return None
+    phrase = r"[\W_]+".join(re.escape(t) for t in tokens)
+    return re.compile(rf"(?<![a-z0-9]){phrase}(?![a-z0-9])", re.IGNORECASE)
+
+
+def _retirement_flags(record: DecisionRecord, page: FetchedPage) -> list[str]:
+    """One flag when the page speaks of deprecation or retirement within a few hundred
+    characters of the chosen service's full name."""
+    name = _name_pattern(record.chosen)
+    if name is None:
+        return []
+    for match in RETIREMENT.finditer(page.text):
+        window = page.text[max(0, match.start() - CONTEXT_CHARS) : match.end() + CONTEXT_CHARS]
+        if name.search(window):
+            word = match.group(0).lower()
+            return [f"{record.id}: {page.url} mentions '{word}' near {record.chosen!r}"]
+    return []
+
+
+async def _refresh(
+    record: DecisionRecord, tools: GroundingTools, settings: Settings, now: Clock
+) -> tuple[DecisionRecord, list[str]]:
+    flags: list[str] = []
+    refreshed: list[Evidence] = []
+    for evidence in record.evidence:
+        if not is_stale(evidence, settings, now):
+            refreshed.append(evidence)
+            continue
+        url = str(evidence.source_url)
+        if host_allowed(url, CREDENTIALED_API_HOSTS):
+            flags.append(f"{record.id}: {url} is a credentialed API; re-query it with the tools")
+            refreshed.append(evidence)
+            continue
+        page = await tools.refetch(url)
+        if page is None:
+            flags.append(f"{record.id}: could not re-validate {url}")
+            refreshed.append(evidence)
+            continue
+        flags += _retirement_flags(record, page)
+        # Decided on the verdict alone: stored hashes cover extracted text or tool JSON, never
+        # the raw body, so they cannot tell whether the page changed.
+        verdict = judge_claim(evidence.claim, page.text, settings.grounding.verify_subject_match)
+        if verdict == "conflicts":
+            flags.append(f"{record.id}: {url} now conflicts with {evidence.claim!r}")
+            refreshed.append(evidence)
+            continue
+        sha = hashlib.sha256(page.text.encode()).hexdigest()
+        refreshed.append(
+            evidence.model_copy(update={"retrieved_at": page.retrieved_at, "sha256": sha})
+        )
+    return record.model_copy(update={"evidence": refreshed}), flags
+
+
+async def revalidate(
+    design: CloudDesign, tools: GroundingTools, settings: Settings, *, clock: Clock = utcnow
+) -> tuple[CloudDesign, list[str]]:
+    """Re-read every stale evidence page, restamp it, and flag records whose chosen service or
+    model is deprecated or retired (page text near its name; the Vertex catalog's lifecycle for
+    models). Returns the refreshed design and the flags for the review to raise."""
+    records: list[DecisionRecord] = []
+    flags: list[str] = []
+    for record in design.records:
+        refreshed, found = await _refresh(record, tools, settings, clock)
+        records.append(refreshed)
+        flags += found
+    models = [r for r in records if r.layer == CoverageArea.models and not r.not_needed]
+    if models:
+        catalog = await tools.publisher_models()
+        for record in models:
+            if catalog is None:
+                flags.append(f"{record.id}: model lifecycle could not be read from the catalog")
+                continue
+            chosen = record.chosen.lower()
+            flags += [
+                f"{record.id}: model {m.model_id} is {m.launch_stage or m.version_state}"
+                for m in catalog
+                if m.model_id.lower() in chosen and m.is_retired_or_deprecated
+            ]
+    return design.model_copy(update={"records": records}), flags

@@ -1,0 +1,309 @@
+# GCP source map. Official sources are consulted first; every area lists the pages, tools and
+# query templates a specialist must use. Placeholders: {product} (resolved by entries_for),
+# {model_slug} {topic} {package} {owner_repo} (resolved by the agent; link-checked with link_samples).
+cloud: gcp
+version: "2026-12-04"
+
+roots:
+  - cloud.google.com
+  - docs.cloud.google.com
+  - developers.google.com
+  - ai.google.dev
+  - aistudio.google.com
+  - deepmind.google
+  - cloudbilling.googleapis.com
+  - aiplatform.googleapis.com
+
+entry_points:
+  docs: https://docs.cloud.google.com/
+  product_docs: https://cloud.google.com/docs
+  architecture_center: https://cloud.google.com/architecture
+  architecture_framework: https://cloud.google.com/architecture/framework
+  sla_index: https://cloud.google.com/terms/sla
+  pricing_catalog_api: https://cloudbilling.googleapis.com/v1/services
+  release_notes: https://cloud.google.com/release-notes
+  launch_stages: https://cloud.google.com/products#product-launch-stages
+  locations: https://cloud.google.com/about/locations
+  security_bulletins: https://cloud.google.com/support/bulletins
+  compliance: https://cloud.google.com/security/compliance
+  vertex_models: https://cloud.google.com/vertex-ai/generative-ai/docs/models
+  vertex_model_versions: https://cloud.google.com/vertex-ai/generative-ai/docs/learn/model-versions
+  gemini_api_models: https://ai.google.dev/gemini-api/docs/models
+  ai_studio_docs: https://aistudio.google.com/docs
+  deepmind_models: https://deepmind.google/models/
+
+link_samples:
+  product: run
+  model_slug: gemini/2-5-pro
+  topic: omni
+  package: langchain
+  owner_repo: langchain-ai/langchain
+
+google_model_families: [gemini, gemma, imagen, veo, lyria, chirp]
+
+gcp_markers: [google, gcp, "cloud ", bigquery, vertex, spanner, gke, bigtable, firestore, pub/sub,
+  pubsub, dataflow, dataproc, alloydb, memorystore, apigee, gemini, looker, composer, datastream,
+  eventarc, workflows, anthos, "agent engine"]
+
+x-entries:
+  docs: &docs
+    name: product_docs
+    url_pattern: https://cloud.google.com/{product}/docs
+    holds: capabilities, concepts, how-to guides, limitations
+    tool: docs_mcp
+    when: [always]
+    queries: ["{product} overview", "{product} limitations"]
+    evidence_kind: docs
+    max_age_days: 30
+  quotas: &quotas
+    name: product_quotas
+    url_pattern: https://cloud.google.com/{product}/quotas
+    holds: default quotas, hard limits, adjustable limits
+    tool: fetch
+    when: [scale_sensitive]
+    queries: ["{product} quotas and limits"]
+    evidence_kind: quota
+    max_age_days: 30
+  pricing: &pricing
+    name: product_pricing
+    url_pattern: https://cloud.google.com/{product}/pricing
+    holds: pricing dimensions, free tier, committed-use discounts
+    tool: fetch
+    when: [billable]
+    queries: ["{product} pricing"]
+    evidence_kind: price
+    max_age_days: 7
+  billing_api: &billing_api
+    name: cloud_billing_catalog
+    url_pattern: https://cloudbilling.googleapis.com/v1/services
+    holds: public list-price SKUs per service and region
+    tool: pricing_api
+    when: [billable]
+    queries: ["{product}"]
+    evidence_kind: price
+    max_age_days: 7
+  sla: &sla
+    name: sla_index
+    url_pattern: https://cloud.google.com/terms/sla
+    holds: monthly uptime commitments per service
+    tool: fetch
+    when: [availability_claim]
+    queries: ["{product} SLA"]
+    evidence_kind: sla
+    max_age_days: 30
+  rn_product: &rn_product
+    name: product_release_notes
+    url_pattern: https://cloud.google.com/{product}/docs/release-notes
+    holds: launches, deprecations, breaking changes
+    tool: fetch
+    when: [always]
+    queries: ["{product} release notes deprecation"]
+    evidence_kind: release_notes
+    max_age_days: 7
+  rn_global: &rn_global
+    name: global_release_notes
+    url_pattern: https://cloud.google.com/release-notes
+    holds: cross-product launches and deprecations
+    tool: fetch
+    when: [always]
+    queries: ["release notes"]
+    evidence_kind: release_notes
+    max_age_days: 7
+  launch: &launch
+    name: launch_stages
+    url_pattern: https://cloud.google.com/products
+    holds: launch-stage definitions (preview vs GA) and per-product stage
+    tool: fetch
+    when: [always]
+    queries: ["{product} launch stage preview GA"]
+    evidence_kind: launch_stage
+    max_age_days: 30
+  loc_product: &loc_product
+    name: product_locations
+    url_pattern: https://cloud.google.com/{product}/docs/locations
+    holds: regions and zones where the product is available
+    tool: fetch
+    when: [residency]
+    queries: ["{product} locations regions"]
+    evidence_kind: region
+    max_age_days: 30
+  loc_global: &loc_global
+    name: global_locations
+    url_pattern: https://cloud.google.com/about/locations
+    holds: Google Cloud regions, zones and per-region product availability
+    tool: fetch
+    when: [residency]
+    queries: ["Google Cloud regions"]
+    evidence_kind: region
+    max_age_days: 30
+  arch: &arch
+    name: architecture_center
+    url_pattern: https://cloud.google.com/architecture
+    holds: reference architectures and design guides
+    tool: fetch
+    when: [always]
+    queries: ["{product} reference architecture"]
+    evidence_kind: docs
+    max_age_days: 30
+  framework: &framework
+    name: architecture_framework
+    url_pattern: https://cloud.google.com/architecture/framework
+    holds: Architecture Framework pillars and recommendations
+    tool: fetch
+    when: [always]
+    queries: ["Architecture Framework {product}"]
+    evidence_kind: docs
+    max_age_days: 30
+  bulletins: &bulletins
+    name: security_bulletins
+    url_pattern: https://cloud.google.com/support/bulletins
+    holds: security bulletins and vulnerabilities
+    tool: fetch
+    when: [security_sensitive]
+    queries: ["{product} security bulletin"]
+    evidence_kind: docs
+    max_age_days: 7
+  compliance: &compliance
+    name: compliance_offerings
+    url_pattern: https://cloud.google.com/security/compliance
+    holds: certifications and compliance offerings per product
+    tool: fetch
+    when: [compliance]
+    queries: ["{product} compliance certifications"]
+    evidence_kind: docs
+    max_age_days: 30
+  oss_pypi: &oss_pypi
+    name: pypi_project
+    url_pattern: https://pypi.org/project/{package}/
+    holds: latest release, release date, licence
+    tool: oss
+    when: [open_source_pick]
+    queries: ["{package}"]
+    evidence_kind: oss
+    max_age_days: 30
+  oss_github: &oss_github
+    name: github_project
+    url_pattern: https://github.com/{owner_repo}
+    holds: last commit, stars, open issues, licence
+    tool: oss
+    when: [open_source_pick]
+    queries: ["{owner_repo}"]
+    evidence_kind: oss
+    max_age_days: 30
+
+areas:
+  scale_capacity: [*docs, *quotas, *framework]
+  latency: [*docs, *framework]
+  availability_slo: [*docs, *sla, *rn_product, *framework]
+  cost: [*pricing, *billing_api, *framework]
+  resource_hierarchy: [*docs, *arch, *framework]
+  org_policies: [*docs, *arch, *bulletins]
+  environments: [*docs, *arch, *framework]
+  tagging_cost_governance: [*docs, *billing_api, *framework]
+  authentication: [*docs, *quotas, *bulletins, *launch]
+  authorization: [*docs, *quotas, *bulletins]
+  access_control: [*docs, *bulletins, *framework]
+  secrets: [*docs, *quotas, *pricing, *bulletins]
+  api_gateway: [*docs, *quotas, *pricing, *sla, *launch, *rn_product]
+  rate_limiting: [*docs, *quotas, *rn_product]
+  waf_ddos: [*docs, *quotas, *pricing, *bulletins]
+  cdn: [*docs, *quotas, *pricing, *sla, *loc_product]
+  compute_model: [*docs, *quotas, *pricing, *sla, *launch, *loc_product, *rn_product]
+  networking: [*docs, *quotas, *pricing, *sla, *loc_product]
+  regions_residency: [*loc_global, *loc_product, *compliance, *docs]
+  models:
+    - name: vertex_model_page
+      url_pattern: https://cloud.google.com/vertex-ai/generative-ai/docs/models/{model_slug}
+      holds: capabilities, context window, output limits, regions, quotas, pricing link, lifecycle
+      tool: fetch
+      when: [always]
+      queries: ["{model_slug} Vertex AI"]
+      evidence_kind: model
+      max_age_days: 7
+      surface: vertex_ai
+    - name: vertex_model_versions
+      url_pattern: https://cloud.google.com/vertex-ai/generative-ai/docs/learn/model-versions
+      holds: model versions, release and retirement dates, lifecycle
+      tool: fetch
+      when: [always]
+      queries: ["Vertex AI model versions retirement"]
+      evidence_kind: model
+      max_age_days: 7
+      surface: vertex_ai
+    - name: gemini_api_models
+      url_pattern: https://ai.google.dev/gemini-api/docs/models
+      holds: capabilities, context window, newest releases
+      tool: fetch
+      when: [always]
+      queries: ["Gemini API models"]
+      evidence_kind: model
+      max_age_days: 7
+      surface: gemini_api
+    - name: ai_studio_docs
+      url_pattern: https://aistudio.google.com/docs/{topic}
+      holds: AI Studio model and feature documentation
+      tool: fetch
+      when: [always]
+      queries: ["AI Studio {topic}"]
+      evidence_kind: model
+      max_age_days: 7
+      surface: gemini_api
+    - name: deepmind_model_cards
+      url_pattern: https://deepmind.google/models/
+      holds: model cards, intended use, evaluations
+      tool: fetch
+      when: [always]
+      queries: ["DeepMind model card"]
+      evidence_kind: model
+      max_age_days: 30
+    - name: vertex_publisher_models
+      url_pattern: https://cloud.google.com/vertex-ai/docs/reference/rest/v1beta1/publishers.models/list
+      holds: publishers.models.list catalog with launch stage and version state
+      tool: model_catalog
+      when: [always]
+      queries: ["publishers.models.list"]
+      evidence_kind: model
+      max_age_days: 7
+      surface: vertex_ai
+  agent_framework: [*docs, *oss_pypi, *oss_github, *arch]
+  tool_mcp_layer: [*docs, *oss_pypi, *oss_github]
+  skill_registry: [*docs, *oss_github]
+  prompt_model_versioning: [*docs, *quotas, *pricing]
+  ai_evaluation: [*docs, *pricing, *oss_pypi]
+  guardrails: [*docs, *pricing, *quotas, *launch]
+  operational_db: [*docs, *quotas, *pricing, *sla, *loc_product, *launch]
+  analytical_db: [*docs, *quotas, *pricing, *sla, *loc_product, *launch]
+  vector_db: [*docs, *quotas, *pricing, *launch, *oss_pypi, *oss_github]
+  caching: [*docs, *quotas, *pricing, *sla, *oss_github]
+  etl_elt: [*docs, *quotas, *pricing, *launch, *oss_pypi]
+  storage: [*docs, *quotas, *pricing, *sla, *loc_product]
+  data_catalog_lineage: [*docs, *pricing, *launch]
+  backup_retention: [*docs, *quotas, *pricing, *sla]
+  messaging_eventing: [*docs, *quotas, *pricing, *sla, *oss_github]
+  api_integration: [*docs, *quotas, *pricing]
+  workflow_orchestration: [*docs, *quotas, *pricing, *oss_github]
+  encryption: [*docs, *compliance, *bulletins]
+  dlp: [*docs, *quotas, *pricing]
+  audit_logging: [*docs, *quotas, *pricing, *compliance]
+  compliance_mapping: [*compliance, *docs, *bulletins]
+  ci_cd: [*docs, *quotas, *pricing, *oss_github]
+  versioning: [*docs, *rn_global]
+  release_strategy: [*docs, *framework, *rn_product]
+  rollback: [*docs, *framework]
+  monitoring: [*docs, *quotas, *pricing, *oss_pypi]
+  observability: [*docs, *quotas, *pricing, *oss_github]
+  alerting: [*docs, *quotas, *pricing]
+  incident_management: [*docs, *arch, *framework]
+  runbooks: [*docs, *framework]
+  disaster_recovery: [*docs, *sla, *loc_product, *framework]
+  testing_strategy: [*docs, *framework, *oss_pypi]
+  evaluation: [*docs, *framework, *oss_pypi]
+  output_delivery: [*docs, *quotas, *pricing]
+  timeouts_retries: [*docs, *quotas, *framework]
+  circuit_breaking: [*docs, *framework, *oss_github]
+  idempotency_dedup: [*docs, *framework]
+  backpressure_queueing: [*docs, *quotas, *framework]
+  graceful_degradation: [*docs, *framework]
+  quotas_limits: [*quotas, *docs, *rn_product]
+  data_consistency: [*docs, *sla, *framework]
+  multizone_failover: [*docs, *sla, *loc_product, *framework]
