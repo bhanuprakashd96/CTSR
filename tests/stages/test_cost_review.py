@@ -15,7 +15,7 @@ from csa.graph.state import DesignState
 from csa.requirements.intake import IntakeAssessment, RelatedRequirement
 from csa.requirements.registry import RequirementRegistry
 from csa.schemas.decision import CoverageArea
-from csa.schemas.design import CloudDesign, CostEstimate, PillarFinding
+from csa.schemas.design import AcceptedRisk, CloudDesign, CostEstimate, PillarFinding
 from csa.schemas.profile import OrgProfile
 from csa.stages.cost_review import (
     PILLARS,
@@ -349,14 +349,16 @@ def gate_input(**over: Any) -> dict[str, Any]:
 
 @pytest.fixture
 def paused_gate(make_grounded_ctx: MakeGroundedCtx, store: InMemoryStore) -> Callable[..., Any]:
-    async def go(extra_script: dict[str, list[Any]] | None = None) -> tuple[Any, FakeAgentRunner]:
+    async def go(
+        extra_script: dict[str, list[Any]] | None = None, **state: Any
+    ) -> tuple[Any, FakeAgentRunner]:
         script: dict[str, list[Any]] = {
             "finops": [cost_out(), CHEAPEST, *(extra_script or {}).get("finops", [])],
             "solution_architect": [pillars(), pillars()],
             "requirements_analyst": (extra_script or {}).get("requirements_analyst", []),
         }
         graph, runner = gate_graph(make_grounded_ctx, script, store)
-        first = await graph.ainvoke(gate_input(), cfg())
+        first = await graph.ainvoke(gate_input(**state), cfg())
         value = pause(first)
         assert value["type"] == "budget_infeasible"
         assert value["gap_usd"] == 200.0
@@ -383,6 +385,17 @@ async def test_accept_overrun_records_the_risk_and_the_next_cost_pass_does_not_p
     assert [c[0] for c in runner.calls].count(
         "finops"
     ) == 3  # pass 1: cost + cheapest; pass 2: cost
+
+
+async def test_a_new_accepted_overrun_replaces_the_stale_one(
+    paused_gate: Callable[..., Any],
+) -> None:
+    stale = AcceptedRisk(id="risk:budget:100.00", text="old overrun", owner="requester",
+                         source="budget", record_ids=[])  # fmt: skip
+    other = AcceptedRisk(id="risk:x", text="other", owner="ciso", source="fmea", record_ids=[])
+    graph, _ = await paused_gate({"finops": [cost_out()]}, accepted_risks=[stale, other])
+    done = await graph.ainvoke(Command(resume={"action": "accept_overrun"}), cfg())
+    assert [r.id for r in done["accepted_risks"]] == ["risk:x", "risk:budget:200.00"]
 
 
 async def test_resuming_the_gate_does_not_rerun_cost(paused_gate: Callable[..., Any]) -> None:

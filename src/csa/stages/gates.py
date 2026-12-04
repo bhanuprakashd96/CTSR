@@ -280,8 +280,10 @@ async def budget_gate_node(state: DesignState, *, ctx: RunContext) -> Command[An
             record_ids=[],
         )
         decision = {"action": "accept_overrun", "accepted_gap_usd": gap}
+        kept = [r for r in state.get("accepted_risks") or [] if r.source != "budget"]
         return Command(
-            update={"accepted_risks": [risk], "budget_decision": decision}, goto="review_board"
+            update={"accepted_risks": Reset([*kept, risk]), "budget_decision": decision},
+            goto="review_board",
         )
     if reply.action == "new_budget":
         areas = cost_driving_areas(state["cost"], state["design"])
