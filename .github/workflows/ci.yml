@@ -13,6 +13,12 @@ jobs:
       - run: uv run ruff check .
       - run: uv run mypy --strict src
       - run: uv run pytest -m "not live and not integration" --cov=csa --cov-fail-under=80
+      - name: Coverage >= 95% per critical-path file
+        run: |
+          for f in src/csa/review/*.py src/csa/requirements/trace.py \
+                   src/csa/graph/routing.py src/csa/grounding/source_map.py; do
+            uv run coverage report --include="$f" --fail-under=95 || exit 1
+          done
 
   integration:
     runs-on: ubuntu-latest
