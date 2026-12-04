@@ -60,11 +60,23 @@ def _render_one(view: DiagramView, out: Path) -> list[Path]:
 
 def render_views(views: Sequence[DiagramView], out_dir: str | Path) -> list[Path]:
     """Render every view to PNG and SVG in `out_dir`. Without Graphviz nothing is rendered: a
-    note file is written and returned instead, and the call does not fail."""
+    note file is written and returned instead, and the call does not fail. A view that fails to
+    render is skipped and named, one per line, in the returned note file."""
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     if shutil.which("dot") is None:
         note = out / NOTE_FILE
         note.write_text(GRAPHVIZ_NOTE + "\n", encoding="utf-8")
         return [note]
-    return [path for view in views for path in _render_one(view, out)]
+    paths: list[Path] = []
+    failures: list[str] = []
+    for view in views:
+        try:
+            paths += _render_one(view, out)
+        except Exception as err:  # a failed render must not cost the run its package
+            failures.append(f"{view.id}: not rendered ({err})")
+    if failures:
+        note = out / NOTE_FILE
+        note.write_text("\n".join(failures) + "\n", encoding="utf-8")
+        paths.append(note)
+    return paths

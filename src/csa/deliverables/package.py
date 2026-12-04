@@ -594,19 +594,44 @@ def _minutes_md(state: DesignState) -> str:
     return "# Architecture review minutes\n\nNo review board met: no design was produced.\n"
 
 
+def _drop_dangling_edges(
+    views: Sequence[DiagramView],
+) -> tuple[list[DiagramView], list[str]]:
+    """The views without edges whose ends are not nodes of the view, and a note per dropped edge."""
+    kept: list[DiagramView] = []
+    notes: list[str] = []
+    for view in views:
+        known = {n.id for n in view.nodes}
+        bad = [e for e in view.edges if e.src not in known or e.dst not in known]
+        notes += [f"{view.id}: edge {e.src!r} -> {e.dst!r} dropped (unknown node)" for e in bad]
+        kept.append(
+            view.model_copy(update={"edges": [e for e in view.edges if e not in bad]})
+            if bad
+            else view
+        )
+    return kept, notes
+
+
 def _write_diagrams(views: Sequence[DiagramView], out: Path) -> tuple[frozenset[str], list[str]]:
     """Mermaid and draw.io sources plus the renders; returns the stems that have a PNG and
     the notes the renderer left."""
     folder = out / DIAGRAMS_DIR
     folder.mkdir(parents=True, exist_ok=True)
+    views, dropped = _drop_dangling_edges(views)
     for view in views:
         (folder / f"{view_stem(view.id)}.mmd").write_text(to_mermaid(view), encoding="utf-8")
     if views:
         (folder / DRAWIO_FILE).write_text(to_drawio(views), encoding="utf-8")
     produced = render_views(views, folder) if views else []
     stems = frozenset(p.stem for p in produced if p.suffix == ".png")
-    notes = [p.read_text(encoding="utf-8").strip() for p in produced if p.name == NOTE_FILE]
-    return stems, notes
+    notes = [
+        line
+        for p in produced
+        if p.name == NOTE_FILE
+        for line in p.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    return stems, [*dropped, *notes]
 
 
 def write_package(state: DesignState, out_dir: str | Path) -> Path:

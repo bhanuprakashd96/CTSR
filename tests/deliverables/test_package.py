@@ -6,10 +6,12 @@ from pathlib import Path
 
 import pytest
 
+from csa.deliverables import render
 from csa.deliverables.export import export_package
 from csa.deliverables.package import write_package
 from csa.deliverables.render import NOTE_FILE
 from csa.schemas.decision import COVERAGE_GROUPS, UNVERIFIED, CoverageArea
+from csa.schemas.diagram import DiagramEdge, DiagramView
 from csa.schemas.manifest import RunManifest
 from tests.deliverables.conftest import MANIFEST, make_design, make_state, rec
 from tests.grounding.conftest import evidence
@@ -180,6 +182,38 @@ def test_missing_graphviz_note_reaches_the_design_notes(
     assert "Graphviz" in (out / "design.md").read_text().split("## 14. Notes")[1]
     assert (out / "diagrams" / NOTE_FILE).is_file()
     assert "```mermaid" in (out / "design.md").read_text()
+
+
+def test_a_view_with_a_dangling_edge_still_yields_a_package(tmp_path: Path) -> None:
+    design = make_design()
+    ghost = DiagramEdge(src="user", dst="ghost", label="x")
+    broken = [
+        v.model_copy(update={"edges": [*v.edges, ghost]}) if v.id == "overview" else v
+        for v in design.views
+    ]  # fmt: skip
+    state = make_state(design=design.model_copy(update={"views": broken}), manifest=MANIFEST)
+
+    out = write_package(state, tmp_path)
+
+    notes = (out / "design.md").read_text().split("## 14. Notes")[1]
+    assert "overview: edge" in notes and "'ghost'" in notes
+    assert (out / "diagrams" / "overview.mmd").is_file()
+
+
+def test_a_render_failure_is_noted_and_the_package_is_still_written(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def boom(view: DiagramView, out: Path) -> list[Path]:
+        raise RuntimeError("dot crashed")
+
+    monkeypatch.setattr(shutil, "which", lambda _name: "/usr/bin/dot")
+    monkeypatch.setattr(render, "_render_one", boom)
+
+    out = write_package(make_state(manifest=MANIFEST), tmp_path)
+
+    notes = (out / "design.md").read_text().split("## 14. Notes")[1]
+    assert "overview: not rendered (dot crashed)" in notes
+    assert "request: not rendered (dot crashed)" in notes
 
 
 def test_manifest_is_required_and_written(tmp_path: Path) -> None:
