@@ -29,7 +29,7 @@ from csa.memory.versions import (
 )
 from csa.program.model import Program
 from csa.program.service import Flag, program_markdown, program_view
-from csa.review.stakeholders import HUMAN_KEY
+from csa.review.external import final_blockers
 from csa.schemas.design import CloudDesign
 from csa.schemas.manifest import RunManifest
 from csa.schemas.profile import OrgProfile
@@ -49,15 +49,8 @@ def design_status(state: DesignState) -> Status:
     exception; otherwise `draft`."""
     if state.get("error"):
         return "incomplete"
-    signed = any(
-        s.stakeholder == HUMAN_KEY and s.status == "signed" for s in state.get("signoffs") or []
-    )
-    human_open = any(r.review_status == "human_open" for r in all_records(state)) or any(
-        r.source == "human_open" for r in state.get("accepted_risks") or []
-    )
-    excepted = {e.rule for e in state.get("exceptions") or []}
-    blocked = any(r.blocking and r.rule not in excepted for r in state.get("accepted_risks") or [])
-    return "final" if signed and not human_open and not blocked else "draft"
+    human_open = any(r.review_status == "human_open" for r in all_records(state))
+    return "draft" if human_open or final_blockers(state) else "final"
 
 
 async def _library_versions(ctx: RunContext, state: DesignState) -> dict[str, str]:
