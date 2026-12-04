@@ -13,6 +13,7 @@ from langchain_core.tools import BaseTool
 from pydantic import BaseModel, ValidationError
 
 from csa.config import Settings, model_for
+from csa.hooks.validation import OutputInvalid
 from csa.runtime.attempts import AllModelsFailed, AttemptBudgetMiddleware, build_model
 
 __all__ = ["AgentRunner", "AllModelsFailed", "LangChainAgentRunner", "MalformedModelOutput"]
@@ -29,7 +30,7 @@ class _NoStructuredResponse(Exception):
     """The agent finished without producing a structured response."""
 
 
-_SCHEMA_FAILURES = (StructuredOutputError, ValidationError, _NoStructuredResponse)
+_SCHEMA_FAILURES = (StructuredOutputError, ValidationError, _NoStructuredResponse, OutputInvalid)
 
 
 class MalformedModelOutput(Exception):

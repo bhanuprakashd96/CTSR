@@ -44,10 +44,52 @@ cache:
 
 org_id: default
 
-roles: []                  # filled by the agent-roles task
+# Every agent role. Group specialists use the coverage-group key; the 16 board stakeholders are
+# business_sponsor, enterprise_architect, solution_architect, arbiter (ARB chair), ciso,
+# compliance_dpo, finops, sre, platform_devops, data_architect, ai_ml_lead, engineering_lead,
+# qa_lead, procurement, ux_advocate, project_manager.
+roles:
+  - framing
+  - ideation
+  - feasibility
+  - gcp_lead
+  - non_functional_targets
+  - identity_access
+  - edge
+  - foundation
+  - compute_infra
+  - ai_platform
+  - data
+  - integration
+  - security_compliance
+  - delivery
+  - operations
+  - quality
+  - output
+  - resilience
+  - finops
+  - business_sponsor
+  - enterprise_architect
+  - solution_architect
+  - ciso
+  - compliance_dpo
+  - sre
+  - platform_devops
+  - data_architect
+  - engineering_lead
+  - qa_lead
+  - ux_advocate
+  - project_manager
+  - ai_ml_lead
+  - procurement
+  - arbiter
+  - devils_advocate
+  - refine
+  - requirements_analyst
+  - document_extractor
 
 hooks:
-  tool_policy: {}          # {role: [tool names]}; filled by the agent-roles task
+  tool_policy: {}          # {role: [tool names]} overrides; defaults ship in config/tool_policy.yaml
 
 skills:
   dir: skills/

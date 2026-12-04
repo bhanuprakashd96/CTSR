@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from typing import Any
 
 import httpx
@@ -17,6 +18,9 @@ from csa.config import Settings
 
 ATTEMPTS_PER_REQUEST = 2
 UNKNOWN_ROLE = "unknown"
+DEFAULT_ORG_ID = "default"
+DEFAULT_THREAD_ID = "local"
+DEFAULT_PROJECT_ID = "unscoped"
 SERVER_ERROR_FLOOR = 500
 RATE_LIMITED = 429
 
@@ -42,6 +46,27 @@ def run_config() -> dict[str, Any]:
         return dict(get_config().get("configurable") or {})
     except RuntimeError:
         return {}
+
+
+@dataclass(frozen=True)
+class RunIdentity:
+    org_id: str
+    thread_id: str
+    project_id: str
+    run_seq: int | str
+    role: str
+
+
+def run_identity() -> RunIdentity:
+    """Who the current run belongs to, from the runnable config, with POC defaults."""
+    cfg = run_config()
+    return RunIdentity(
+        org_id=str(cfg.get("org_id", DEFAULT_ORG_ID)),
+        thread_id=str(cfg.get("thread_id", DEFAULT_THREAD_ID)),
+        project_id=str(cfg.get("project_id", DEFAULT_PROJECT_ID)),
+        run_seq=cfg.get("run_seq", 0),
+        role=str(cfg.get("role", UNKNOWN_ROLE)),
+    )
 
 
 def is_transient(error: BaseException) -> bool:
