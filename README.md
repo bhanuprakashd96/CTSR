@@ -230,9 +230,9 @@ uv run pytest -m "not live and not integration" --cov=csa --cov-fail-under=80
 - **Live suites** (real models and web) are marked `live` and run **only behind `CSA_LIVE=1`**
   (with the model keys set); otherwise they are skipped.
 - **CI** (`.github/workflows/ci.yml`): ruff, `mypy --strict src` and the non-live suite with
-  coverage of at least 80% overall (at least 95% on `review/`, `requirements/trace.py`,
-  `graph/routing.py` and `grounding/source_map.py`); a separate job runs the `integration` tests
-  against a pgvector service.
+  coverage of at least 80% overall (enforced); a separate job runs the `integration` tests
+  against a pgvector service. The target for `review/`, `requirements/trace.py`,
+  `graph/routing.py` and `grounding/source_map.py` is 95%, but CI does not enforce it per module.
 - **Evals** (`.github/workflows/eval.yml`, manual or nightly, never on push): a golden set is built
   with `CSA_LIVE=1 uv run python -m evals.build_golden --count 15`, then scored with
   `CSA_LIVE=1 uv run python -m evals.run_eval`, which writes `evals/report.md` and
