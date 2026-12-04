@@ -98,10 +98,11 @@ def _dissent(state: DesignState) -> list[str]:
 
 def _open_objection_actions(state: DesignState) -> list[str]:
     rulings = _rulings(state)
+    closed = {o.id for o in state.get("closed_human_objections") or []}
     actions = []
     for o in _objections(state):
         r = rulings.get(o.id)
-        if r is not None and r.outcome == "overruled":
+        if o.id in closed or (r is not None and r.outcome == "overruled"):
             continue
         verb = "Revise the design for" if r is not None and r.outcome == "revise" else "Respond to"
         where = o.record_id or o.target or "design"

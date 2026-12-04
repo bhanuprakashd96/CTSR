@@ -269,6 +269,7 @@ async def test_minutes_keep_human_objection_and_rebuttal_after_each_closing_deci
         minutes = write_minutes(values)
         assert '"Cold starts hurt us"' in minutes, closing
         assert "Rebuttal: min-instances=1 removes cold starts" in minutes, closing
+        assert "human:1" not in minutes.split("## Actions")[1], closing
 
 
 async def test_minutes_keep_a_dismissed_objection_through_a_later_board_rerun(
@@ -282,3 +283,5 @@ async def test_minutes_keep_a_dismissed_objection_through_a_later_board_rerun(
     await flow.resume({"decision": "dismiss", "ids": ["human:2"]})
     minutes = write_minutes(await flow.values())
     assert '"EU only"' in minutes and "Cloud Run cold starts are unacceptable" in minutes
+    actions = minutes.split("## Actions")[1]
+    assert "human:1" not in actions and "human:2" not in actions
