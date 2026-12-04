@@ -336,17 +336,24 @@ def _pack(severity: str = "must") -> StandardsPack:
 
 def test_conformance_passes_for_a_complete_met_assessment() -> None:
     met = ControlAssessment(pack_id="p1", control_id="C-1", status="met", linked_ids=["r1"])
-    assert check_conformance([_pack()], [met]) == []
+    assert check_conformance(design_of(), [_pack()], [met]) == []
 
 
 def test_conformance_fails_for_unassessed_incomplete_and_must_gaps() -> None:
-    assert check_conformance([_pack()], []) == ["p1/C-1: control not assessed"]
+    assert check_conformance(design_of(), [_pack()], []) == ["p1/C-1: control not assessed"]
     bare = ControlAssessment(pack_id="p1", control_id="C-1", status="met")
-    assert "needs the ids" in check_conformance([_pack()], [bare])[0]
+    assert "needs the ids" in check_conformance(design_of(), [_pack()], [bare])[0]
     gap = ControlAssessment(
         pack_id="p1", control_id="C-1", status="gap", mitigation="compensate later"
     )
-    assert check_conformance([_pack()], [gap]) == ["C-1: must control assessed as a gap (Pack 1)"]
+    assert check_conformance(design_of(), [_pack()], [gap]) == [
+        "C-1: must control assessed as a gap (Pack 1)"
+    ]
+
+
+def test_conformance_ignores_packs_owned_only_by_out_of_scope_stakeholders() -> None:
+    out_of_scope = _pack().model_copy(update={"owner_role": "data_architect"})
+    assert check_conformance(design_of(), [out_of_scope], []) == []
 
 
 # --- profile violations ---------------------------------------------------------------------

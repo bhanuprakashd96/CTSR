@@ -53,6 +53,21 @@ DEFECTS_SHOWN = 5
 EXIT_REGRESSION = 1
 EXIT_NO_GOLDEN = 2
 PROFILE_METRIC = "profile_violations_flagged"
+DESIGN_METRIC = "design_produced"
+CASE_METRICS = (
+    "coverage",
+    "alternatives",
+    "sources",
+    "models_exist",
+    "model_surfaces",
+    "right_sizing",
+    "fmea",
+    "diagrams",
+    "traceability",
+    "conformance",
+    "fmea_recall",
+    "answer_consistency",
+)
 AUTO_ANSWERS: dict[str, Any] = {
     "missing_facts": "No further detail is available: assume sensible defaults and record each "
     "as an assumption.",
@@ -116,21 +131,22 @@ def _structural_defects(o: CaseOutcome, design: CloudDesign) -> dict[str, list[s
         "fmea": checks.check_fmea(design),
         "diagrams": checks.check_diagrams(design),
         "traceability": checks.check_traceability(design, o.requirements),
-        "conformance": checks.check_conformance(o.library, o.assessments, o.exceptions),
+        "conformance": checks.check_conformance(design, o.library, o.assessments, o.exceptions),
     }
 
 
 def score_case(case: GoldenCase, outcome: CaseOutcome) -> CaseScore:
     """Score one outcome: 1.0 or 0.0 per structural check, a ratio for FMEA recall and answer
-    consistency. A run that produced no design scores 0.0 on every check."""
+    consistency. A run that produced no design scores 0.0 on every check, so it drags every
+    averaged metric (and `design_produced`) down instead of vanishing from them."""
     design = outcome.design
     if design is None:
         reason = outcome.error or "no design was produced"
-        return CaseScore(
-            case.reference_url, {"design_produced": 0.0}, {"design_produced": [reason]}
-        )
+        zeros = {name: 0.0 for name in (DESIGN_METRIC, *CASE_METRICS)}
+        return CaseScore(case.reference_url, zeros, {DESIGN_METRIC: [reason]})
     defects = _structural_defects(outcome, design)
-    scores = {name: 0.0 if found else 1.0 for name, found in defects.items()}
+    scores = {DESIGN_METRIC: 1.0}
+    scores |= {name: 0.0 if found else 1.0 for name, found in defects.items()}
     scores["fmea_recall"] = checks.fmea_recall(design, case.reference_failure_modes)
     if outcome.answer_consistency is not None:
         scores["answer_consistency"] = outcome.answer_consistency

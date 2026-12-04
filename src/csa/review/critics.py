@@ -336,34 +336,48 @@ def _served(index: TraceIndex, element_id: str) -> list[str]:
         return []
 
 
-async def standards_critic(state: DesignState, ctx: RunContext) -> list[Objection]:
-    """Every control of every pack owned by an active stakeholder is assessed and the assessment
-    is complete; a `must` control assessed as a gap is a `must` objection (its rule is the control
-    id, so an `ExceptionApproval` for that control clears it). Packs whose owners are all out of
-    scope have no assessor, so they are not required."""
+def conformance_defects(
+    design: CloudDesign,
+    library: Sequence[StandardsPack],
+    assessments: Sequence[ControlAssessment],
+    exceptions: Sequence[Any] = (),
+) -> list[tuple[str, str, Severity]]:
+    """`(control id, text, severity)` for every control of every pack owned by an active
+    stakeholder that is unassessed or incompletely assessed, and for every `must` control assessed
+    as a gap without an approved exception (its rule is the control id). Packs whose owners are
+    all out of scope have no assessor, so they are not required."""
     from csa.review.stakeholders import active_stakeholders  # stakeholders imports this module
 
-    active, _ = active_stakeholders(state["design"], state.get("brief"))
-    library = [p for p in await library_of(ctx, state) if any(s.owns(p) for s in active)]
-    approved = {e.rule for e in state.get("exceptions") or []}
-    assessed: dict[tuple[str, str], ControlAssessment] = {
-        (a.pack_id, a.control_id): a for a in state.get("assessments") or []
-    }
-    out: list[Objection] = []
-    for pack in library:
+    active, _ = active_stakeholders(design, None)
+    approved = {e.rule for e in exceptions}
+    assessed = {(a.pack_id, a.control_id): a for a in assessments}
+    out: list[tuple[str, str, Severity]] = []
+    for pack in (p for p in library if any(s.owns(p) for s in active)):
         for c in pack.controls:
             a = assessed.get((pack.id, c.id))
             if a is None:
-                text = f"{pack.id}/{c.id}: control not assessed"
-                out.append(make_objection("standards_critic", text, target=c.id))
+                out.append((c.id, f"{pack.id}/{c.id}: control not assessed", "should"))
                 continue
-            out += [
-                make_objection("standards_critic", d, target=c.id) for d in validate_assessment(a)
-            ]
+            out += [(c.id, d, "should") for d in validate_assessment(a)]
             if a.status == "gap" and c.severity == "must" and c.id not in approved:
                 text = f"{c.id}: must control assessed as a gap ({pack.name} {pack.version})"
-                out.append(make_objection("standards_critic", text, target=c.id, severity="must"))
+                out.append((c.id, text, "must"))
     return out
+
+
+async def standards_critic(state: DesignState, ctx: RunContext) -> list[Objection]:
+    """Every standards control in scope is assessed and the assessment is complete; a `must`
+    control assessed as a gap is a `must` objection that an `ExceptionApproval` clears."""
+    defects = conformance_defects(
+        state["design"],
+        await library_of(ctx, state),
+        state.get("assessments") or [],
+        state.get("exceptions") or [],
+    )
+    return [
+        make_objection("standards_critic", text, target=control_id, severity=severity)
+        for control_id, text, severity in defects
+    ]
 
 
 def _over(limit: Any, value: float) -> bool:

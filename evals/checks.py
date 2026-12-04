@@ -20,6 +20,7 @@ from csa.grounding.source_map import SourceMap
 from csa.requirements.model import Requirement
 from csa.requirements.trace import TraceIndex
 from csa.review.critics import (
+    conformance_defects,
     coverage_defects,
     diagram_defects,
     fmea_defects,
@@ -29,7 +30,7 @@ from csa.review.critics import (
 from csa.schemas.decision import UNVERIFIED, CoverageArea, DecisionRecord
 from csa.schemas.design import AcceptedRisk, CloudDesign, ExceptionApproval
 from csa.schemas.profile import OrgProfile
-from csa.standards.conformance import ControlAssessment, validate_assessment
+from csa.standards.conformance import ControlAssessment
 from csa.standards.guardrails import check_hard_guardrails
 from csa.standards.model import StandardsPack
 
@@ -155,24 +156,14 @@ def check_traceability(design: CloudDesign, requirements: Iterable[Requirement])
 
 
 def check_conformance(
+    design: CloudDesign,
     library: Sequence[StandardsPack],
     assessments: Sequence[ControlAssessment],
     exceptions: Sequence[ExceptionApproval] = (),
 ) -> list[str]:
-    """Every control is assessed completely, and no `must` control stands as an unexcepted gap."""
-    assessed = {(a.pack_id, a.control_id): a for a in assessments}
-    approved = {e.rule for e in exceptions}
-    out: list[str] = []
-    for pack in library:
-        for c in pack.controls:
-            a = assessed.get((pack.id, c.id))
-            if a is None:
-                out.append(f"{pack.id}/{c.id}: control not assessed")
-                continue
-            out += validate_assessment(a)
-            if a.status == "gap" and c.severity == "must" and c.id not in approved:
-                out.append(f"{c.id}: must control assessed as a gap ({pack.name} {pack.version})")
-    return out
+    """Every in-scope control is assessed completely, and no `must` control stands as an
+    unexcepted gap."""
+    return [text for _, text, _ in conformance_defects(design, library, assessments, exceptions)]
 
 
 def fmea_recall(design: CloudDesign, reference_failure_modes: Sequence[str]) -> float:

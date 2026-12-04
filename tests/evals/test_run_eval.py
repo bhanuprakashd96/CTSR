@@ -53,8 +53,22 @@ def test_score_case_scores_structural_checks_and_recall() -> None:
 
 def test_score_case_without_a_design_scores_zero_with_the_reason() -> None:
     scored = score_case(golden(), CaseOutcome(design=None, source_map=GCP, error="budget"))
-    assert scored.scores == {"design_produced": 0.0}
+    assert scored.scores == dict.fromkeys(["design_produced", *ev.CASE_METRICS], 0.0)
     assert scored.defects == {"design_produced": ["budget"]}
+
+
+def test_a_produced_design_scores_design_produced_and_every_case_metric() -> None:
+    scores = score_case(golden(), outcome(answer_consistency=1.0)).scores
+    assert scores["design_produced"] == 1.0 and set(scores) == {"design_produced", *ev.CASE_METRICS}
+
+
+def test_one_failed_case_among_many_is_a_regression() -> None:
+    ok, failed = outcome(answer_consistency=1.0), CaseOutcome(design=None, source_map=GCP)
+    scored = [score_case(golden("a"), ok)] * 14 + [score_case(golden("b"), failed)]
+    scores = ev._aggregate(scored, [])
+    baseline = ev._aggregate([score_case(golden("a"), ok)] * 15, [])
+    found = find_regressions(scores, baseline, 0.05)
+    assert any(f.startswith("design_produced") for f in found)
 
 
 def test_conflict_profile_bans_the_first_reference_service() -> None:
