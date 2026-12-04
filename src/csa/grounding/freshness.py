@@ -1,0 +1,95 @@
+"""Evidence freshness: age limits per kind and re-validation of a reopened design."""
+
+from __future__ import annotations
+
+import re
+
+from csa.config import Settings
+from csa.grounding.fetch import FetchedPage
+from csa.grounding.tools import GroundingTools
+from csa.hooks.evidence import UNVERIFIED, Clock, utcnow
+from csa.schemas.decision import CoverageArea, DecisionRecord, Evidence
+from csa.schemas.design import CloudDesign
+
+DEFAULT_AGE_KEY = "docs"
+AGE_KEY_BY_KIND = {"price": "price", "model": "model", "oss": "oss", "standard": "standard"}
+UNAGED_KINDS = frozenset({"document"})
+RETIREMENT = re.compile(r"deprecat|retire|sunset|end of life|discontinu|shut ?down", re.IGNORECASE)
+NAME_WORD = re.compile(r"[A-Za-z0-9][A-Za-z0-9.+-]{3,}")
+CONTEXT_CHARS = 200
+
+
+def is_stale(evidence: Evidence, settings: Settings, now: Clock = utcnow) -> bool:
+    """True when the evidence is older than `grounding.max_evidence_age_days` for its kind
+    (price/model/oss/standard have their own limit, every other kind uses docs). `UNVERIFIED`
+    markers and imported documents never go stale: there is nothing to re-read."""
+    if evidence.source_url == UNVERIFIED or evidence.kind in UNAGED_KINDS:
+        return False
+    limit = settings.grounding.max_evidence_age_days[
+        AGE_KEY_BY_KIND.get(evidence.kind, DEFAULT_AGE_KEY)
+    ]
+    return (now() - evidence.retrieved_at).days > limit
+
+
+def _retirement_flags(record: DecisionRecord, page: FetchedPage) -> list[str]:
+    """One flag when the page speaks of deprecation or retirement within a few hundred
+    characters of the chosen service's name."""
+    names = {w.lower() for w in NAME_WORD.findall(record.chosen)}
+    for match in RETIREMENT.finditer(page.text):
+        window = page.text[
+            max(0, match.start() - CONTEXT_CHARS) : match.end() + CONTEXT_CHARS
+        ].lower()
+        if any(name in window for name in names):
+            word = match.group(0).lower()
+            return [f"{record.id}: {page.url} mentions '{word}' near {record.chosen!r}"]
+    return []
+
+
+async def _refresh(
+    record: DecisionRecord, tools: GroundingTools, settings: Settings, now: Clock
+) -> tuple[DecisionRecord, list[str]]:
+    flags: list[str] = []
+    refreshed: list[Evidence] = []
+    for evidence in record.evidence:
+        if not is_stale(evidence, settings, now):
+            refreshed.append(evidence)
+            continue
+        url = str(evidence.source_url)
+        page = await tools.refetch(url)
+        if page is None:
+            flags.append(f"{record.id}: could not re-validate {url}")
+            refreshed.append(evidence)
+            continue
+        flags += _retirement_flags(record, page)
+        refreshed.append(
+            evidence.model_copy(update={"retrieved_at": page.retrieved_at, "sha256": page.sha256})
+        )
+    return record.model_copy(update={"evidence": refreshed}), flags
+
+
+async def revalidate(
+    design: CloudDesign, tools: GroundingTools, settings: Settings, *, clock: Clock = utcnow
+) -> tuple[CloudDesign, list[str]]:
+    """Re-read every stale evidence page, restamp it, and flag records whose chosen service or
+    model is deprecated or retired (page text near its name; the Vertex catalog's lifecycle for
+    models). Returns the refreshed design and the flags for the review to raise."""
+    records: list[DecisionRecord] = []
+    flags: list[str] = []
+    for record in design.records:
+        refreshed, found = await _refresh(record, tools, settings, clock)
+        records.append(refreshed)
+        flags += found
+    models = [r for r in records if r.layer == CoverageArea.models and not r.not_needed]
+    if models:
+        catalog = await tools.publisher_models()
+        for record in models:
+            if catalog is None:
+                flags.append(f"{record.id}: model lifecycle could not be read from the catalog")
+                continue
+            chosen = record.chosen.lower()
+            flags += [
+                f"{record.id}: model {m.model_id} is {m.launch_stage or m.version_state}"
+                for m in catalog
+                if m.model_id.lower() in chosen and m.is_retired_or_deprecated
+            ]
+    return design.model_copy(update={"records": records}), flags

@@ -1,0 +1,19 @@
+# Azure source roots. Stage 1 records and link-checks them; the per-area map is seeded in Stage 2.
+cloud: azure
+version: "2026-12-04"
+
+roots:
+  - learn.microsoft.com
+  - azure.microsoft.com
+  - prices.azure.com
+
+entry_points:
+  docs: https://learn.microsoft.com/azure/
+  architecture_center: https://learn.microsoft.com/azure/architecture/
+  well_architected: https://learn.microsoft.com/azure/well-architected/
+  pricing: https://azure.microsoft.com/pricing/
+  retail_prices_api: https://prices.azure.com/api/retail/prices
+  foundry_models: https://learn.microsoft.com/azure/ai-foundry/
+  updates: https://azure.microsoft.com/updates/
+
+areas: {}

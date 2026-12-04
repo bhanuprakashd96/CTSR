@@ -1,0 +1,18 @@
+# AWS source roots. Stage 1 records and link-checks them; the per-area map is seeded in Stage 2.
+cloud: aws
+version: "2026-12-04"
+
+roots:
+  - docs.aws.amazon.com
+  - aws.amazon.com
+
+entry_points:
+  docs: https://docs.aws.amazon.com/
+  architecture_center: https://aws.amazon.com/architecture/
+  well_architected: https://docs.aws.amazon.com/wellarchitected/latest/framework/welcome.html
+  pricing: https://aws.amazon.com/pricing/
+  bedrock_models: https://docs.aws.amazon.com/bedrock/latest/userguide/models-supported.html
+  whats_new: https://aws.amazon.com/new/
+  security_bulletins: https://aws.amazon.com/security/security-bulletins/
+
+areas: {}
