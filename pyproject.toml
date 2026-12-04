@@ -17,6 +17,7 @@ dependencies = [
   "markitdown[docx,pdf,pptx]==0.1.10",
   "diagrams==0.25.1",
   "pypandoc-binary==1.17",
+  "langfuse==5.3.0",
 ]
 
 [project.scripts]
