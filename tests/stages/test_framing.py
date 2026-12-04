@@ -1,0 +1,185 @@
+from collections.abc import Callable
+
+from langgraph.store.memory import InMemoryStore
+from langgraph.types import Command
+
+from csa.context import RunContext
+from csa.graph.routing import cloud_note
+from csa.memory.store import NS
+from csa.requirements.registry import RequirementRegistry
+from csa.schemas.profile import OrgProfile
+from csa.stages.intake import PROFILE_KEY
+from tests.fakes import FakeAgentRunner
+from tests.stages.conftest import (
+    build_graph,
+    cfg,
+    framed,
+    framing_calls,
+    human,
+    pause,
+)
+
+MakeCtx = Callable[..., RunContext]
+MISSING = {"missing_critical": ["Is personal data involved?"]}
+
+
+async def test_missing_facts_pause_does_not_rerun_framing_until_answered(
+    make_ctx: MakeCtx, store: InMemoryStore
+) -> None:
+    runner = FakeAgentRunner({"framing": [framed(brief_over=MISSING), framed()]})
+    graph = build_graph(make_ctx(runner), store)
+    config = cfg()
+
+    paused = await graph.ainvoke(human("Build a video generator"), config)
+
+    assert pause(paused) == {
+        "type": "missing_facts",
+        "questions": ["Is personal data involved?"],
+    }
+    assert framing_calls(runner) == 1
+
+    done = await graph.ainvoke(Command(resume="No personal data"), config)
+
+    assert framing_calls(runner) == 2
+    assert "No personal data" in done["requirement"]
+    assert done["requirement"].startswith("Build a video generator")
+    assert done["clarification_round"] == 1
+    assert done["stage_notes"][-1] == "reached:ideation"
+
+
+async def test_aws_named_note_emitted_at_framing(make_ctx: MakeCtx, store: InMemoryStore) -> None:
+    runner = FakeAgentRunner({"framing": [framed(brief_over={"named_clouds": ["aws"]})]})
+    graph = build_graph(make_ctx(runner), store)
+
+    result = await graph.ainvoke(human("Build it on AWS"), cfg())
+
+    assert cloud_note(["aws"]) in result["stage_notes"]
+
+
+async def test_cloud_note_not_duplicated_when_framing_reruns(
+    make_ctx: MakeCtx, store: InMemoryStore
+) -> None:
+    named = {"named_clouds": ["aws"]}
+    runner = FakeAgentRunner(
+        {"framing": [framed(brief_over={**named, **MISSING}), framed(brief_over=named)]}
+    )
+    graph = build_graph(make_ctx(runner), store)
+    config = cfg()
+    await graph.ainvoke(human("Build it on AWS"), config)
+
+    result = await graph.ainvoke(Command(resume="no"), config)
+
+    assert result["stage_notes"].count(cloud_note(["aws"])) == 1
+
+
+async def test_named_product_captured_in_brief(make_ctx: MakeCtx, store: InMemoryStore) -> None:
+    runner = FakeAgentRunner(
+        {"framing": [framed(brief_over={"named_products": ["omni-flash-1.2"]})]}
+    )
+    graph = build_graph(make_ctx(runner), store)
+
+    result = await graph.ainvoke(human("Generate video using omni-flash-1.2"), cfg())
+
+    _, system, user, _, tools = runner.calls[0]
+    assert "using omni-flash-1.2" in user
+    assert "named_products" in system and "official page" in system
+    assert tools == ["load_skill"]
+    assert result["brief"].named_products == ["omni-flash-1.2"]
+
+
+async def test_framing_prompt_carries_skill_and_profile(
+    make_ctx: MakeCtx, store: InMemoryStore
+) -> None:
+    profile = OrgProfile(approved_regions=["europe-west4"])
+    await store.aput(NS.profile("default"), PROFILE_KEY, profile.model_dump(mode="json"))
+    runner = FakeAgentRunner({"framing": [framed()]})
+    graph = build_graph(make_ctx(runner), store)
+
+    await graph.ainvoke(human("Build it"), cfg())
+
+    _, system, user, _, _ = runner.calls[0]
+    assert "requirement-elicitation" in system
+    assert "europe-west4" in user
+
+
+async def test_past_design_summaries_in_framing_prompt(
+    make_ctx: MakeCtx, store: InMemoryStore
+) -> None:
+    await store.aput(
+        NS.design_summaries("default"),
+        "p0:1",
+        {"project_id": "p0", "summary": "Earlier video pipeline on Cloud Run with Pub/Sub"},
+    )
+    runner = FakeAgentRunner({"framing": [framed()]})
+    graph = build_graph(make_ctx(runner), store)
+
+    await graph.ainvoke(human("Build a video pipeline"), cfg())
+
+    user = runner.calls[0][2]
+    assert "Earlier video pipeline on Cloud Run with Pub/Sub" in user
+    assert "never a template" in user
+
+
+async def test_clarification_capped_then_gaps_become_assumptions(
+    make_ctx: MakeCtx, store: InMemoryStore
+) -> None:
+    runner = FakeAgentRunner({"framing": [framed(brief_over=MISSING)] * 3})
+    graph = build_graph(make_ctx(runner), store)
+    config = cfg()
+    result = await graph.ainvoke(human("Build it"), config)
+    result = await graph.ainvoke(Command(resume="not sure"), config)
+    assert pause(result)["type"] == "missing_facts"
+
+    result = await graph.ainvoke(Command(resume="still not sure"), config)
+
+    assert framing_calls(runner) == 3
+    assert result["clarification_round"] == 2
+    assert result["brief"].missing_critical == []
+    assert critical_texts(result) == ["Is personal data involved?"]
+    assert result["stage_notes"][-1] == "reached:ideation"
+
+
+def critical_texts(result: dict[str, object]) -> list[str]:
+    brief = result["brief"]
+    return [a.text for a in brief.assumptions if a.critical]  # type: ignore[attr-defined]
+
+
+async def test_requirements_registered_once_after_gates_even_when_framing_reruns(
+    make_ctx: MakeCtx, store: InMemoryStore
+) -> None:
+    runner = FakeAgentRunner({"framing": [framed(brief_over=MISSING), framed()]})
+    graph = build_graph(make_ctx(runner), store)
+    config = cfg()
+
+    await graph.ainvoke(human("Build it"), config)
+    assert await RequirementRegistry("default").list(store) == []
+
+    done = await graph.ainvoke(Command(resume="none"), config)
+    registered = await RequirementRegistry("default").list(store)
+    assert [r.text for r in registered] == [
+        "Generate a video from a prompt",
+        "latency: p95 under 60s",
+    ]
+    assert [r.kind for r in registered] == ["functional", "non_functional"]
+    assert registered[0].project_id == done["project_id"]
+    assert done["requirements"] == registered
+
+    replay = build_graph(make_ctx(FakeAgentRunner({"framing": [framed()]})), store)
+    await replay.ainvoke(human("Build it", project_id=done["project_id"], run_seq=0), config)
+    assert len(await RequirementRegistry("default").list(store)) == 2
+
+
+async def test_requirements_registered_on_a_new_turn_get_new_ids_only_for_new_text(
+    make_ctx: MakeCtx, store: InMemoryStore
+) -> None:
+    runner = FakeAgentRunner(
+        {"framing": [framed(), framed(brief_over={"functional": ["Add captions"]})]}
+    )
+    graph = build_graph(make_ctx(runner), store)
+    config = cfg()
+    await graph.ainvoke(human("Build it"), config)
+    await graph.ainvoke(human("Add captions"), config)
+
+    registered = await RequirementRegistry("default").list(store)
+
+    assert [r.id for r in registered] == ["REQ-001", "REQ-002", "REQ-003"]
