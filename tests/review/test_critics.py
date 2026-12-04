@@ -306,6 +306,20 @@ async def test_standards_critic(make_ctx: MakeCtx, store: InMemoryStore) -> None
     assert [o.severity for o in got] == ["should"]
 
 
+async def test_standards_critic_skips_packs_whose_owner_is_inactive(
+    make_ctx: MakeCtx, store: InMemoryStore
+) -> None:
+    ai = StandardsPack(id="ai", name="AI", version="1", pack_build="seed", scope="global",
+                       owner_role="ai_ml_lead", stages=[], controls=[control("A1")],
+                       sources=[])  # fmt: skip
+    ctx = make_ctx(library_for=lambda *_: [pack(control("C1")), ai])
+    got = await run_critic(standards_critic, ctx, store, design=design(rec("r1")), assessments=[])
+    assert texts(got) == ["ent/C1: control not assessed"]
+    model = rec("m1", "agent_framework")
+    got = await run_critic(standards_critic, ctx, store, design=design(model), assessments=[])
+    assert texts(got) == ["ent/C1: control not assessed", "ai/A1: control not assessed"]
+
+
 async def test_right_sizing_critic(make_ctx: MakeCtx, store: InMemoryStore) -> None:
     ctx = make_ctx()
     many = design(*(rec(f"r{i}", chosen=f"Service {i}") for i in range(12)))

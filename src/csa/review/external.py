@@ -59,10 +59,11 @@ class ExternalDecision(Frozen):
 
 
 def final_blockers(state: DesignState) -> list[str]:
-    """Why the package cannot be `final`: no signed external sign-off, an open human objection,
-    or a blocking risk whose rule no `ExceptionApproval` covers. Empty when it can."""
+    """Why the package cannot be `final`: no signed external sign-off (only when external review
+    is on), an open human objection, or a blocking risk whose rule no `ExceptionApproval` covers.
+    Empty when it can."""
     out: list[str] = []
-    if not any(
+    if state.get("external_review", True) and not any(
         s.stakeholder == HUMAN_KEY and s.status == "signed" for s in state.get("signoffs") or []
     ):
         out.append("the external stakeholder has not signed the design")

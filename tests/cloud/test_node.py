@@ -14,6 +14,7 @@ from csa.context import RunContext
 from csa.graph.state import DesignState
 from csa.requirements.model import Requirement
 from csa.schemas.design import CloudDesign, ExceptionApproval
+from csa.schemas.manifest import Objection, Ruling
 from csa.schemas.profile import OrgProfile
 from tests.cloud.conftest import ORG, PROJECT, design_files, rec
 from tests.fakes import FakeDesignAgent
@@ -175,6 +176,47 @@ async def test_partial_rerun_seeds_existing_records_into_agent_files(
     assert "/skills/data/official-source-research/SKILL.md" in files
     assert "/skills/edge/official-source-research/SKILL.md" not in files
     assert "operational_db" in factory.agent.inputs[0]["messages"][0].content
+
+
+def objection(
+    oid: str, text: str, *, record_id: str | None = None, human: bool = False
+) -> Objection:
+    raiser = "external_human" if human else "sre"
+    return Objection(id=oid, raised_by=raiser, record_id=record_id, text=text, evidence=[],
+                     is_human=human)  # fmt: skip
+
+
+async def test_rerun_task_lists_revise_and_human_objections(
+    make_ctx: Callable[..., RunContext],
+) -> None:
+    factory = Factory(FakeDesignAgent(design_files([rec("D-db1", "operational_db")], "new")))
+    await run(
+        make_ctx(design_agent_factory=factory),
+        design=previous_design(),
+        rerun_areas=["operational_db"],
+        objections=[
+            objection("sre:1", "no cross-region replica", record_id="D-db1"),
+            objection("sre:2", "fine as is", record_id="D-run"),
+        ],
+        rulings=[
+            Ruling(objection_id="sre:1", outcome="revise", reasoning="valid"),
+            Ruling(objection_id="sre:2", outcome="overruled", reasoning="no"),
+        ],
+        human_objections=[objection("human:1", "use AlloyDB", record_id="D-db1", human=True)],
+    )
+    task = factory.agent.inputs[0]["messages"][0].content
+    assert "## Review objections to address" in task
+    assert "- sre:1 (sre) on D-db1: no cross-region replica" in task
+    assert "- human:1 (external_human) on D-db1: use AlloyDB" in task
+    assert "fine as is" not in task
+
+
+async def test_first_pass_task_has_no_objection_section(
+    make_ctx: Callable[..., RunContext],
+) -> None:
+    factory = Factory(FakeDesignAgent(design_files([rec("D-db", "operational_db")])))
+    await run(make_ctx(design_agent_factory=factory))
+    assert "Review objections" not in factory.agent.inputs[0]["messages"][0].content
 
 
 async def test_residual_hard_violation_routes_to_compliance_gate_not_board(

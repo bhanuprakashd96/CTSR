@@ -212,3 +212,13 @@ def test_signoffs_follow_raci_and_overruled_objections_do_not_withhold() -> None
         Ruling(objection_id=o.id, outcome="overruled", reasoning="r") for o in (sre, fm)
     ]
     assert {s.status for s in signoffs_for(state, both_overruled)} == {"signed"}
+
+
+def test_final_blockers_need_the_human_signoff_only_when_external_review_is_on() -> None:
+    unsigned = "the external stakeholder has not signed the design"
+    assert final_blockers({"external_review": True}) == [unsigned]
+    assert final_blockers({"external_review": False}) == []
+    open_ = AcceptedRisk(id="risk:h", text="use AlloyDB", owner="client", source="human_open",
+                         record_ids=[])  # fmt: skip
+    off: Any = {"external_review": False, "accepted_risks": [open_]}
+    assert final_blockers(off) == ["open human objection: use AlloyDB"]

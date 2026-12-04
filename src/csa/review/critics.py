@@ -295,10 +295,14 @@ async def traceability_critic(state: DesignState, ctx: RunContext) -> list[Objec
 
 
 async def standards_critic(state: DesignState, ctx: RunContext) -> list[Objection]:
-    """Every control of every pack in the library is assessed and the assessment is complete; a
-    `must` control assessed as a gap is a `must` objection (its rule is the control id, so an
-    `ExceptionApproval` for that control clears it)."""
-    library = await library_of(ctx, state)
+    """Every control of every pack owned by an active stakeholder is assessed and the assessment
+    is complete; a `must` control assessed as a gap is a `must` objection (its rule is the control
+    id, so an `ExceptionApproval` for that control clears it). Packs whose owners are all out of
+    scope have no assessor, so they are not required."""
+    from csa.review.stakeholders import active_stakeholders  # stakeholders imports this module
+
+    active, _ = active_stakeholders(state["design"], state.get("brief"))
+    library = [p for p in await library_of(ctx, state) if any(s.owns(p) for s in active)]
     approved = {e.rule for e in state.get("exceptions") or []}
     assessed: dict[tuple[str, str], ControlAssessment] = {
         (a.pack_id, a.control_id): a for a in state.get("assessments") or []

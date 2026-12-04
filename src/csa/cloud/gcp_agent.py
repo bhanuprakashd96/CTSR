@@ -193,6 +193,19 @@ def _design(records: list[DecisionRecord], found: CollectResult) -> CloudDesign:
     )
 
 
+def _objections_to_address(state: DesignState) -> str:
+    """The board objections ruled `revise` and the open human objections, one line each."""
+    revise = {r.objection_id for r in state.get("rulings") or [] if r.outcome == "revise"}
+    board = [o for o in state.get("objections") or [] if o.id in revise and not o.is_human]
+    found = {o.id: o for o in [*board, *(state.get("human_objections") or [])]}
+    lines = [
+        f"- {o.id} ({o.raised_by}{', must' if o.severity == 'must' else ''}) on "
+        f"{o.record_id or o.target}: {o.text}"
+        for o in found.values()
+    ]
+    return "\n".join(lines)
+
+
 def _task_message(state: DesignState, areas: Sequence[CoverageArea] | None, seeded: bool) -> str:
     reqs = "\n".join(f"- {r.id}: {r.text}" for r in state.get("requirements") or [])
     brief = state.get("brief")
@@ -203,6 +216,9 @@ def _task_message(state: DesignState, areas: Sequence[CoverageArea] | None, seed
         f"## Brief\n{brief.model_dump_json(indent=1) if brief else '(none)'}",
         f"## Design these areas\n{scope}",
     ]
+    objections = _objections_to_address(state)
+    if objections:
+        parts.append(f"## Review objections to address\n{objections}")
     if seeded:
         parts.append(
             "## Earlier design\nThe earlier records and artefacts are under `/existing/`. "
