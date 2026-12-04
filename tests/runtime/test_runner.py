@@ -1,0 +1,128 @@
+from typing import Any
+
+import pytest
+from langchain.agents.middleware import AgentMiddleware
+from langchain_core.messages import HumanMessage
+from langchain_core.runnables import RunnableLambda
+from langchain_core.tools import tool
+from pydantic import BaseModel
+
+from csa.config import Settings
+from csa.runtime import attempts
+from csa.runtime.runner import LangChainAgentRunner, MalformedModelOutput
+from tests.fakes import FakeAgentRunner, FakeDesignAgent, ScriptedChatModel, tool_call
+
+
+class Out(BaseModel):
+    answer: str
+
+
+@tool
+def lookup() -> str:
+    """Look something up."""
+    return "found"
+
+
+GOOD = tool_call("Out", {"answer": "done"})
+BAD = tool_call("Out", {"wrong": 1})
+
+
+def runner_with(
+    s: Settings, monkeypatch: pytest.MonkeyPatch, model: ScriptedChatModel, factory: Any = None
+) -> LangChainAgentRunner:
+    monkeypatch.setattr(attempts, "init_chat_model", lambda *_, **__: model)
+    return LangChainAgentRunner(s, factory or (lambda role: []))
+
+
+async def test_returns_the_parsed_schema_instance(
+    s: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    model = ScriptedChatModel(script=[tool_call("lookup", {}), GOOD])
+    runner = runner_with(s, monkeypatch, model)
+    out = await runner.run("lead", system="sys", user="q", schema=Out, tools=[lookup])
+    assert out == Out(answer="done")
+    assert model.requests == 2
+
+
+async def test_validation_error_is_revised_once_then_succeeds(
+    s: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    model = ScriptedChatModel(script=[BAD, GOOD])
+    out = await runner_with(s, monkeypatch, model).run("lead", system="s", user="q", schema=Out)
+    assert out.answer == "done" and model.requests == 2
+
+
+async def test_second_validation_failure_raises_malformed_output(
+    s: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    model = ScriptedChatModel(script=[BAD, BAD, GOOD])
+    with pytest.raises(MalformedModelOutput) as e:
+        await runner_with(s, monkeypatch, model).run("lead", system="s", user="q", schema=Out)
+    assert e.value.role == "lead" and model.requests == 2
+
+
+async def test_prior_messages_precede_the_user_turn(
+    s: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: list[list[str]] = []
+
+    class Spy(ScriptedChatModel):
+        def _generate(self, messages: Any, *a: Any, **k: Any) -> Any:
+            seen.append([str(m.content) for m in messages])
+            return super()._generate(messages, *a, **k)
+
+    model = Spy(script=[GOOD])
+    await runner_with(s, monkeypatch, model).run(
+        "lead", system="SYS", user="now", schema=Out, messages=[HumanMessage("before")]
+    )
+    assert seen[0] == ["SYS", "before", "now"]
+
+
+async def test_middleware_factory_is_resolved_per_run_and_sees_the_role(
+    s: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    roles: list[str] = []
+
+    def factory(role: str) -> list[AgentMiddleware]:  # type: ignore[type-arg]
+        roles.append(role)
+        return []
+
+    model = ScriptedChatModel(script=[GOOD, GOOD])
+    runner = runner_with(s, monkeypatch, model, factory)
+    await runner.run("a", system="s", user="q", schema=Out)
+    await runner.run("b", system="s", user="q", schema=Out)
+    assert roles == ["a", "b"]
+
+
+async def test_run_inherits_the_callers_runnable_config(
+    s: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    model = ScriptedChatModel(script=[TimeoutError("a"), TimeoutError("b")])
+    runner = runner_with(s, monkeypatch, model)
+
+    async def call(_: Any) -> Out:
+        return await runner.run("lead", system="s", user="q", schema=Out)
+
+    with pytest.raises(attempts.AllModelsFailed) as e:
+        await RunnableLambda(call).ainvoke(
+            None, config={"configurable": {"role": "from-config", "run_seq": 1}}
+        )
+    assert e.value.role == "from-config"
+
+
+async def test_fake_runner_returns_scripted_outputs_and_records_tool_names() -> None:
+    boom = RuntimeError("boom")
+    fake = FakeAgentRunner({"lead": [Out(answer="1"), boom]})
+    assert (await fake.run("lead", system="S", user="U", schema=Out, tools=[lookup])).answer == "1"
+    with pytest.raises(RuntimeError):
+        await fake.run("lead", system="S2", user="U2", schema=Out)
+    assert fake.calls[0] == ("lead", "S", "U", Out, ["lookup"])
+    assert fake.calls[1][4] == []
+    with pytest.raises(AssertionError, match="no scripted output"):
+        await fake.run("lead", system="", user="", schema=Out)
+
+
+async def test_fake_design_agent_returns_its_files() -> None:
+    agent = FakeDesignAgent({"/a.md": "x"})
+    got = await agent.ainvoke({"messages": []})
+    assert got["files"] == {"/a.md": "x"} and len(agent.inputs) == 1
