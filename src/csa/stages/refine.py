@@ -28,23 +28,20 @@ from csa.graph.state import (
     RefinementKind,
     Reset,
     effective_profile,
-    refine_reset,
 )
-from csa.grounding.freshness import revalidate
 from csa.hooks.evidence import UNVERIFIED
 from csa.memory.documents import DocumentInsight, DocumentRejected, import_document
 from csa.memory.versions import list_versions
 from csa.requirements.intake import IntakeResult, classify_intake
 from csa.requirements.registry import RequirementRegistry
 from csa.requirements.trace import TraceIndex
-from csa.review.stakeholders import HUMAN_KEY
 from csa.runtime.attempts import build_model
 from csa.schemas.base import Frozen
 from csa.schemas.decision import DecisionRecord
 from csa.schemas.manifest import Objection
 from csa.schemas.profile import OrgProfile
 from csa.stages.cost_review import cost_driving_areas
-from csa.stages.gates import PLACEMENT
+from csa.stages.gates import PLACEMENT, reopen
 from csa.stages.intake import latest_human_text
 from csa.standards.conformance import impacted_by_standards
 
@@ -144,22 +141,6 @@ def _reasons(state: DesignState, record: DecisionRecord) -> list[str]:
 
 def _reply(text: str) -> Command[Any]:
     return Command(update={"messages": [AIMessage(content=text)]}, goto=END)
-
-
-async def _reopen(state: DesignState, ctx: RunContext) -> dict[str, Any]:
-    """The common path of every re-run: re-validate stale evidence, reset review and gate state,
-    reopen as draft, and keep the still-open objections imported from real stakeholders."""
-    design, flags = state.get("design"), list[str]()
-    if design is not None:
-        design, flags = await revalidate(design, ctx.tools, ctx.settings)
-    update = refine_reset({**state, "design": design} if design else state)
-    imported = [o for o in state.get("human_objections") or [] if o.raised_by != HUMAN_KEY]
-    return {
-        **update,
-        "status": "draft",
-        "human_objections": imported,
-        "stage_notes": Reset([f"refine: {f}" for f in flags]),
-    }
 
 
 def _appended(state: DesignState, label: str, text: str) -> str:
@@ -362,7 +343,9 @@ async def _apply_insights(
         reply = AIMessage(content=_notice(fresh, notes, questions) or "Nothing new to import.")
         update = {**recorded, "open_questions": questions, "messages": [reply]}
         return Command(update=update, goto=END)
-    update = {**await _reopen(state, ctx), **recorded}
+    if not stages:
+        return await _place_changes(state, ctx, changes, recorded, notes, questions, fresh)
+    update = {**await reopen(state, ctx), **recorded}
     if work.get("profile_overrides") != state.get("profile_overrides"):
         update["profile_overrides"] = work["profile_overrides"]
     update |= {
@@ -378,6 +361,29 @@ async def _apply_insights(
         update["intake_result"] = await _classified(state, ctx, "\n".join(changes))
         return Command(update=update, goto=PLACEMENT)
     return Command(update=update, goto=update["start_stage"])
+
+
+async def _place_changes(
+    state: DesignState,
+    ctx: RunContext,
+    changes: list[str],
+    recorded: dict[str, Any],
+    notes: list[str],
+    questions: list[str],
+    fresh: list[DocumentInsight],
+) -> Command[Any]:
+    """Requirement changes alone: placed first, and the design reopens only on acceptance."""
+    update = {
+        **recorded,
+        "intake_result": await _classified(state, ctx, "\n".join(changes)),
+        "rerun_areas": None,
+        "start_stage": None,
+        "reopen_notes": notes,
+        "open_questions": Reset(questions),
+    }
+    if text := _notice(fresh, notes, questions):
+        update["messages"] = [AIMessage(content=text)]
+    return Command(update=update, goto=PLACEMENT)
 
 
 def _history(state: DesignState) -> Sequence[AnyMessage]:
@@ -404,8 +410,9 @@ async def refine_node(state: DesignState, *, ctx: RunContext) -> Command[Any]:
     plan = await _plan(out, text, state, ctx, system, user)
     if isinstance(plan, str):
         return _reply(plan)
-    update = {**await _reopen(state, ctx), **plan}
+    if "intake_result" in plan:
+        return Command(update={**plan, "reopen_notes": impacted}, goto=PLACEMENT)
+    update = {**await reopen(state, ctx), **plan}
     if impacted:
         update["stage_notes"] = Reset([*update["stage_notes"].items, *impacted])
-    goto = PLACEMENT if "intake_result" in plan else plan["start_stage"]
-    return Command(update=update, goto=goto)
+    return Command(update=update, goto=plan["start_stage"])

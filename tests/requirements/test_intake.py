@@ -204,11 +204,18 @@ async def test_rejected_change_is_dropped(
     await executed(graph, turn("Add a payroll bot"))
     before = len(await RequirementRegistry(ORG).list(store))
 
+    paused = (await graph.aget_state(cfg())).values
+
     assert await executed(graph, Command(resume={"decision": "reject"})) == []
 
-    assert "not applied" in last_text((await graph.aget_state(cfg())).values)
+    state = (await graph.aget_state(cfg())).values
+    assert "not applied" in last_text(state)
     assert len(await RequirementRegistry(ORG).list(store)) == before
     assert len(stubs.design_calls) == 1
+    kept = ("signoffs", "status", "board_settled", "design", "objections", "package_path")
+    assert {k: state.get(k) for k in kept} == {k: paused.get(k) for k in kept}
+    assert state["board_settled"] is True
+    assert {r.review_status for r in state["design"].records} == {"passed"}
 
 
 async def test_edit_without_a_placement_pauses_again(graph_for: Any, stubs: Stubs) -> None:
@@ -259,3 +266,41 @@ async def test_rejected_placement_changes_nothing(store: InMemoryStore) -> None:
         store=store, idem_key="k3",
     )  # fmt: skip
     assert out == [] and await RequirementRegistry(ORG).list(store) == []
+
+
+async def test_pure_withdrawal_registers_no_new_requirement(store: InMemoryStore) -> None:
+    hr, eu = await seed(store, HR, EU)
+    reg = RequirementRegistry(ORG)
+    result = IntakeResult(
+        requirement_text="Drop the EU residency rule",
+        related=[related(eu, "conflicts").model_copy(update={"text": EU, "project_id": "p1"})],
+        placement="existing_project",
+        target_project_id="p1",
+        withdraws=True,
+    )
+
+    changed = await apply_intake(
+        result, PlacementDecision(decision="accept"), reg, None, store=store, idem_key="k4"
+    )
+
+    assert changed == [eu]
+    assert (await reg.get(store, eu)).status == "withdrawn"
+    assert [r.id for r in await reg.list(store) if r.is_live] == [hr]
+
+
+async def test_withdrawal_flag_needs_a_conflict(make_ctx: Any, store: InMemoryStore) -> None:
+    [hr] = await seed(store, HR)
+    runner = SchemaRunner(
+        {
+            "requirements_analyst": [
+                IntakeAssessment(related=[related(hr, "conflicts")], withdraws=True),
+                IntakeAssessment(related=[related(hr, "extends")], withdraws=True),
+            ]
+        }
+    )
+    ctx = make_ctx(runner)
+    for expected in (True, False):
+        got = await classify_intake(
+            "Drop HR chat", RequirementRegistry(ORG), ctx, store=store, project_id="p1"
+        )
+        assert got.withdraws is expected

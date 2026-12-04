@@ -309,7 +309,9 @@ async def test_every_rerun_kind_takes_common_reset_path_and_increments_run_seq(
 
     reset = await updates_of(graph, turn("change it"), "refine")
     if kind == "requirement_change":
-        await executed(graph, Command(resume={"decision": "accept"}))
+        # The reset waits for the accepted placement.
+        accept = Command(resume={"decision": "accept"})
+        reset = await updates_of(graph, accept, "requirement_placement")
 
     assert reset["status"] == "draft" and reset["signoffs"] == [] and reset["error"] is None
     assert reset["board_settled"] is False and reset["debate_round"] == 0

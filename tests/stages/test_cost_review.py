@@ -433,6 +433,47 @@ async def test_reduce_scope_is_placed_by_intake_then_goes_to_framing(
     assert done["stage_notes"][-1] == "reached:framing"
 
 
+async def test_rejected_scope_reduction_asks_the_budget_question_again(
+    paused_gate: Callable[..., Any], store: InMemoryStore
+) -> None:
+    graph, _ = await paused_gate({"finops": [cost_out()]})
+    placing = await graph.ainvoke(
+        Command(resume={"action": "reduce_scope", "text": "drop the dashboard"}), cfg()
+    )
+    assert pause(placing)["type"] == "requirement_placement"
+
+    again = await graph.ainvoke(Command(resume={"decision": "reject"}), cfg())
+
+    assert pause(again)["type"] == "budget_infeasible"
+    assert "not applied" in again["messages"][-1].content
+    assert await RequirementRegistry("default").list(store) == []
+    done = await graph.ainvoke(Command(resume={"action": "accept_overrun"}), cfg())
+    assert done["stage_notes"][-1] == "board-done"
+
+
+async def test_two_scope_reductions_in_one_run_register_both(
+    paused_gate: Callable[..., Any], store: InMemoryStore
+) -> None:
+    await RequirementRegistry("default").register(
+        store, "Show an analytics dashboard", "functional", "p1", "chat", idem_key="k"
+    )
+    cut = IntakeAssessment(
+        related=[RelatedRequirement(requirement_id="REQ-001", relationship="extends", reason="")],
+        placement="existing_project",
+    )
+    graph, _ = await paused_gate({"requirements_analyst": [cut, cut]})
+    texts = ["drop the dashboard", "use a smaller database"]
+    for text in texts:
+        await graph.ainvoke(Command(resume={"action": "reduce_scope", "text": text}), cfg())
+        await graph.ainvoke(Command(resume={"decision": "accept"}), cfg())
+        # Same run again: the budget gate re-fires before the run sequence moves on.
+        await graph.aupdate_state(cfg(), {}, as_node="cost_review")
+        assert pause(await graph.ainvoke(None, cfg()))["type"] == "budget_infeasible"
+
+    registered = [r.text for r in await RequirementRegistry("default").list(store)]
+    assert registered == ["Show an analytics dashboard", *texts]
+
+
 @pytest.mark.parametrize(
     "bad",
     [

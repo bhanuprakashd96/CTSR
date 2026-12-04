@@ -126,6 +126,7 @@ DESTINATIONS: dict[str, tuple[str, ...]] = {
         END,
     ),
     "requirement_placement": (
+        "budget_gate",
         "framing",
         "ideation",
         "feasibility",

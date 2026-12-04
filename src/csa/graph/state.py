@@ -113,6 +113,8 @@ class DesignState(TypedDict, total=False):
     exceptions: Annotated[list[ExceptionApproval], append_or_reset]
     profile_overrides: dict[str, Any]
     intake_result: Any
+    # Stage notes of a refine reopen deferred until the change's placement is accepted.
+    reopen_notes: list[str] | None
     insights: Annotated[list[Any], append_or_reset]
     open_questions: Annotated[list[str], append_or_reset]
     # Output

@@ -48,6 +48,7 @@ class IntakeAssessment(Frozen):
     target_project_id: str | None = None
     target_program_id: str | None = None
     rationale: str = ""
+    withdraws: bool = False
 
 
 class IntakeResult(Frozen):
@@ -57,6 +58,8 @@ class IntakeResult(Frozen):
     target_project_id: str | None = None
     target_program_id: str | None = None
     rationale: str = ""
+    # The text only withdraws the requirements it conflicts with; it is not a requirement itself.
+    withdraws: bool = False
 
     @property
     def conflicts(self) -> list[RelatedRequirement]:
@@ -114,6 +117,7 @@ def _resolved(out: IntakeAssessment, text: str, known: dict[str, Requirement]) -
         target_project_id=target_project if placement == "existing_project" else None,
         target_program_id=target_program if placement == "program_member" else None,
         rationale=out.rationale,
+        withdraws=out.withdraws and any(r.relationship == "conflicts" for r in related),
     )
 
 
@@ -230,18 +234,19 @@ async def apply_intake(
     """Apply a confirmed placement; `result` carries the final placement and target project.
     Conflicting requirements are withdrawn (the new one supersedes them), a program member joins
     its program with its interfaces, the requirement is registered in the target project (unless
-    it only duplicates existing ones, or `register` is off), and the target's dependents in the
-    program are flagged impacted. Returns the requirement ids whose design areas must re-run.
-    A rejected placement changes nothing."""
+    it only duplicates or only withdraws existing ones, or `register` is off), and the target's
+    dependents in the program are flagged impacted. Returns the requirement ids whose design
+    areas must re-run. A rejected placement changes nothing."""
     if decision.decision == "reject":
         return []
     target = result.target_project_id
     if target is None:
         raise ValueError("apply_intake needs the target project id")
     changed = [r.requirement_id for r in result.related if r.relationship in CHANGING]
+    verb = "withdrawn by" if result.withdraws else "superseded by"
     for r in result.conflicts:
         await registry.withdraw(
-            store, r.requirement_id, reason=f"superseded by: {result.requirement_text}",
+            store, r.requirement_id, reason=f"{verb}: {result.requirement_text}",
             source=SOURCE,
         )  # fmt: skip
     program_id = result.target_program_id
@@ -250,7 +255,7 @@ async def apply_intake(
     only_duplicates = bool(result.related) and all(
         r.relationship == "duplicates" for r in result.related
     )
-    if register and not only_duplicates:
+    if register and not only_duplicates and not result.withdraws:
         new = await registry.register(
             store, result.requirement_text, "functional", target, SOURCE,
             idem_key=idem_key, program_id=program_id,

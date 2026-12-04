@@ -3,6 +3,7 @@ it, and validates the resume payload: an invalid one re-interrupts with the vali
 
 from __future__ import annotations
 
+import hashlib
 import uuid
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
@@ -15,7 +16,8 @@ from langgraph.types import Command, interrupt
 from pydantic import ValidationError, field_validator, model_validator
 
 from csa.context import RunContext
-from csa.graph.state import DesignState, effective_profile
+from csa.graph.state import DesignState, Reset, effective_profile, refine_reset
+from csa.grounding.freshness import revalidate
 from csa.program.service import projects_from_proposal
 from csa.requirements.intake import (
     IntakeResult,
@@ -26,12 +28,30 @@ from csa.requirements.intake import (
 )
 from csa.requirements.registry import RequirementRegistry
 from csa.requirements.trace import TraceIndex
+from csa.review.stakeholders import HUMAN_KEY
 from csa.schemas.base import Frozen
 from csa.schemas.design import AcceptedRisk, ExceptionApproval
 from csa.stages.cost_review import cost_driving_areas, expected_monthly_usd
 
 M = TypeVar("M", bound=Frozen)
 PLACEMENT = "requirement_placement"
+BUDGET_GATE = "budget_gate"
+
+
+async def reopen(state: DesignState, ctx: RunContext) -> dict[str, Any]:
+    """The common path of every re-run: re-validate stale evidence, reset review and gate state,
+    reopen as draft, and keep the still-open objections imported from real stakeholders."""
+    design, flags = state.get("design"), list[str]()
+    if design is not None:
+        design, flags = await revalidate(design, ctx.tools, ctx.settings)
+    update = refine_reset({**state, "design": design} if design else state)
+    imported = [o for o in state.get("human_objections") or [] if o.raised_by != HUMAN_KEY]
+    return {
+        **update,
+        "status": "draft",
+        "human_objections": imported,
+        "stage_notes": Reset([f"refine: {f}" for f in flags]),
+    }
 
 
 def _describe(error: ValidationError) -> str:
@@ -288,6 +308,7 @@ async def budget_gate_node(state: DesignState, *, ctx: RunContext) -> Command[An
         update={
             "budget_decision": {"action": "reduce_scope", "text": reply.text},
             "intake_result": result,
+            "reopen_notes": None,
             "approved_decomposition": None,
             "rerun_areas": None,
             "start_stage": None,
@@ -361,12 +382,50 @@ def _ended(state: DesignState, text: str, update: dict[str, Any] | None = None) 
     return Command(update=update, goto=start or END)
 
 
+def _placement_key(state: DesignState, text: str) -> str:
+    """Idempotency key of one placement: the run and the requirement text, so a second placement
+    in the same run (another scope reduction) registers its own requirement."""
+    digest = hashlib.sha256(" ".join(text.lower().split()).encode()).hexdigest()[:16]
+    thread = get_config()["configurable"]["thread_id"]
+    return f"{thread}:{state.get('run_seq', 0)}:intake:{digest}"
+
+
+def _rejected(state: DesignState, result: IntakeResult, is_change: bool) -> Command[Any]:
+    """A rejected scope reduction asks the budget question again; a rejected change is dropped
+    and leaves the design as it was; a rejected first placement is designed on its own."""
+    if _is_scope_cut(state):
+        text = "The scope reduction was not applied; choose again how to resolve the budget gap."
+        return Command(
+            update={"messages": [AIMessage(content=text)], "intake_result": None},
+            goto=BUDGET_GATE,
+        )
+    if is_change:
+        text = "The change was not applied; the existing requirements stand."
+        return _ended(state, text, {"reopen_notes": None, "intake_result": None})
+    return Command(update={"intake_result": result}, goto="framing")
+
+
+def _is_scope_cut(state: DesignState) -> bool:
+    # A refine change defers its reopen (reopen_notes is a list); the budget gate sets None.
+    deferred = state.get("reopen_notes") is not None
+    return not deferred and (state.get("budget_decision") or {}).get("action") == "reduce_scope"
+
+
+async def _reopened(state: DesignState, ctx: RunContext) -> dict[str, Any]:
+    """The reopen a refine change deferred until its placement was accepted, if any."""
+    notes = state.get("reopen_notes")
+    if notes is None:
+        return {}
+    update = await reopen(state, ctx)
+    return {**update, "stage_notes": Reset([*update["stage_notes"].items, *notes])}
+
+
 async def requirement_placement_node(state: DesignState, *, ctx: RunContext) -> Command[Any]:
     """Confirms where a new or changed requirement belongs, applies it, and routes the run. A
     change to an existing design, or a requirement related to existing ones, pauses for the
     human; a conflict always shows both texts. On a first run the placement only decides where
-    the run's project sits (framing registers its requirements); a rejected first placement is
-    designed as an independent project, and a rejected change is dropped."""
+    the run's project sits (framing registers its requirements). A change from refine reopens
+    the design only once its placement is accepted."""
     result: IntakeResult = state["intake_result"]
     is_change = bool(state.get("requirements") or state.get("design"))
     here = state["project_id"]
@@ -375,10 +434,8 @@ async def requirement_placement_node(state: DesignState, *, ctx: RunContext) -> 
     else:
         decision = PlacementDecision(decision="accept")
     if decision.decision == "reject":
-        if is_change:
-            return _ended(state, "The change was not applied; the existing requirements stand.")
-        return Command(update={"intake_result": result}, goto="framing")
-    run_key = f"{get_config()['configurable']['thread_id']}:{state.get('run_seq', 0)}:intake"
+        return _rejected(state, result, is_change)
+    run_key = _placement_key(state, result.requirement_text)
     new_id = str(uuid.uuid5(uuid.NAMESPACE_URL, run_key)) if is_change else here
     final = _final(result, decision, here, new_id)
     target = final.target_project_id
@@ -386,12 +443,14 @@ async def requirement_placement_node(state: DesignState, *, ctx: RunContext) -> 
         final, decision, RequirementRegistry(state["org_id"]), ctx.programs,
         store=get_store(), idem_key=run_key, register=is_change or target != here,
     )  # fmt: skip
-    update: dict[str, Any] = {"intake_result": final}
+    update: dict[str, Any] = {"intake_result": final, "reopen_notes": None}
     if final.target_program_id:
         update["program_id"] = final.target_program_id
     if target != here and final.placement == "existing_project":
-        return _ended(state, f"Placed in project {target}; refine that project to design it.")
+        text = f"Placed in project {target}; refine that project to design it."
+        return _ended(state, text, {"reopen_notes": None})
     if target != here:
+        update |= await _reopened(state, ctx)
         update |= {
             "project_id": target, "requirement": final.requirement_text, "design": None,
             "requirements": [], "rerun_areas": None, "start_stage": "framing",
@@ -402,14 +461,21 @@ async def requirement_placement_node(state: DesignState, *, ctx: RunContext) -> 
     if not changed:
         ids = ", ".join(r.requirement_id for r in final.related)
         return _ended(state, f"Already covered by {ids}; nothing to change.", update)
-    scope_cut = (state.get("budget_decision") or {}).get("action") == "reduce_scope"
-    label = "Scope reduction" if scope_cut else "Requirement change"
-    update |= {
+    return Command(update=update | await _reopened(state, ctx) | _rerun(state, final, changed),
+                   goto="framing")  # fmt: skip
+
+
+def _rerun(state: DesignState, final: IntakeResult, changed: list[str]) -> dict[str, Any]:
+    label = "Requirement change"
+    if _is_scope_cut(state):
+        label = "Scope reduction"
+    elif final.withdraws:
+        label = "Withdrawn requirement"
+    return {
         "requirement": f"{state.get('requirement', '')}\n\n{label}: {final.requirement_text}",
         "rerun_areas": _rerun_areas(state, changed),
         "start_stage": "framing",
     }
-    return Command(update=update, goto="framing")
 
 
 def review_gate(stage: str) -> Callable[..., Awaitable[dict[str, Any]]]:
