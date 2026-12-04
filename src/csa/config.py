@@ -128,6 +128,10 @@ class Cost(_Frozen):
     tiers: tuple[str, ...]
 
 
+class Export(_Frozen):
+    pdf_engine: str | None
+
+
 class Paths(_Frozen):
     thresholds: str
     vendors: str
@@ -163,6 +167,7 @@ class Settings(_Frozen):
     refinement: Refinement
     planning: Planning
     cost: Cost
+    export: Export
     output_dir: str
     paths: Paths
     secrets: Secrets

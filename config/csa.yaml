@@ -130,6 +130,9 @@ planning:
 cost:
   tiers: [low, expected, peak]
 
+export:
+  pdf_engine: ~          # e.g. xelatex, weasyprint; PDF is exported only when set
+
 output_dir: out/
 
 paths:

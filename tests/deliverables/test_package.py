@@ -1,0 +1,229 @@
+from __future__ import annotations
+
+import json
+import shutil
+from pathlib import Path
+
+import pytest
+
+from csa.deliverables.export import export_package
+from csa.deliverables.package import write_package
+from csa.deliverables.render import NOTE_FILE
+from csa.schemas.decision import COVERAGE_GROUPS, UNVERIFIED, CoverageArea
+from csa.schemas.manifest import RunManifest
+from tests.deliverables.conftest import MANIFEST, make_design, make_state, rec
+from tests.grounding.conftest import evidence
+
+ARC42_HEADINGS = [
+    "## 1. Introduction and goals",
+    "## 2. Constraints and standards",
+    "## 3. Context and scope (C4 L1)",
+    "## 4. Solution strategy",
+    "## 5. Building block view",
+    "## 6. Runtime view",
+    "## 7. Deployment view",
+    "## 8. Security, resilience and quality concepts",
+    "## 9. Architecture decisions (ADRs)",
+    "## 10. Quality: pillar review and conformance",
+    "## 11. Risks, plan and TCO",
+    "## 12. Sources consulted",
+    "## 13. Glossary",
+    "## 14. Notes",
+]
+
+
+@pytest.fixture
+def package(tmp_path: Path) -> Path:
+    return write_package(make_state(manifest=MANIFEST), tmp_path / "pkg")
+
+
+def test_package_holds_every_file_of_the_brief(package: Path) -> None:
+    names = {p.relative_to(package).as_posix() for p in package.rglob("*") if p.is_file()}
+
+    expected = {
+        "design.md",
+        "decisions.json",
+        "traceability.md",
+        "conformance.md",
+        "project_plan.md",
+        "minutes.md",
+        "requirement_changes.md",
+        "manifest.json",
+        "diagrams/diagrams.drawio",
+        "diagrams/overview.mmd",
+        "diagrams/request.mmd",
+        "diagrams/ctx.mmd",
+    }
+    assert expected <= names
+    if shutil.which("dot"):
+        assert {"diagrams/overview.png", "diagrams/overview.svg"} <= names
+
+
+def test_design_md_follows_the_arc42_order(package: Path) -> None:
+    text = (package / "design.md").read_text()
+
+    positions = [text.index(h) for h in ARC42_HEADINGS]
+    assert positions == sorted(positions)
+
+
+def test_stack_table_lists_every_coverage_area_and_the_component_index(package: Path) -> None:
+    text = (package / "design.md").read_text()
+
+    for areas in COVERAGE_GROUPS.values():
+        for area in areas:
+            assert f"| {area.value} |" in text
+    assert "| api | API Gateway | overview | rec-api_gateway |" in text
+    assert "not needed:" in text  # the cdn record keeps its reason and flip condition
+
+
+def test_an_area_without_a_record_is_shown_as_missing(tmp_path: Path) -> None:
+    design = make_design()
+    design = design.model_copy(
+        update={"records": [r for r in design.records if r.layer != CoverageArea.latency]}
+    )
+
+    out = write_package(make_state(design=design, manifest=MANIFEST), tmp_path)
+
+    assert "| latency | MISSING: no decision record |" in (out / "design.md").read_text()
+
+
+def test_every_fmea_row_and_resilience_test_is_present(package: Path) -> None:
+    text = (package / "design.md").read_text()
+
+    assert "| fm-1 | run | dependency_outage | trigger 1 |" in text
+    assert "| fm-2 | run | dependency_outage | trigger 2 |" in text
+    assert "**chaos**" in text and "**restore**" in text
+    assert "| th-1 | api | S |" in text and "| ec-1 | empty prompt |" in text
+    assert "| hallucination | no LLM output |" in text
+
+
+def test_strategy_covers_approaches_complexity_feasibility_and_managed_vs_oss(
+    package: Path,
+) -> None:
+    text = (package / "design.md").read_text()
+
+    assert "| Build on Vertex | build | build it |" in text
+    assert "### Complexity class\n\nmoderate" in text
+    assert "### Managed vs OSS comparison" in text
+    assert "| feas-1 | pick models | Vendor |" in text
+
+
+def test_sources_consulted_lists_the_evidence_of_every_record(package: Path) -> None:
+    text = (package / "design.md").read_text()
+    sources = text[text.index("## 12. Sources consulted") : text.index("## 13. Glossary")]
+
+    for r in make_state()["design"].records:
+        assert f"### {r.id}" in sources
+    assert sources.count("https://cloud.google.com/run/docs") >= 62
+    assert "### Cost estimate" in sources
+
+
+def test_unverified_evidence_is_called_out_in_notes(tmp_path: Path) -> None:
+    unverified = evidence("UNVERIFIED", "price", claim="price of X")
+    state = make_state(manifest=MANIFEST)
+    design = state["design"]
+    design = design.model_copy(
+        update={
+            "records": [
+                design.records[0].model_copy(update={"evidence": [unverified]}),
+                *design.records[1:],
+            ]
+        }
+    )
+
+    out = write_package({**state, "design": design}, tmp_path)
+
+    notes = (out / "design.md").read_text().split("## 14. Notes")[1]
+    assert f"{UNVERIFIED}: {design.records[0].id}: price of X" in notes
+    assert "note from a stage" in notes
+
+
+def test_decisions_json_holds_every_run_record(package: Path) -> None:
+    ids = [r["id"] for r in json.loads((package / "decisions.json").read_text())]
+
+    assert ids[:2] == ["approach-1", "feas-1"]
+    assert len(ids) == 2 + len(CoverageArea)
+
+
+def test_conformance_and_traceability_and_requirement_changes_build(package: Path) -> None:
+    conformance = (package / "conformance.md").read_text()
+    trace = (package / "traceability.md").read_text()
+    changes = (package / "requirement_changes.md").read_text()
+
+    assert "| google-well-architected | 1.0+seed |" in conformance
+    assert "| google-well-architected | WA-1 | partial |" in conformance
+    assert "| REQ-1 | changed |" in trace
+    assert "| REQ-1 | 2 |" in changes and "clarified" in changes
+
+
+def test_incomplete_package_carries_the_error_and_survives_missing_sections(tmp_path: Path) -> None:
+    state = make_state(manifest=MANIFEST, status="incomplete", error="model call ceiling exceeded")
+    for key in ("design", "plan", "cost", "approach_record", "feasibility_records", "assessments"):
+        state.pop(key)  # type: ignore[misc]
+
+    out = write_package(state, tmp_path)
+
+    text = (out / "design.md").read_text()
+    assert "> **INCOMPLETE:** model call ceiling exceeded" in text
+    assert "The run ended early: model call ceiling exceeded" in text
+    assert "No review board met" in (out / "minutes.md").read_text()
+    assert "Planning did not run." in (out / "project_plan.md").read_text()
+
+
+def test_missing_graphviz_note_reaches_the_design_notes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(shutil, "which", lambda _name: None)
+
+    out = write_package(make_state(manifest=MANIFEST), tmp_path)
+
+    assert "Graphviz" in (out / "design.md").read_text().split("## 14. Notes")[1]
+    assert (out / "diagrams" / NOTE_FILE).is_file()
+    assert "```mermaid" in (out / "design.md").read_text()
+
+
+def test_manifest_is_required_and_written(tmp_path: Path) -> None:
+    with pytest.raises(KeyError):
+        write_package(make_state(), tmp_path)
+    out = write_package(make_state(manifest=MANIFEST), tmp_path)
+    assert RunManifest.model_validate_json((out / "manifest.json").read_text()) == MANIFEST
+
+
+def test_export_writes_docx_and_html_but_pdf_only_with_an_engine(package: Path, s) -> None:  # type: ignore[no-untyped-def]
+    outputs = export_package(package, s)
+
+    assert [p.name for p in outputs] == ["design.docx", "design.html"]
+    assert all(p.stat().st_size > 1000 for p in outputs)
+    assert "Generate marketing video" in (package / "design.html").read_text()
+
+
+def test_export_adds_pdf_when_an_engine_is_configured(
+    package: Path,
+    s,
+    monkeypatch: pytest.MonkeyPatch,  # type: ignore[no-untyped-def]
+) -> None:
+    calls: list[list[str]] = []
+    import pypandoc
+
+    monkeypatch.setattr(
+        pypandoc, "convert_file", lambda *a, extra_args, **k: calls.append(extra_args)
+    )
+    configured = s.model_copy(
+        update={"export": s.export.model_copy(update={"pdf_engine": "xelatex"})}
+    )
+
+    outputs = export_package(package, configured)
+
+    assert [p.name for p in outputs][-1] == "design.pdf"
+    assert "--pdf-engine=xelatex" in calls[-1]
+
+
+def test_not_needed_record_does_not_break_the_adr_section(package: Path) -> None:
+    text = (package / "design.md").read_text()
+
+    assert f"### ADR {rec(CoverageArea.cdn).id}" in text
+    assert "- not needed" in text
+
+
+def test_stack_rows_link_to_their_adr(package: Path) -> None:
+    assert "[rec-api_gateway](#adr-rec-api_gateway)" in (package / "design.md").read_text()

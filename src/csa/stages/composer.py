@@ -1,0 +1,210 @@
+"""Composer: the last stage. Writes the versioned design package and its exports, records the
+version and design summary, and posts the chat summary. Makes no model calls."""
+
+from __future__ import annotations
+
+import inspect
+from datetime import UTC, datetime
+from importlib.metadata import PackageNotFoundError, version
+from pathlib import Path
+from typing import Any, Literal
+
+from langchain_core.messages import AIMessage, HumanMessage
+from langgraph.config import get_config, get_store
+
+from csa.config import config_hash
+from csa.context import RunContext
+from csa.deliverables.export import export_package
+from csa.deliverables.package import all_records, write_package
+from csa.graph.state import DesignState, effective_profile
+from csa.memory.store import NS
+from csa.memory.versions import (
+    DesignVersion,
+    list_versions,
+    next_version_number,
+    read_decisions,
+    record_diff,
+    save_version,
+    version_for_run,
+)
+from csa.review.stakeholders import HUMAN_KEY
+from csa.schemas.manifest import RunManifest
+from csa.schemas.profile import OrgProfile
+from csa.stages.cost_review import expected_monthly_usd
+from csa.standards.library import pack_versions
+
+PACKAGES = ("langgraph", "langchain", "deepagents", "pydantic", "diagrams", "pypandoc-binary")
+Status = Literal["draft", "final", "incomplete"]
+TRIGGER_CHARS = 200
+SUMMARY_INDEX = ["summary"]
+
+
+def design_status(state: DesignState) -> Status:
+    """`incomplete` when the run errored; `final` only with a signed external-stakeholder
+    sign-off, no open human objection and no blocking accepted risk lacking an approved
+    exception; otherwise `draft`."""
+    if state.get("error"):
+        return "incomplete"
+    signed = any(
+        s.stakeholder == HUMAN_KEY and s.status == "signed" for s in state.get("signoffs") or []
+    )
+    human_open = any(r.review_status == "human_open" for r in all_records(state)) or any(
+        r.source == "human_open" for r in state.get("accepted_risks") or []
+    )
+    excepted = {e.rule for e in state.get("exceptions") or []}
+    blocked = any(r.blocking and r.rule not in excepted for r in state.get("accepted_risks") or [])
+    return "final" if signed and not human_open and not blocked else "draft"
+
+
+async def _library_versions(ctx: RunContext, state: DesignState) -> dict[str, str]:
+    profile = effective_profile(state) if "profile" in state else OrgProfile()
+    loaded = ctx.library_for(get_store(), profile, state["org_id"])
+    return pack_versions(await loaded if inspect.isawaitable(loaded) else loaded)
+
+
+def _package_versions() -> dict[str, str]:
+    found: dict[str, str] = {}
+    for name in PACKAGES:
+        try:
+            found[name] = version(name)
+        except PackageNotFoundError:
+            continue
+    return found
+
+
+async def build_manifest(ctx: RunContext, state: DesignState) -> RunManifest:
+    """What produced this version: models, prompt, skill and standards-pack versions, the
+    source-map versions, the config hash and the package versions."""
+    settings = ctx.settings
+    skills = {
+        p.name: ctx.skills.hash(p.name)
+        for role in settings.roles
+        for p in ctx.skills.skills_for(role)
+    }
+    return RunManifest(
+        models={
+            "reasoning": settings.models.reasoning,
+            "fast": settings.models.fast,
+            "embedding_model": settings.models.embedding_model,
+            **settings.models.overrides,
+        },
+        prompts=ctx.prompts.versions(),
+        skills=skills,
+        standards=await _library_versions(ctx, state),
+        source_maps={cloud: m.version() for cloud, m in ctx.source_maps.items()},
+        config_hash=config_hash(settings),
+        packages=_package_versions(),
+    )
+
+
+def _trigger(state: DesignState) -> str:
+    for message in reversed(state.get("messages", [])):
+        if isinstance(message, HumanMessage):
+            return str(message.text)[:TRIGGER_CHARS]
+    return "run"
+
+
+def _change_summary(first: bool, total: int, changed: list[str]) -> str:
+    if first:
+        return f"Initial design with {total} decision records."
+    if not changed:
+        return "No decision records changed."
+    return f"{len(changed)} decision record(s) changed: {', '.join(changed)}."
+
+
+async def _next_project(ctx: RunContext, state: DesignState) -> str | None:
+    """Title of the next planned project of the run's program, if there is one."""
+    program_id = state.get("program_id")
+    if ctx.programs is None or not program_id:
+        return None
+    found = ctx.programs.get(get_store(), program_id)
+    program = await found if inspect.isawaitable(found) else found
+    if program is None:
+        return None
+    return next(
+        (
+            p.title
+            for p in program.projects
+            if p.status == "planned" and p.project_id != state.get("project_id")
+        ),
+        None,
+    )
+
+
+async def _store_summary(state: DesignState, saved: DesignVersion) -> None:
+    brief = state.get("brief")
+    goal = brief.goal if brief else state.get("requirement", "")
+    chosen = [
+        f"{r.layer.value if r.layer else r.stage}: {r.chosen}"
+        for r in all_records(state)
+        if not r.not_needed
+    ]
+    await get_store().aput(
+        NS.design_summaries(state["org_id"]),
+        f"{state['project_id']}:v{saved.version}",
+        {
+            "project_id": state["project_id"],
+            "version": saved.version,
+            "status": saved.status,
+            "summary": f"{goal}. {'; '.join(chosen)}",
+        },
+        index=SUMMARY_INDEX,
+    )
+
+
+def _chat_summary(
+    state: DesignState, saved: DesignVersion, spend: dict[str, Any], next_project: str | None
+) -> str:
+    lines = [
+        f"Design v{saved.version} is {saved.status}. Package: {saved.package_path}",
+        saved.change_summary,
+    ]
+    if error := state.get("error"):
+        lines.append(f"The run ended early, so this package is partial: {error}")
+    if cost := state.get("cost"):
+        lines.append(f"Expected monthly cost: ${expected_monthly_usd(cost):,.2f}.")
+    lines.append(f"This run used {spend['calls']} model calls costing ${spend['usd']:,.4f}.")
+    if next_project:
+        lines.append(f"Next planned project in the program: {next_project}.")
+    return "\n".join(lines)
+
+
+async def composer_node(state: DesignState, *, ctx: RunContext) -> dict[str, Any]:
+    store, org, project = get_store(), state["org_id"], state["project_id"]
+    thread = get_config()["configurable"]["thread_id"]
+    run_key = f"{thread}:{state['run_seq']}"
+    replayed = await version_for_run(store, org, project, run_key)
+    number = replayed.version if replayed else await next_version_number(store, org, project)
+    earlier = [v for v in await list_versions(store, org, project) if v.version < number]
+    records = all_records(state)
+    changed = record_diff(read_decisions(earlier[-1].package_path) if earlier else [], records)
+    out = Path(ctx.settings.output_dir) / project / f"v{number}"
+    status = design_status(state)
+    draft = DesignVersion(
+        version=number,
+        created_at=datetime.now(UTC),
+        trigger=_trigger(state),
+        change_summary=_change_summary(not earlier, len(records), changed),
+        changed_record_ids=changed,
+        package_path=str(out),
+        status=status,
+        manifest=await build_manifest(ctx, state),
+    )
+    write_package({**state, "status": status, "version": draft, "manifest": draft.manifest}, out)
+    notes: list[str] = []
+    try:
+        export_package(out, ctx.settings)
+    except (OSError, RuntimeError) as e:
+        notes.append(f"composer: document export failed: {e}")
+    saved = await save_version(store, org, project, draft, run_key)
+    await _store_summary(state, saved)
+    spend = await ctx.budget.summary(store, org, thread, state["run_seq"])
+    text = _chat_summary(state, saved, spend, await _next_project(ctx, state))
+    update: dict[str, Any] = {
+        "version": saved,
+        "package_path": saved.package_path,
+        "manifest": saved.manifest,
+        "status": saved.status,
+        "messages": [AIMessage(content=text)],
+    }
+    return {**update, "stage_notes": notes} if notes else update

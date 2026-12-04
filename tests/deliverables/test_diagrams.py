@@ -1,0 +1,72 @@
+from __future__ import annotations
+
+import shutil
+from pathlib import Path
+from xml.etree import ElementTree as ET
+
+import pytest
+
+from csa.deliverables.drawio import to_drawio
+from csa.deliverables.mermaid import to_mermaid, view_stem
+from csa.deliverables.render import GRAPHVIZ_NOTE, NOTE_FILE, render_views
+from csa.schemas.diagram import DiagramEdge
+from tests.deliverables.conftest import make_design
+
+
+def test_mermaid_marks_external_and_expandable_nodes_and_labels_edges() -> None:
+    overview = next(v for v in make_design().views if v.id == "overview")
+
+    text = to_mermaid(overview)
+
+    assert text.startswith("%% overview view\nflowchart LR")
+    assert 'n0(["User"])' in text
+    assert 'n1[["API Gateway"]]' in text
+    assert "n1 -->|gRPC (grpc)| n2" in text
+
+
+def test_mermaid_rejects_an_edge_to_an_unknown_node() -> None:
+    overview = next(v for v in make_design().views if v.id == "overview")
+    broken = overview.model_copy(
+        update={"edges": [DiagramEdge(src="user", dst="ghost", label="x")]}
+    )
+
+    with pytest.raises(ValueError, match="unknown node"):
+        to_mermaid(broken)
+
+
+def test_view_stem_is_file_safe() -> None:
+    assert view_stem("a/b c") == "a_b_c"
+
+
+def test_drawio_has_one_page_per_view_overview_first_with_page_links() -> None:
+    views = make_design().views
+
+    pages = ET.fromstring(to_drawio(views)).findall("diagram")
+
+    assert [p.get("id") for p in pages] == ["overview", "request", "ctx"]
+    links = [o.get("link") for o in pages[0].iter("object") if o.get("link")]
+    assert links == ["data:page/id,request"]
+    assert len(list(pages[0].iter("mxCell"))) == 2 + 3 + 2  # reserved, nodes, edges
+
+
+def test_render_without_graphviz_writes_a_note_and_does_not_fail(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(shutil, "which", lambda _name: None)
+
+    out = render_views(make_design().views, tmp_path)
+
+    assert out == [tmp_path / NOTE_FILE]
+    assert GRAPHVIZ_NOTE in (tmp_path / NOTE_FILE).read_text()
+
+
+@pytest.mark.skipif(shutil.which("dot") is None, reason="graphviz not installed")
+def test_render_produces_png_and_svg_per_view(tmp_path: Path) -> None:
+    views = make_design().views
+
+    out = render_views(views, tmp_path)
+
+    assert sorted(p.name for p in out) == sorted(
+        f"{v.id}.{ext}" for v in views for ext in ("png", "svg")
+    )
+    assert all(p.stat().st_size > 0 for p in out)
