@@ -9,6 +9,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
+      - run: sudo apt-get update && sudo apt-get install -y graphviz
       - run: uv sync --python 3.11 --locked
       - run: uv run ruff check .
       - run: uv run mypy --strict src
