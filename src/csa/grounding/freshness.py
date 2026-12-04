@@ -6,8 +6,9 @@ import re
 
 from csa.config import Settings
 from csa.grounding.fetch import FetchedPage
-from csa.grounding.tools import GroundingTools
+from csa.grounding.tools import CREDENTIALED_API_HOSTS, GroundingTools, judge_claim
 from csa.hooks.evidence import UNVERIFIED, Clock, utcnow
+from csa.hooks.policy import host_allowed
 from csa.schemas.decision import CoverageArea, DecisionRecord, Evidence
 from csa.schemas.design import CloudDesign
 
@@ -15,7 +16,8 @@ DEFAULT_AGE_KEY = "docs"
 AGE_KEY_BY_KIND = {"price": "price", "model": "model", "oss": "oss", "standard": "standard"}
 UNAGED_KINDS = frozenset({"document"})
 RETIREMENT = re.compile(r"deprecat|retire|sunset|end of life|discontinu|shut ?down", re.IGNORECASE)
-NAME_WORD = re.compile(r"[A-Za-z0-9][A-Za-z0-9.+-]{3,}")
+NAME_TOKEN = re.compile(r"[a-z0-9]+")
+PARENTHETICAL = re.compile(r"\([^)]*\)")
 CONTEXT_CHARS = 200
 
 
@@ -31,15 +33,25 @@ def is_stale(evidence: Evidence, settings: Settings, now: Clock = utcnow) -> boo
     return (now() - evidence.retrieved_at).days > limit
 
 
+def _name_pattern(chosen: str) -> re.Pattern[str] | None:
+    """The whole chosen name as a phrase (case-insensitive, any separators between its tokens,
+    bounded so 'Run' does not match 'running'); None when the name has no tokens."""
+    tokens = NAME_TOKEN.findall(PARENTHETICAL.sub(" ", chosen).lower())
+    if not tokens:
+        return None
+    phrase = r"[\W_]+".join(re.escape(t) for t in tokens)
+    return re.compile(rf"(?<![a-z0-9]){phrase}(?![a-z0-9])", re.IGNORECASE)
+
+
 def _retirement_flags(record: DecisionRecord, page: FetchedPage) -> list[str]:
     """One flag when the page speaks of deprecation or retirement within a few hundred
-    characters of the chosen service's name."""
-    names = {w.lower() for w in NAME_WORD.findall(record.chosen)}
+    characters of the chosen service's full name."""
+    name = _name_pattern(record.chosen)
+    if name is None:
+        return []
     for match in RETIREMENT.finditer(page.text):
-        window = page.text[
-            max(0, match.start() - CONTEXT_CHARS) : match.end() + CONTEXT_CHARS
-        ].lower()
-        if any(name in window for name in names):
+        window = page.text[max(0, match.start() - CONTEXT_CHARS) : match.end() + CONTEXT_CHARS]
+        if name.search(window):
             word = match.group(0).lower()
             return [f"{record.id}: {page.url} mentions '{word}' near {record.chosen!r}"]
     return []
@@ -55,12 +67,21 @@ async def _refresh(
             refreshed.append(evidence)
             continue
         url = str(evidence.source_url)
+        if host_allowed(url, CREDENTIALED_API_HOSTS):
+            flags.append(f"{record.id}: {url} is a credentialed API; re-query it with the tools")
+            refreshed.append(evidence)
+            continue
         page = await tools.refetch(url)
         if page is None:
             flags.append(f"{record.id}: could not re-validate {url}")
             refreshed.append(evidence)
             continue
         flags += _retirement_flags(record, page)
+        verdict = judge_claim(evidence.claim, page.text, settings.grounding.verify_subject_match)
+        if verdict != "confirms" and page.sha256 != evidence.sha256:
+            flags.append(f"{record.id}: {url} changed and no longer confirms {evidence.claim!r}")
+            refreshed.append(evidence)
+            continue
         refreshed.append(
             evidence.model_copy(update={"retrieved_at": page.retrieved_at, "sha256": page.sha256})
         )

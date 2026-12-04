@@ -51,6 +51,7 @@ STOPWORDS = frozenset(
      "each", "also", "such", "only", "more", "most", "does", "support", "supports", "supported"}
 )  # fmt: skip
 MAX_CATALOG_MODELS = 100
+CREDENTIALED_API_HOSTS = frozenset({"cloudbilling.googleapis.com", "aiplatform.googleapis.com"})
 Verdict = Literal["confirms", "conflicts", "silent"]
 
 
@@ -218,8 +219,10 @@ class GroundingTools:
         marked `conflicts_official`. Nothing official found: `community_unverified`."""
         grounding = self.settings.grounding
         search = await self._search_docs(claim)
-        urls = {canonical_url(u.rstrip(".,;"), self._strip) for u in URL_IN_TEXT.findall(search)}
-        official = sorted(u for u in urls if host_allowed(u, self._map.official_hosts()))
+        urls = dict.fromkeys(
+            canonical_url(u.rstrip(".,;"), self._strip) for u in URL_IN_TEXT.findall(search)
+        )
+        official = [u for u in urls if host_allowed(u, self._map.official_hosts())]
         conflict: Evidence | None = None
         for url in official[: grounding.verify_max_pages]:
             fetched = await self._run(partial(self._official_page, url), claim, kind)

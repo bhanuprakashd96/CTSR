@@ -99,6 +99,20 @@ async def test_verify_skips_unreadable_official_pages(
     assert ev.source_url == "UNVERIFIED"
 
 
+async def test_verify_reads_official_pages_in_search_ranking_order(
+    router: respx.MockRouter, make_tools: MakeTools
+) -> None:
+    base = "https://cloud.google.com/vertex-ai/generative-ai/docs/models"
+    ranked = [f"{base}/z-first", f"{base}/c", f"{base}/b", f"{base}/a-last"]
+    hits = " ".join([ranked[0], ranked[1], ranked[0], ranked[2], ranked[3]])
+    router.get(ranked[0]).respond(text="Gemini 2.5 Pro context window: 1,048,576 tokens")
+    for url in ranked[1:]:
+        router.get(url).respond(text="Cloud Run pricing page")
+    ev = await make_tools(hits).verify(CLAIM, "model", None)
+    assert str(ev.source_url) == ranked[0]
+    assert [str(c.request.url) for c in router.calls] == [ranked[0]]
+
+
 def test_tools_follow_the_role_policy(make_tools: MakeTools) -> None:
     tools = make_tools()
     names = {t.name for t in tools.as_langchain_tools("gcp_lead")}

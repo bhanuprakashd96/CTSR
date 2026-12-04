@@ -8,7 +8,8 @@ import pytest
 import respx
 
 from csa.config import Settings
-from csa.grounding.freshness import is_stale, revalidate
+from csa.grounding.fetch import FetchedPage
+from csa.grounding.freshness import _retirement_flags, is_stale, revalidate
 from csa.grounding.tools import GroundingTools
 from csa.schemas.design import CloudDesign
 from tests.grounding.conftest import MODEL_PAGE, NOW, RUN_PAGE, evidence, record
@@ -17,8 +18,12 @@ MakeTools = Callable[..., GroundingTools]
 CATALOG = "https://aiplatform.googleapis.com/v1beta1/publishers/google/models"
 
 
-def aged(kind: str, days: int, url: str = RUN_PAGE) -> Any:
-    return evidence(url, kind, retrieved_at=NOW - timedelta(days=days))
+CLAIM = "Cloud Run is fine"
+BILLING_SKUS = "https://cloudbilling.googleapis.com/v1/services/6F81-5844-456A/skus"
+
+
+def aged(kind: str, days: int, url: str = RUN_PAGE, claim: str = CLAIM) -> Any:
+    return evidence(url, kind, claim=claim, retrieved_at=NOW - timedelta(days=days))
 
 
 @pytest.mark.parametrize(
@@ -73,9 +78,65 @@ async def test_revalidate_flags_deprecation_near_the_chosen_service(
     router.get(RUN_PAGE).respond(text="Cloud Run legacy mode is deprecated and will be removed.")
     unrelated = "https://cloud.google.com/run/other"
     router.get(unrelated).respond(text="Spanner instances were deprecated. " + "x" * 500)
-    rec = record(evidence=[aged("docs", 40), aged("docs", 40, unrelated)])
+    rec = record(
+        evidence=[
+            aged("docs", 40, claim="Cloud Run legacy mode"),
+            aged("docs", 40, unrelated, claim="Spanner instances"),
+        ]
+    )
     _, flags = await revalidate(design(rec), make_tools(), s, clock=lambda: NOW)
     assert flags == [f"r1: {RUN_PAGE} mentions 'deprecat' near 'Cloud Run'"]
+
+
+async def test_revalidate_flags_a_page_whose_content_no_longer_confirms_the_claim(
+    router: respx.MockRouter, make_tools: MakeTools, s: Settings
+) -> None:
+    price = "Cloud Run costs $0.10 per vCPU-hour"
+    router.get(RUN_PAGE).respond(text="Cloud Run costs $0.12 per vCPU-hour")
+    rec = record(evidence=[aged("docs", 40, claim=price)])
+    new, flags = await revalidate(design(rec), make_tools(), s, clock=lambda: NOW)
+    assert flags == [f"r1: {RUN_PAGE} changed and no longer confirms {price!r}"]
+    assert new.records[0].evidence == rec.evidence
+
+
+async def test_revalidate_restamps_unchanged_content_even_when_it_is_silent_on_the_claim(
+    router: respx.MockRouter, make_tools: MakeTools, s: Settings
+) -> None:
+    router.get(RUN_PAGE).respond(text="unrelated")
+    first = await make_tools().refetch(RUN_PAGE)
+    assert first is not None
+    rec = record(evidence=[aged("docs", 40).model_copy(update={"sha256": first.sha256})])
+    new, flags = await revalidate(design(rec), make_tools(), s, clock=lambda: NOW)
+    assert flags == [] and new.records[0].evidence[0].retrieved_at > NOW - timedelta(days=1)
+
+
+async def test_revalidate_skips_credentialed_api_sources_with_a_distinct_flag(
+    router: respx.MockRouter, make_tools: MakeTools, s: Settings
+) -> None:
+    rec = record(evidence=[aged("price", 10, BILLING_SKUS)])
+    new, flags = await revalidate(design(rec), make_tools(), s, clock=lambda: NOW)
+    assert flags == [f"r1: {BILLING_SKUS} is a credentialed API; re-query it with the tools"]
+    assert new.records[0].evidence == rec.evidence
+    assert router.calls.call_count == 0
+
+
+@pytest.mark.parametrize(
+    ("chosen", "text", "flagged"),
+    [
+        ("Cloud Run", "Cloud Storage: the legacy API is deprecated.", False),
+        ("Cloud Run", "Cloud Run jobs gen1 is deprecated.", True),
+        ("GKE", "GKE Standard clusters on 1.27 are deprecated.", True),
+        ("GKE", "We are shutting down the legacy gkeless beta.", False),
+        ("Pub/Sub", "Pub/Sub Lite is deprecated.", True),
+        ("Cloud Run (2nd gen)", "Cloud Run v1 is being retired.", True),
+        ("Run", "Retired: the running of old jobs.", False),
+    ],
+)
+def test_retirement_flags_match_the_whole_chosen_name(
+    chosen: str, text: str, flagged: bool
+) -> None:
+    page = FetchedPage(url=RUN_PAGE, text=text, sha256="x", retrieved_at=NOW)
+    assert bool(_retirement_flags(record(chosen=chosen), page)) is flagged
 
 
 async def test_revalidate_flags_unreadable_pages_and_keeps_the_evidence(
