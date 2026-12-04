@@ -10,7 +10,7 @@ from langchain.embeddings import init_embeddings
 from langchain_core.embeddings import Embeddings
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.checkpoint.memory import InMemorySaver
-from langgraph.checkpoint.postgres import PostgresSaver
+from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from langgraph.store.base import BaseStore
 from langgraph.store.memory import InMemoryStore
 from langgraph.store.postgres import PostgresStore
@@ -99,11 +99,16 @@ def make_store(settings: Settings, *, embed: Embeddings | None = None) -> BaseSt
     return store
 
 
-def make_checkpointer(settings: Settings) -> BaseCheckpointSaver[Any]:
-    """Postgres checkpointer when `CSA_POSTGRES_URI` is set, else in-memory."""
+async def make_checkpointer(settings: Settings) -> BaseCheckpointSaver[Any]:
+    """Async Postgres checkpointer when `CSA_POSTGRES_URI` is set, else in-memory. Async because
+    every graph node is a coroutine and must run via `ainvoke`/`astream`, which only
+    `AsyncPostgresSaver` implements."""
     uri = settings.secrets.postgres_uri
     if uri is None:
         return InMemorySaver()
-    saver = PostgresSaver(_connect(uri.get_secret_value()))
-    saver.setup()
+    conn = await psycopg.AsyncConnection.connect(
+        uri.get_secret_value(), autocommit=True, prepare_threshold=0, row_factory=dict_row
+    )
+    saver = AsyncPostgresSaver(conn)
+    await saver.setup()
     return saver

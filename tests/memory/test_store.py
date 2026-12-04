@@ -32,10 +32,10 @@ def test_org_and_project_docs_do_not_nest() -> None:
     assert NS.project_docs("o", "p")[: len(NS.org_docs("o"))] != NS.org_docs("o")
 
 
-def test_in_memory_fallbacks_when_no_postgres(s: Settings) -> None:
+async def test_in_memory_fallbacks_when_no_postgres(s: Settings) -> None:
     assert s.secrets.postgres_uri is None
     assert isinstance(make_store(s, embed=EMBED), InMemoryStore)
-    assert isinstance(make_checkpointer(s), InMemorySaver)
+    assert isinstance(await make_checkpointer(s), InMemorySaver)
 
 
 async def test_in_memory_store_semantic_search_finds_put_item(s: Settings) -> None:
@@ -57,24 +57,24 @@ def postgres_settings(s: Settings) -> Iterator[Settings]:
 
 
 @pytest.mark.integration
-def test_postgres_checkpointer_survives_new_connection(postgres_settings: Settings) -> None:
-    from langgraph.checkpoint.postgres import PostgresSaver
+async def test_postgres_checkpointer_survives_new_connection(postgres_settings: Settings) -> None:
+    from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 
     config = {"configurable": {"thread_id": f"t-{uuid.uuid4().hex}", "checkpoint_ns": ""}}
     checkpoint = {
         "v": 4, "id": "1ef4f797-8335-6428-8001-8a1503f9b875", "ts": "2026-12-04T00:00:00+00:00",
         "channel_values": {"k": "v"}, "channel_versions": {}, "versions_seen": {},
     }  # fmt: skip
-    first = make_checkpointer(postgres_settings)
-    assert isinstance(first, PostgresSaver)
-    first.put(config, checkpoint, {"source": "input", "step": 0, "parents": {}}, {})  # type: ignore[arg-type]
-    first.conn.close()  # type: ignore[union-attr]
+    first = await make_checkpointer(postgres_settings)
+    assert isinstance(first, AsyncPostgresSaver)
+    await first.aput(config, checkpoint, {"source": "input", "step": 0, "parents": {}}, {})  # type: ignore[arg-type]
+    await first.conn.close()  # type: ignore[union-attr]
 
-    second = make_checkpointer(postgres_settings)
-    assert isinstance(second, PostgresSaver)
-    tup = second.get_tuple(config)  # type: ignore[arg-type]
+    second = await make_checkpointer(postgres_settings)
+    assert isinstance(second, AsyncPostgresSaver)
+    tup = await second.aget_tuple(config)  # type: ignore[arg-type]
     assert tup is not None and tup.checkpoint["channel_values"] == {"k": "v"}
-    second.conn.close()  # type: ignore[union-attr]
+    await second.conn.close()  # type: ignore[union-attr]
 
 
 @pytest.mark.integration
