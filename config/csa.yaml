@@ -98,7 +98,8 @@ hooks:
 skills:
   dir: skills/
   enterprise_dir: skills/enterprise/
-  assignments: {}          # {role: [skill names]}
+  assignments:             # {role: [skill names]}
+    framing: [requirement-elicitation]
 
 standards:
   packs_dir: standards/

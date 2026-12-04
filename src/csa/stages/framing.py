@@ -1,0 +1,154 @@
+"""Framing: requirement text -> brief and scope, then the routing through the framing gates; and
+the non-LLM node that registers the brief's requirements once those gates have passed."""
+
+from __future__ import annotations
+
+import inspect
+from typing import Any
+
+from langchain_core.tools import BaseTool
+from langgraph.config import get_config, get_store
+from langgraph.store.base import BaseStore
+from langgraph.types import Command
+
+from csa.context import RunContext
+from csa.graph.routing import cloud_note
+from csa.graph.state import DesignState, effective_profile
+from csa.memory.store import NS
+from csa.requirements.model import RequirementKind
+from csa.requirements.registry import RequirementRegistry
+from csa.schemas.base import Frozen
+from csa.schemas.brief import Assumption, RequirementBrief, ScopeAssessment
+from csa.schemas.profile import OrgProfile
+from csa.skills.registry import load_skill_tool, skills_prompt_section
+from csa.standards.guardrails import guardrails_for, violation_rule
+
+ROLE = "framing"
+OPTIONAL_TOOLS = ("search_documents", "search_standards")
+REQUIREMENT_SOURCE = "chat"
+PAST_DESIGNS_HEADER = "## Past designs (context only: learn from them, never a template to copy)"
+
+
+class FramingOutput(Frozen):
+    brief: RequirementBrief
+    scope: ScopeAssessment
+    compliance_conflicts: list[str] = []
+
+
+async def _library(ctx: RunContext, store: BaseStore, profile: OrgProfile, org_id: str) -> Any:
+    packs = ctx.library_for(store, profile, org_id)
+    return await packs if inspect.isawaitable(packs) else packs
+
+
+async def _past_designs(store: BaseStore, ctx: RunContext, org_id: str, text: str) -> list[str]:
+    hits = await store.asearch(
+        NS.design_summaries(org_id), query=text, limit=ctx.settings.memory.search_limit
+    )
+    return [s for h in hits if (s := str(h.value.get("summary", "")).strip())]
+
+
+def _user_message(requirement: str, profile: OrgProfile, past: list[str]) -> str:
+    parts = [
+        f"## Requirement\n{requirement}",
+        f"## Organisation profile\n{profile.model_dump_json(indent=2, exclude_defaults=True)}",
+    ]
+    if past:
+        parts.append(PAST_DESIGNS_HEADER + "\n" + "\n".join(f"- {s}" for s in past))
+    return "\n\n".join(parts)
+
+
+def _banned_products(brief: RequirementBrief, profile: OrgProfile) -> list[str]:
+    products = {p.strip().casefold() for p in brief.named_products}
+    return [
+        f"banned_service:{b}: {b} is banned by the organisation profile"
+        for b in profile.banned_services
+        if b.strip().casefold() in products
+    ]
+
+
+def _compliance_block(
+    out: FramingOutput, profile: OrgProfile, state: DesignState
+) -> dict[str, Any] | None:
+    approved = {e.rule for e in state.get("exceptions", [])}
+    found = [*out.compliance_conflicts, *_banned_products(out.brief, profile)]
+    violations = [v for v in dict.fromkeys(found) if violation_rule(v) not in approved]
+    return {"origin": "framing", "violations": violations} if violations else None
+
+
+def _at_cap(brief: RequirementBrief) -> RequirementBrief:
+    """Gaps still open at the clarification limit become critical assumptions."""
+    gaps = [Assumption(text=gap, critical=True) for gap in brief.missing_critical]
+    return brief.model_copy(
+        update={"assumptions": [*brief.assumptions, *gaps], "missing_critical": []}
+    )
+
+
+def _next_node(scope: ScopeAssessment, block: dict[str, Any] | None, asking: bool) -> str:
+    if asking:
+        return "ask_missing_facts"
+    if not scope.fits_one_design:
+        return "decomposition_gate"
+    return "compliance_gate" if block else "register_requirements"
+
+
+async def framing_node(state: DesignState, *, ctx: RunContext) -> Command[Any]:
+    store = get_store()
+    org_id = state["org_id"]
+    profile = effective_profile(state)
+    requirement = state["requirement"]
+    library = await _library(ctx, store, profile, org_id)
+    skill_paths = ctx.skills.skills_for(ROLE)
+    system = "\n\n".join(
+        part
+        for part in (
+            ctx.prompts.get(ROLE).text,
+            guardrails_for(library, stage=ROLE, areas=()),
+            skills_prompt_section(skill_paths),
+        )
+        if part
+    )
+    tools: list[BaseTool] = [load_skill_tool(skill_paths)] if skill_paths else []
+    tools += [ctx.tools[name] for name in OPTIONAL_TOOLS if name in ctx.tools]
+    past = await _past_designs(store, ctx, org_id, requirement)
+    out = await ctx.runner.run(
+        ROLE,
+        system=system,
+        user=_user_message(requirement, profile, past),
+        schema=FramingOutput,
+        tools=tools,
+    )
+
+    asking = bool(out.brief.missing_critical) and (
+        state.get("clarification_round", 0) < ctx.settings.review.max_clarification_rounds
+    )
+    brief = out.brief if asking or not out.brief.missing_critical else _at_cap(out.brief)
+    block = _compliance_block(out, profile, state)
+    update: dict[str, Any] = {"brief": brief, "scope": out.scope, "compliance_block": block}
+    note = cloud_note(brief.named_clouds)
+    if note and note not in state.get("stage_notes", []):
+        update["stage_notes"] = [note]
+    return Command(update=update, goto=_next_node(out.scope, block, asking))
+
+
+async def register_requirements_node(state: DesignState, *, ctx: RunContext) -> dict[str, Any]:
+    brief = state["brief"]
+    thread_id = get_config()["configurable"]["thread_id"]
+    items: list[tuple[str, RequirementKind]] = [
+        *((text, "functional") for text in brief.functional),
+        *((f"{name}: {target}", "non_functional") for name, target in brief.non_functional.items()),
+    ]
+    registry = RequirementRegistry(state["org_id"])
+    store = get_store()
+    registered = [
+        await registry.register(
+            store,
+            text,
+            kind,
+            state["project_id"],
+            REQUIREMENT_SOURCE,
+            idem_key=f"{thread_id}:{state['run_seq']}:{index}",
+            program_id=state.get("program_id"),
+        )
+        for index, (text, kind) in enumerate(items)
+    ]
+    return {"requirements": registered}
