@@ -1,0 +1,235 @@
+from __future__ import annotations
+
+from collections.abc import Callable
+from datetime import UTC, datetime
+from functools import partial
+from typing import Any
+
+from langgraph.graph import END, START, StateGraph
+from langgraph.store.memory import InMemoryStore
+
+from csa.cloud.collector import collect, file_text
+from csa.cloud.gcp_agent import gcp_design_node
+from csa.context import RunContext
+from csa.graph.state import DesignState
+from csa.requirements.model import Requirement
+from csa.schemas.design import CloudDesign, ExceptionApproval
+from csa.schemas.profile import OrgProfile
+from tests.cloud.conftest import ORG, PROJECT, design_files, rec
+from tests.fakes import FakeDesignAgent
+
+
+class SequencedDesignAgent(FakeDesignAgent):
+    """FakeDesignAgent that returns the next canned file set on each call (the last repeats)."""
+
+    def __init__(self, *runs: dict[str, str]) -> None:
+        super().__init__(runs[0])
+        self.runs = list(runs)
+
+    async def ainvoke(self, input: Any, config: Any = None, **_: Any) -> dict[str, Any]:
+        self.files = self.runs.pop(0) if len(self.runs) > 1 else self.runs[0]
+        return await super().ainvoke(input, config)
+
+
+class Factory:
+    def __init__(self, agent: FakeDesignAgent) -> None:
+        self.agent = agent
+        self.calls: list[tuple[Any, dict[str, Any]]] = []
+
+    def __call__(self, ctx: RunContext, areas: Any, **kw: Any) -> FakeDesignAgent:
+        self.calls.append((areas, kw))
+        return self.agent
+
+
+def visit(name: str) -> Callable[[DesignState], dict[str, Any]]:
+    return lambda _: {"stage_notes": [f"visited {name}"]}
+
+
+async def run(ctx: RunContext, **state: Any) -> dict[str, Any]:
+    g = StateGraph(DesignState)
+    g.add_node(
+        "gcp_design",
+        partial(gcp_design_node, ctx=ctx),
+        destinations=("cost_review", "compliance_gate"),
+    )
+    g.add_node("cost_review", visit("cost_review"))
+    g.add_node("compliance_gate", visit("compliance_gate"))
+    g.add_edge(START, "gcp_design")
+    g.add_edge("cost_review", END)
+    g.add_edge("compliance_gate", END)
+    base: dict[str, Any] = {
+        "org_id": ORG,
+        "project_id": PROJECT,
+        "requirement": "FAQ chatbot for 200 employees",
+        "profile": OrgProfile(),
+        "requirements": [
+            Requirement(
+                id="R-1",
+                text="answer FAQs",
+                kind="functional",
+                status="active",
+                project_id=PROJECT,
+                history=[],
+            )
+        ],
+    }
+    graph = g.compile(store=InMemoryStore())
+    return await graph.ainvoke({**base, **state})  # type: ignore[no-any-return]
+
+
+def previous_design() -> CloudDesign:
+    found = collect(
+        design_files(
+            [rec("D-run", "compute_model", chosen="Cloud Run"), rec("D-db1", "operational_db")],
+            tag="old",
+        )
+    )
+    return CloudDesign(
+        cloud="gcp",
+        records=found.records,
+        views=found.views,
+        failure_modes=found.failure_modes,
+        threats=found.threats,
+        data_classes=found.data_classes,
+        edge_cases=found.edge_cases,
+        resilience_tests=found.resilience_tests,
+    )
+
+
+async def test_first_pass_designs_all_areas_and_goes_to_cost_review(
+    make_ctx: Callable[..., RunContext],
+) -> None:
+    factory = Factory(FakeDesignAgent(design_files([rec("D-db", "operational_db")])))
+    out = await run(make_ctx(design_agent_factory=factory))
+    assert factory.calls[0][0] is None
+    assert [r.id for r in out["design"].records] == ["D-db"]
+    assert out["stage_notes"] == ["visited cost_review"]
+    assert out["rerun_areas"] is None and out["start_stage"] is None
+    assert len(factory.agent.inputs) == 1
+    files = factory.agent.inputs[0]["files"]
+    assert "/skills/gcp_lead/official-source-research/SKILL.md" in files
+    assert not any(p.startswith("/existing/") for p in files)
+
+
+async def test_merge_by_record_id_keeps_two_databases_in_one_area(
+    make_ctx: Callable[..., RunContext],
+) -> None:
+    emitted = [
+        rec("D-db1", "operational_db", chosen="AlloyDB for PostgreSQL"),
+        rec("D-db2", "operational_db", chosen="Firestore"),
+    ]
+    factory = Factory(FakeDesignAgent(design_files(emitted, tag="new")))
+    out = await run(
+        make_ctx(design_agent_factory=factory),
+        design=previous_design(),
+        rerun_areas=["operational_db"],
+    )
+    records = {r.id: r for r in out["design"].records}
+    assert set(records) == {"D-run", "D-db1", "D-db2"}
+    assert records["D-db1"].chosen == "AlloyDB for PostgreSQL"
+    assert [str(a) for a in factory.calls[0][0]] == ["operational_db"]
+
+
+async def test_rerun_drops_records_of_rerun_area_not_reemitted(
+    make_ctx: Callable[..., RunContext],
+) -> None:
+    factory = Factory(FakeDesignAgent(design_files([rec("D-db2", "operational_db")], "new")))
+    out = await run(
+        make_ctx(design_agent_factory=factory),
+        design=previous_design(),
+        rerun_areas=["operational_db"],
+    )
+    assert [r.id for r in out["design"].records] == ["D-run", "D-db2"]
+
+
+async def test_views_fmea_threats_replaced_after_partial_rerun(
+    make_ctx: Callable[..., RunContext],
+) -> None:
+    factory = Factory(FakeDesignAgent(design_files([rec("D-db1", "operational_db")], "new")))
+    out = await run(
+        make_ctx(design_agent_factory=factory),
+        design=previous_design(),
+        rerun_areas=["operational_db"],
+    )
+    design = out["design"]
+    assert [v.id for v in design.views] == ["new-overview"]
+    assert [f.id for f in design.failure_modes] == ["new-F1"]
+    assert [t.id for t in design.threats] == ["new-T1"]
+    assert [d.name for d in design.data_classes] == ["new-faq"]
+    assert [e.id for e in design.edge_cases] == ["new-E1"]
+
+
+async def test_partial_rerun_seeds_existing_records_into_agent_files(
+    make_ctx: Callable[..., RunContext],
+) -> None:
+    factory = Factory(FakeDesignAgent(design_files([rec("D-db1", "operational_db")], "new")))
+    await run(
+        make_ctx(design_agent_factory=factory),
+        design=previous_design(),
+        rerun_areas=["operational_db"],
+    )
+    files = factory.agent.inputs[0]["files"]
+    assert "D-run" in file_text(files["/existing/decisions/D-run.json"])
+    assert "old-overview" in file_text(files["/existing/diagrams/old-overview.json"])
+    assert "old-F1" in file_text(files["/existing/fmea.json"])
+    assert "/skills/data/official-source-research/SKILL.md" in files
+    assert "/skills/edge/official-source-research/SKILL.md" not in files
+    assert "operational_db" in factory.agent.inputs[0]["messages"][0].content
+
+
+async def test_residual_hard_violation_routes_to_compliance_gate_not_board(
+    make_ctx: Callable[..., RunContext],
+) -> None:
+    banned = rec("D-fn", "compute_model", chosen="Cloud Functions")
+    factory = Factory(FakeDesignAgent(design_files([banned])))
+    profile = OrgProfile(banned_services=["Cloud Functions"])
+    out = await run(make_ctx(design_agent_factory=factory), profile=profile)
+    assert out["stage_notes"] == ["visited compliance_gate"]
+    block = out["compliance_block"]
+    assert block["origin"] == "design" and block["record_ids"] == ["D-fn"]
+    assert block["violations"] == [
+        "banned_service:Cloud Functions: Cloud Functions is banned by the organisation profile"
+    ]
+    assert len(factory.agent.inputs) == 2
+    reask = factory.agent.inputs[1]["messages"][1].content
+    assert "D-fn: hard guardrail violated" in reask
+
+
+async def test_approved_exception_lets_the_pick_through(
+    make_ctx: Callable[..., RunContext],
+) -> None:
+    banned = rec("D-fn", "compute_model", chosen="Cloud Functions")
+    factory = Factory(FakeDesignAgent(design_files([banned])))
+    rule = "banned_service:Cloud Functions"
+    at = datetime(2026, 12, 4, tzinfo=UTC)
+    exception = ExceptionApproval(id="X1", rule=rule, approver="cio", reason="legacy", at=at)
+    out = await run(
+        make_ctx(design_agent_factory=factory),
+        profile=OrgProfile(banned_services=["Cloud Functions"]),
+        exceptions=[exception],
+    )
+    assert out["stage_notes"] == ["visited cost_review"]
+    assert "compliance_block" not in out
+
+
+async def test_reask_once_then_residual_defects_become_stage_notes(
+    make_ctx: Callable[..., RunContext],
+) -> None:
+    bad = rec("D-db", "operational_db", requirement_ids=["R-404"])
+    factory = Factory(FakeDesignAgent(design_files([bad])))
+    out = await run(make_ctx(design_agent_factory=factory))
+    assert len(factory.agent.inputs) == 2
+    assert "gcp_design: D-db: unknown requirement id R-404" in out["stage_notes"]
+    assert out["stage_notes"][-1] == "visited cost_review"
+
+
+async def test_reask_fix_is_used_and_reuses_first_pass_files(
+    make_ctx: Callable[..., RunContext],
+) -> None:
+    first = design_files([rec("D-db", "operational_db", requirement_ids=["R-404"])])
+    agent = SequencedDesignAgent(first, design_files([rec("D-db", "operational_db")]))
+    out = await run(make_ctx(design_agent_factory=Factory(agent)))
+    assert len(agent.inputs) == 2
+    assert agent.inputs[1]["files"]["/decisions/D-db.json"] == first["/decisions/D-db.json"]
+    assert out["design"].records[0].requirement_ids == ["R-1"]
+    assert out["stage_notes"] == ["visited cost_review"]
