@@ -103,6 +103,8 @@ class DesignState(TypedDict, total=False):
     human_objections: list[Objection]
     external_round: int
     pending_rebuttals: list[Ruling]
+    closed_human_objections: list[Objection]
+    closed_human_rulings: list[Ruling]
     external_review: bool
     review_gates: list[str]
     signoffs: list[SignOff]
@@ -156,6 +158,8 @@ def refine_reset(state: DesignState) -> dict[str, Any]:
         "signoffs": [],
         "human_objections": [],
         "pending_rebuttals": [],
+        "closed_human_objections": [],
+        "closed_human_rulings": [],
         "board_settled": False,
         "debate_round": 0,
         "external_round": 0,

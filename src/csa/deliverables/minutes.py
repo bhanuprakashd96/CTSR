@@ -13,7 +13,7 @@ from csa.review.stakeholders import (
     human_stakeholder,
     stakeholder,
 )
-from csa.schemas.manifest import Ruling
+from csa.schemas.manifest import Objection, Ruling
 
 DEFAULT_OWNER = "solution_architect"
 NO_OBJECTIONS = "No objections were raised."
@@ -30,10 +30,16 @@ def _title(key: str, state: DesignState) -> str:
         return f"{key.replace('_', ' ')} (process critic)"
 
 
+def _objections(state: DesignState) -> list[Objection]:
+    """Board objections plus the human ones closed during external review, by id."""
+    both = [*(state.get("objections") or []), *(state.get("closed_human_objections") or [])]
+    return list({o.id: o for o in both}.values())
+
+
 def _attendees(state: DesignState) -> list[str]:
     active, _ = active_stakeholders(state["design"], state.get("brief"))
     keys = [s.key for s in active] + [DEVILS_ADVOCATE.key]
-    keys += [o.raised_by for o in state.get("objections") or []]
+    keys += [o.raised_by for o in _objections(state)]
     keys += [s.stakeholder for s in state.get("signoffs") or []]
     return [_title(k, state) for k in dict.fromkeys(keys)]
 
@@ -51,14 +57,18 @@ def _agenda(state: DesignState) -> list[str]:
 
 
 def _rulings(state: DesignState) -> dict[str, Ruling]:
-    given = [*(state.get("rulings") or []), *(state.get("pending_rebuttals") or [])]
+    given = [
+        *(state.get("rulings") or []),
+        *(state.get("closed_human_rulings") or []),
+        *(state.get("pending_rebuttals") or []),
+    ]
     return {r.objection_id: r for r in given}
 
 
 def _discussion(state: DesignState) -> list[str]:
     rulings = _rulings(state)
     lines = []
-    for o in state.get("objections") or []:
+    for o in _objections(state):
         where = o.record_id or o.target or "design"
         lines.append(f'- {o.id} ({where}) {_title(o.raised_by, state)}: "{o.text}"')
         if (r := rulings.get(o.id)) is None:
@@ -89,7 +99,7 @@ def _dissent(state: DesignState) -> list[str]:
 def _open_objection_actions(state: DesignState) -> list[str]:
     rulings = _rulings(state)
     actions = []
-    for o in state.get("objections") or []:
+    for o in _objections(state):
         r = rulings.get(o.id)
         if r is not None and r.outcome == "overruled":
             continue

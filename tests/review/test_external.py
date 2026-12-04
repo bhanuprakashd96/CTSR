@@ -5,6 +5,7 @@ from typing import Any
 from langgraph.store.memory import InMemoryStore
 from langgraph.types import Command
 
+from csa.deliverables.minutes import write_minutes
 from csa.review.board import Rebuttal, RebuttalOutput, objection_areas
 from csa.review.external import final_blockers
 from csa.schemas.decision import CoverageArea
@@ -250,3 +251,34 @@ def test_final_blockers_need_signed_human_and_no_open_risks() -> None:
                      objection_ids=[], at=NOW)  # fmt: skip
     assert final_blockers(base_state(signoffs=[signed])) == []
     assert final_blockers(base_state()) == ["the external stakeholder has not signed the design"]
+
+
+async def test_minutes_keep_human_objection_and_rebuttal_after_each_closing_decision(
+    make_ctx: MakeCtx, store: InMemoryStore
+) -> None:
+    for closing in ({"decision": "accept_rebuttal", "ids": ["human:1"]},
+                    {"decision": "dismiss", "ids": ["human:1"]},
+                    {"decision": "approve"}):  # fmt: skip
+        runner = ReviewRunner({"arbiter": [rebut("min-instances=1 removes cold starts")]})
+        flow = Flow(make_ctx, InMemoryStore(), runner)
+        await flow.start()
+        await flow.resume(OBJECT)
+        await flow.resume(closing)
+        values = await flow.values()
+        assert values["human_objections"] == [] and values["pending_rebuttals"] == []
+        minutes = write_minutes(values)
+        assert '"Cold starts hurt us"' in minutes, closing
+        assert "Rebuttal: min-instances=1 removes cold starts" in minutes, closing
+
+
+async def test_minutes_keep_a_dismissed_objection_through_a_later_board_rerun(
+    make_ctx: MakeCtx, store: InMemoryStore
+) -> None:
+    two = [human_objection("human:1", text="EU only"), human_objection("human:2")]
+    flow = Flow(make_ctx, store, ReviewRunner())
+    await flow.start(human_objections=two)
+    await flow.resume({"decision": "dismiss", "ids": ["human:1"]})
+    await flow.resume({"decision": "reject_rebuttal", "ids": ["human:2"]})
+    await flow.resume({"decision": "dismiss", "ids": ["human:2"]})
+    minutes = write_minutes(await flow.values())
+    assert '"EU only"' in minutes and "Cloud Run cold starts are unacceptable" in minutes

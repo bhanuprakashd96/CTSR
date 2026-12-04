@@ -18,7 +18,7 @@ from csa.review.board import arbiter_rebut, objection_areas
 from csa.review.stakeholders import HUMAN_KEY
 from csa.schemas.base import Frozen
 from csa.schemas.design import AcceptedRisk, SignOff
-from csa.schemas.manifest import Objection
+from csa.schemas.manifest import Objection, Ruling
 from csa.stages.gates import ask
 
 HUMAN_ID = re.compile(r"^human:(\d+)$")
@@ -138,6 +138,21 @@ def _new_objections(items: Sequence[HumanItem], existing: Sequence[Objection]) -
     ]
 
 
+def _archive_closed(
+    state: DesignState, closed: Sequence[Objection], rebuttals: Sequence[Ruling]
+) -> dict[str, Any]:
+    """Keeps closed human objections and their rebuttals (the minutes read them) once the open
+    lists are cleared."""
+    ids = {o.id for o in closed}
+    return {
+        "closed_human_objections": [*(state.get("closed_human_objections") or []), *closed],
+        "closed_human_rulings": [
+            *(state.get("closed_human_rulings") or []),
+            *(r for r in rebuttals if r.objection_id in ids),
+        ],
+    }
+
+
 async def external_review_node(state: DesignState, *, ctx: RunContext) -> Command[Any]:
     open_ = list(state.get("human_objections") or [])
     if not state.get("external_review", ctx.settings.review.external_review_default):
@@ -161,6 +176,7 @@ async def external_review_node(state: DesignState, *, ctx: RunContext) -> Comman
             "human_objections": [],
             "pending_rebuttals": [],
             "signoffs": [*(state.get("signoffs") or []), signed],
+            **_archive_closed(state, open_, rebuttals),
         }
         return Command(goto="planning", update=update)
     if reply.decision == "object":
@@ -171,6 +187,7 @@ async def external_review_node(state: DesignState, *, ctx: RunContext) -> Comman
         update = {
             "human_objections": remaining,
             "pending_rebuttals": [r for r in rebuttals if r.objection_id not in chosen],
+            **_archive_closed(state, [o for o in open_ if o.id in chosen], rebuttals),
         }
         return Command(goto="external_review" if remaining else "planning", update=update)
     external_round = state.get("external_round", 0)
