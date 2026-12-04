@@ -1,0 +1,437 @@
+from __future__ import annotations
+
+from collections.abc import Callable
+from functools import partial
+from typing import Any
+
+import pytest
+from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.graph import END, START, StateGraph
+from langgraph.store.memory import InMemoryStore
+from langgraph.types import Command
+
+from csa.config import Settings
+from csa.graph.state import DesignState
+from csa.schemas.decision import CoverageArea
+from csa.schemas.design import CloudDesign, CostEstimate, PillarFinding
+from csa.schemas.profile import OrgProfile
+from csa.stages.cost_review import (
+    PILLARS,
+    CheapestOption,
+    CostLine,
+    CostOutput,
+    PillarOutput,
+    apply_discounts,
+    cost_driving_areas,
+    cost_review_node,
+)
+from csa.stages.gates import budget_gate_node
+from tests.fakes import FakeAgentRunner
+from tests.grounding.conftest import RUN_PAGE, evidence
+from tests.stages.conftest import BRIEF, MakeGroundedCtx, cfg, pause, stage_record
+
+TIERS = ("low", "expected", "peak")
+CHEAPEST = CheapestOption(description="Cloud Run only, no GKE", expected_monthly_usd=400.0)
+RUN = "gcp_design-run"
+SQL = "gcp_design-sql"
+BQ = "gcp_design-bq"
+
+
+def design() -> CloudDesign:
+    return CloudDesign(
+        cloud="gcp",
+        records=[
+            stage_record("gcp_design", id=RUN, layer=CoverageArea.compute_model),
+            stage_record("gcp_design", id=SQL, layer=CoverageArea.operational_db),
+            stage_record("gcp_design", id=BQ, layer=CoverageArea.analytical_db),
+        ],
+    )
+
+
+def line(record_id: str, expected: float | None, service: str = "Cloud Run") -> CostLine:
+    usd = (
+        None
+        if expected is None
+        else {"low": expected / 2, "expected": expected, "peak": expected * 2}
+    )
+    ev = [evidence(RUN_PAGE, "price")] if usd else []
+    return CostLine(
+        record_id=record_id, service=service, monthly_usd=usd, assumption="1M req", evidence=ev
+    )
+
+
+def cost_out(
+    run: float | None = 600.0, sql: float | None = 300.0, bq: float | None = 100.0
+) -> CostOutput:
+    return CostOutput(
+        lines=[
+            line(RUN, run, "Cloud Run"),
+            line(SQL, sql, "Cloud SQL"),
+            line(BQ, bq, "BigQuery"),
+        ]
+    )
+
+
+def pillars(*, skip: str | None = None) -> PillarOutput:
+    return PillarOutput(
+        findings=[
+            PillarFinding(pillar=p, finding=f"{p} ok", record_ids=[RUN], severity="info")
+            for p in PILLARS
+            if p != skip
+        ]
+    )
+
+
+async def review(
+    make_grounded_ctx: MakeGroundedCtx,
+    run_node: Callable[..., Any],
+    script: dict[str, list[Any]],
+    **state: Any,
+) -> tuple[dict[str, Any], FakeAgentRunner]:
+    ctx, runner = make_grounded_ctx(script)
+    result = await run_node(cost_review_node, ctx, design=design(), **state)
+    return result, runner
+
+
+def test_service_discount_beats_the_wildcard() -> None:
+    got = apply_discounts(
+        {"Cloud Run": 100.0, "BigQuery": 200.0, "Cloud SQL": 50.0},
+        {"*": 0.1, "BigQuery": 0.5},
+    )
+    assert got == pytest.approx({"Cloud Run": 90.0, "BigQuery": 100.0, "Cloud SQL": 45.0})
+
+
+def test_no_discount_leaves_prices_and_bad_rates_are_rejected() -> None:
+    assert apply_discounts({"Cloud Run": 10.0}, {"BigQuery": 0.5}) == {"Cloud Run": 10.0}
+    with pytest.raises(ValueError, match="between 0 and 1"):
+        apply_discounts({"Cloud Run": 10.0}, {"*": 1.5})
+
+
+async def test_tiers_by_record_and_discounted_totals(
+    make_grounded_ctx: MakeGroundedCtx, run_node: Callable[..., Any]
+) -> None:
+    result, runner = await review(
+        make_grounded_ctx,
+        run_node,
+        {"finops": [cost_out()], "solution_architect": [pillars()]},
+        profile=OrgProfile(discounts={"*": 0.1, "BigQuery": 0.5}, budget_monthly_usd=2000),
+    )
+    cost = result["cost"]
+    assert cost.list_price_monthly_usd == {"low": 500.0, "expected": 1000.0, "peak": 2000.0}
+    assert cost.discounted_monthly_usd == pytest.approx(
+        {"low": 430.0, "expected": 860.0, "peak": 1720.0}
+    )
+    assert cost.by_record[RUN] == {"low": 300.0, "expected": 600.0, "peak": 1200.0}
+    assert cost.within_budget is True
+    assert result["budget_conflict"] is None
+    assert [c[0] for c in runner.calls] == ["finops", "solution_architect"]
+    assert "gcp_price_lookup" in runner.calls[0][4]
+
+
+async def test_a_missing_price_is_unverified_and_the_run_continues(
+    make_grounded_ctx: MakeGroundedCtx, run_node: Callable[..., Any]
+) -> None:
+    result, _ = await review(
+        make_grounded_ctx,
+        run_node,
+        {"finops": [cost_out(bq=None)], "solution_architect": [pillars()]},
+        profile=OrgProfile(budget_monthly_usd=5000),
+    )
+    cost = result["cost"]
+    assert BQ not in cost.by_record
+    assert cost.list_price_monthly_usd["expected"] == 900.0
+    assert cost.within_budget is None
+    unverified = [e for e in cost.evidence if e.source_url == "UNVERIFIED"]
+    assert len(unverified) == 1 and BQ in unverified[0].claim
+    assert any("UNVERIFIED" in n and BQ in n for n in result["stage_notes"])
+    assert len(result["pillar_review"]) == 6
+
+
+async def test_six_pillars_are_covered_and_a_missing_one_is_revised(
+    make_grounded_ctx: MakeGroundedCtx, run_node: Callable[..., Any]
+) -> None:
+    result, runner = await review(
+        make_grounded_ctx,
+        run_node,
+        {"finops": [cost_out()], "solution_architect": [pillars(skip="sustainability"), pillars()]},
+    )
+    assert {f.pillar for f in result["pillar_review"]} == set(PILLARS) and len(PILLARS) == 6
+    assert "sustainability" in runner.calls[2][2]
+    assert result.get("stage_notes", []) == []
+
+
+async def test_uncovered_pillar_after_the_revision_becomes_a_stage_note(
+    make_grounded_ctx: MakeGroundedCtx, run_node: Callable[..., Any]
+) -> None:
+    bad = pillars(skip="cost")
+    result, _ = await review(
+        make_grounded_ctx, run_node, {"finops": [cost_out()], "solution_architect": [bad, bad]}
+    )
+    assert any("cost" in n and "pillar" in n for n in result["stage_notes"])
+
+
+async def test_cost_lines_are_checked_and_revised_once(
+    make_grounded_ctx: MakeGroundedCtx, run_node: Callable[..., Any]
+) -> None:
+    bad = CostOutput(lines=[line("nope", 10.0), line(RUN, 600.0), line(RUN, 1.0), line(SQL, 300.0)])
+    result, runner = await review(
+        make_grounded_ctx,
+        run_node,
+        {"finops": [bad, cost_out()], "solution_architect": [pillars()]},
+    )
+    revision = runner.calls[1][2]
+    assert "nope: not a design record" in revision
+    assert f"{RUN}: more than one cost line" in revision
+    assert f"{BQ}: no cost line" in revision
+    assert result["cost"].by_record.keys() == {RUN, SQL, BQ}
+
+
+async def test_priced_line_needs_price_evidence_and_all_tiers(
+    make_grounded_ctx: MakeGroundedCtx, run_node: Callable[..., Any]
+) -> None:
+    no_evidence = CostLine(
+        record_id=RUN,
+        service="Cloud Run",
+        monthly_usd={"expected": 5.0},
+        assumption="a",
+        evidence=[],
+    )
+    bad = CostOutput(lines=[no_evidence, line(SQL, 3.0), line(BQ, 3.0)])
+    _, runner = await review(
+        make_grounded_ctx,
+        run_node,
+        {"finops": [bad, cost_out()], "solution_architect": [pillars()]},
+    )
+    revision = runner.calls[1][2]
+    assert f"{RUN}: priced without price evidence" in revision
+    assert f"{RUN}: tiers must be" in revision
+
+
+async def test_over_budget_asks_for_the_cheapest_variant_then_sets_the_conflict(
+    make_grounded_ctx: MakeGroundedCtx, run_node: Callable[..., Any]
+) -> None:
+    result, runner = await review(
+        make_grounded_ctx,
+        run_node,
+        {"finops": [cost_out(), CHEAPEST], "solution_architect": [pillars()]},
+        profile=OrgProfile(budget_monthly_usd=800),
+    )
+    assert result["cost"].within_budget is False
+    assert result["budget_conflict"] == {
+        "gap_usd": 200.0,
+        "cheapest_option": {"description": CHEAPEST.description, "expected_monthly_usd": 400.0},
+    }
+    assert [c[0] for c in runner.calls] == ["finops", "solution_architect", "finops"]
+    assert runner.calls[2][3] is CheapestOption
+
+
+async def test_budget_override_in_the_profile_overrides_is_used(
+    make_grounded_ctx: MakeGroundedCtx, run_node: Callable[..., Any]
+) -> None:
+    result, _ = await review(
+        make_grounded_ctx,
+        run_node,
+        {"finops": [cost_out()], "solution_architect": [pillars()]},
+        profile=OrgProfile(budget_monthly_usd=100),
+        profile_overrides={"budget_monthly_usd": 1000},
+    )
+    assert result["budget_conflict"] is None and result["cost"].within_budget is True
+
+
+@pytest.mark.parametrize(("accepted", "paused"), [(200.0, False), (250.0, False), (199.0, True)])
+async def test_accepted_overrun_at_or_above_the_gap_does_not_pause_again(
+    make_grounded_ctx: MakeGroundedCtx,
+    run_node: Callable[..., Any],
+    accepted: float,
+    paused: bool,
+) -> None:
+    script: dict[str, list[Any]] = {"finops": [cost_out()], "solution_architect": [pillars()]}
+    if paused:
+        script["finops"].append(CHEAPEST)
+    result, runner = await review(
+        make_grounded_ctx,
+        run_node,
+        script,
+        profile=OrgProfile(budget_monthly_usd=800),
+        budget_decision={"action": "accept_overrun", "accepted_gap_usd": accepted},
+    )
+    assert (result["budget_conflict"] is not None) is paused
+    assert [c[0] for c in runner.calls].count("finops") == (2 if paused else 1)
+
+
+def estimate(by_record: dict[str, float]) -> CostEstimate:
+    return CostEstimate(
+        list_price_monthly_usd={"expected": sum(by_record.values())},
+        by_record={k: {"expected": v} for k, v in by_record.items()},
+        evidence=[],
+    )
+
+
+def test_cost_driving_areas_cover_eighty_percent_highest_first() -> None:
+    cost = estimate({RUN: 600.0, SQL: 250.0, BQ: 150.0})
+    assert cost_driving_areas(cost, design()) == [
+        CoverageArea.compute_model,
+        CoverageArea.operational_db,
+    ]
+    assert cost_driving_areas(estimate({RUN: 800.0, SQL: 150.0, BQ: 50.0}), design()) == [
+        CoverageArea.compute_model
+    ]
+
+
+def test_cost_driving_areas_dedupe_layers_and_ignore_unknown_records() -> None:
+    d = CloudDesign(
+        cloud="gcp",
+        records=[
+            stage_record("gcp_design", id="a", layer=CoverageArea.storage),
+            stage_record("gcp_design", id="b", layer=CoverageArea.storage),
+            stage_record("gcp_design", id="c", layer=CoverageArea.cdn),
+        ],
+    )
+    cost = estimate({"a": 40.0, "b": 30.0, "c": 30.0, "ghost": 500.0})
+    assert cost_driving_areas(cost, d) == [CoverageArea.storage, CoverageArea.cdn]
+    assert cost_driving_areas(estimate({}), d) == []
+
+
+# --- budget gate -------------------------------------------------------------------------------
+
+
+def gate_graph(
+    make_grounded_ctx: MakeGroundedCtx, script: dict[str, list[Any]], store: InMemoryStore
+) -> tuple[Any, FakeAgentRunner]:
+    ctx, runner = make_grounded_ctx(script)
+
+    async def stub(state: DesignState) -> dict[str, Any]:
+        return {}
+
+    async def review_board(state: DesignState) -> Command[Any]:
+        seen = state.get("stage_notes", [])
+        if "board-looped" in seen:
+            return Command(update={"stage_notes": ["board-done"]}, goto=END)
+        return Command(update={"stage_notes": ["board-looped"]}, goto="cost_review")
+
+    async def framing(state: DesignState) -> dict[str, Any]:
+        return {"stage_notes": ["reached:framing"]}
+
+    async def gcp_design(state: DesignState) -> dict[str, Any]:
+        return {"stage_notes": ["reached:gcp_design"]}
+
+    graph = StateGraph(DesignState)
+    graph.add_node("cost_review", partial(cost_review_node, ctx=ctx))
+    graph.add_node("budget_gate", partial(budget_gate_node, ctx=ctx))
+    graph.add_node("review_board", review_board)
+    graph.add_node("framing", framing)
+    graph.add_node("gcp_design", gcp_design)
+    graph.add_edge(START, "cost_review")
+    graph.add_conditional_edges(
+        "cost_review",
+        lambda s: "budget_gate" if s.get("budget_conflict") else "review_board",
+        ["budget_gate", "review_board"],
+    )
+    graph.add_edge("framing", END)
+    graph.add_edge("gcp_design", END)
+    return graph.compile(checkpointer=InMemorySaver(), store=store), runner
+
+
+def gate_input(**over: Any) -> dict[str, Any]:
+    return {
+        "org_id": "default",
+        "project_id": "p1",
+        "requirement": "Build it",
+        "profile": OrgProfile(budget_monthly_usd=800),
+        "brief": BRIEF,
+        "design": design(),
+        **over,
+    }
+
+
+@pytest.fixture
+def paused_gate(make_grounded_ctx: MakeGroundedCtx, store: InMemoryStore) -> Callable[..., Any]:
+    async def go(extra_script: dict[str, list[Any]] | None = None) -> tuple[Any, FakeAgentRunner]:
+        script: dict[str, list[Any]] = {
+            "finops": [cost_out(), CHEAPEST, *(extra_script or {}).get("finops", [])],
+            "solution_architect": [pillars(), pillars()],
+        }
+        graph, runner = gate_graph(make_grounded_ctx, script, store)
+        first = await graph.ainvoke(gate_input(), cfg())
+        value = pause(first)
+        assert value["type"] == "budget_infeasible"
+        assert value["gap_usd"] == 200.0
+        assert value["cheapest_option"]["description"] == CHEAPEST.description
+        assert value["budget_monthly_usd"] == 800
+        assert value["expected_monthly_usd"] == 1000.0
+        return graph, runner
+
+    return go
+
+
+async def test_accept_overrun_records_the_risk_and_the_next_cost_pass_does_not_pause(
+    paused_gate: Callable[..., Any], store: InMemoryStore
+) -> None:
+    graph, runner = await paused_gate({"finops": [cost_out()]})
+    done = await graph.ainvoke(Command(resume={"action": "accept_overrun"}), cfg())
+
+    assert "__interrupt__" not in done
+    assert done["budget_decision"] == {"action": "accept_overrun", "accepted_gap_usd": 200.0}
+    [risk] = done["accepted_risks"]
+    assert risk.source == "budget" and "200.00" in risk.text
+    assert done["stage_notes"][-2:] == ["board-looped", "board-done"]
+    assert done["budget_conflict"] is None
+    assert [c[0] for c in runner.calls].count(
+        "finops"
+    ) == 3  # pass 1: cost + cheapest; pass 2: cost
+
+
+async def test_resuming_the_gate_does_not_rerun_cost(paused_gate: Callable[..., Any]) -> None:
+    graph, runner = await paused_gate()
+    before = len(runner.calls)
+    await graph.ainvoke(Command(resume={"action": "new_budget", "monthly_usd": 1500}), cfg())
+    assert len(runner.calls) == before
+
+
+async def test_new_budget_reruns_design_for_the_cost_driving_areas(
+    paused_gate: Callable[..., Any],
+) -> None:
+    graph, _ = await paused_gate()
+    done = await graph.ainvoke(Command(resume={"action": "new_budget", "monthly_usd": 500}), cfg())
+
+    assert done["profile_overrides"] == {"budget_monthly_usd": 500}
+    assert done["budget_decision"] == {"action": "new_budget", "monthly_usd": 500}
+    assert done["start_stage"] == "gcp_design"
+    assert done["rerun_areas"] == ["compute_model", "operational_db"]
+    assert done["stage_notes"][-1] == "reached:gcp_design"
+
+
+async def test_reduce_scope_goes_to_framing_with_the_amended_requirement(
+    paused_gate: Callable[..., Any],
+) -> None:
+    graph, _ = await paused_gate()
+    text = "drop the analytics dashboard"
+    done = await graph.ainvoke(
+        Command(resume={"action": "reduce_scope", "text": f"  {text} "}), cfg()
+    )
+
+    assert done["budget_decision"] == {"action": "reduce_scope", "text": text}
+    assert done["requirement"] == f"Build it\n\nScope reduction: {text}"
+    assert done["stage_notes"][-1] == "reached:framing"
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"action": "nonsense"},
+        {"action": "new_budget"},
+        {"action": "new_budget", "monthly_usd": -5},
+        {"action": "reduce_scope", "text": "  "},
+    ],
+)
+async def test_invalid_resume_pauses_again_with_the_error(
+    paused_gate: Callable[..., Any], bad: dict[str, Any]
+) -> None:
+    graph, _ = await paused_gate()
+    again = await graph.ainvoke(Command(resume=bad), cfg())
+    value = pause(again)
+    assert value["type"] == "budget_infeasible" and value["error"]
+
+
+def test_settings_fixture_has_the_cost_tiers(s: Settings) -> None:
+    assert s.cost.tiers == TIERS

@@ -101,6 +101,7 @@ skills:
   assignments:             # {role: [skill names]}
     framing: [requirement-elicitation]
     feasibility: [oss-evaluation, right-sizing]
+    finops: [gcp-cost-estimation, tco-model]
 
 standards:
   packs_dir: standards/

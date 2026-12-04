@@ -6,7 +6,7 @@ from datetime import date, datetime
 from enum import StrEnum
 from typing import Literal, Self
 
-from pydantic import HttpUrl, model_validator
+from pydantic import HttpUrl, field_serializer, model_validator
 
 from csa.schemas.base import Frozen
 
@@ -161,6 +161,10 @@ class Evidence(Frozen):
     author: str | None = None
     published_at: date | None = None
     corroborated_by: list[str] = []
+
+    @field_serializer("source_url")
+    def _url_text(self, url: HttpUrl | str) -> str:
+        return str(url)
 
     @model_validator(mode="after")
     def _community_needs_provenance(self) -> Self:

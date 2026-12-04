@@ -11,9 +11,10 @@ from langgraph.types import Command, interrupt
 from pydantic import ValidationError, field_validator, model_validator
 
 from csa.context import RunContext
-from csa.graph.state import DesignState
+from csa.graph.state import DesignState, effective_profile
 from csa.schemas.base import Frozen
 from csa.schemas.design import AcceptedRisk, ExceptionApproval
+from csa.stages.cost_review import cost_driving_areas, expected_monthly_usd
 
 M = TypeVar("M", bound=Frozen)
 
@@ -174,6 +175,74 @@ async def compliance_gate_node(state: DesignState, *, ctx: RunContext) -> Comman
     update = {**cleared, "exceptions": exceptions, "accepted_risks": risks}
     return Command(
         update=update, goto="register_requirements" if origin == "framing" else "cost_review"
+    )
+
+
+class BudgetDecision(Frozen):
+    action: Literal["accept_overrun", "new_budget", "reduce_scope"]
+    owner: str = "requester"
+    monthly_usd: float | None = None
+    text: str | None = None
+
+    @field_validator("text")
+    @classmethod
+    def _stripped(cls, text: str | None) -> str | None:
+        return text.strip() if text is not None else None
+
+    @model_validator(mode="after")
+    def _has_what_the_action_needs(self) -> BudgetDecision:
+        if self.action == "new_budget" and not (self.monthly_usd and self.monthly_usd > 0):
+            raise ValueError("new_budget needs a positive monthly_usd")
+        if self.action == "reduce_scope" and not (self.text or "").strip():
+            raise ValueError("reduce_scope needs the scope reduction text")
+        return self
+
+
+async def budget_gate_node(state: DesignState, *, ctx: RunContext) -> Command[Any]:
+    conflict = state["budget_conflict"]
+    gap = conflict["gap_usd"]
+    payload = {
+        "type": "budget_infeasible",
+        "gap_usd": gap,
+        "cheapest_option": conflict["cheapest_option"],
+        "budget_monthly_usd": effective_profile(state).budget_monthly_usd,
+        "expected_monthly_usd": expected_monthly_usd(state["cost"]),
+        "options": ["accept_overrun", "new_budget", "reduce_scope"],
+    }
+    reply = ask(payload, BudgetDecision)
+    if reply.action == "accept_overrun":
+        risk = AcceptedRisk(
+            id=f"risk:budget:{gap:.2f}",
+            text=f"Expected monthly cost exceeds the budget by ${gap:,.2f}; overrun accepted.",
+            owner=reply.owner,
+            source="budget",
+            record_ids=[],
+        )
+        decision = {"action": "accept_overrun", "accepted_gap_usd": gap}
+        return Command(
+            update={"accepted_risks": [risk], "budget_decision": decision}, goto="review_board"
+        )
+    if reply.action == "new_budget":
+        areas = cost_driving_areas(state["cost"], state["design"])
+        return Command(
+            update={
+                "budget_decision": {"action": "new_budget", "monthly_usd": reply.monthly_usd},
+                "profile_overrides": {
+                    **state.get("profile_overrides", {}),
+                    "budget_monthly_usd": reply.monthly_usd,
+                },
+                "rerun_areas": [a.value for a in areas],
+                "start_stage": "gcp_design",
+            },
+            goto="gcp_design",
+        )
+    return Command(
+        update={
+            "budget_decision": {"action": "reduce_scope", "text": reply.text},
+            "requirement": f"{state['requirement']}\n\nScope reduction: {reply.text}",
+            "approved_decomposition": None,
+        },
+        goto="framing",
     )
 
 

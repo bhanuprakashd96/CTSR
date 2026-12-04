@@ -181,3 +181,11 @@ def test_manifest_and_review_models() -> None:
         config_hash="h", packages={},
     )  # fmt: skip
     assert m.config_hash == "h"
+
+
+def test_evidence_survives_the_checkpoint_serializer() -> None:
+    from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
+
+    original = evidence()
+    serde = JsonPlusSerializer(allowed_msgpack_modules=[("csa.schemas.decision", "Evidence")])
+    assert serde.loads_typed(serde.dumps_typed(original)) == original
