@@ -1,0 +1,40 @@
+name: ci
+on:
+  push:
+  pull_request:
+
+jobs:
+  quality:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv sync --python 3.11 --locked
+      - run: uv run ruff check .
+      - run: uv run mypy --strict src
+      - run: uv run pytest -m "not live and not integration" --cov=csa --cov-fail-under=80
+
+  integration:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_USER: csa
+          POSTGRES_PASSWORD: csa
+          POSTGRES_DB: csa
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U csa"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      CSA_POSTGRES_URI: postgresql://csa:csa@localhost:5432/csa
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv sync --python 3.11 --locked
+      # exit code 5 = no integration tests collected yet
+      - run: uv run pytest -m integration || [ $? -eq 5 ]

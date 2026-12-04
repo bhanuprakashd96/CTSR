@@ -1,0 +1,87 @@
+# Global CSA configuration. Every non-secret tunable lives here.
+# Override any key from the environment: CSA__<SECTION>__<KEY>[__<SUBKEY>] (value parsed as YAML).
+# Secrets (API keys, project, Postgres URI) come only from the environment.
+
+models:
+  # Required at startup: set here or via CSA__MODELS__<KEY>.
+  reasoning: ~
+  fast: ~
+  overrides: {}            # {role: model id}
+  fallbacks:               # one fallback is tried per failed model request; empty = none
+    reasoning: []
+    fast: []
+  embedding_model: ~
+  embedding_dims: ~
+
+review:
+  max_debate_rounds: 3
+  max_clarification_rounds: 2
+  max_external_rounds: 3
+  external_review_default: true
+  review_gates_default: []
+
+grounding:
+  official_first: true
+  max_evidence_age_days: {price: 7, docs: 30, model: 7, oss: 30, standard: 180}
+  retry_attempts: 1
+  backoff_base_s: 0.5
+  strip_query_params: [_gl, gclid, gbraid, wbraid, fbclid, msclkid, "utm_*"]
+  web_search:
+    provider: ~            # e.g. tavily, exa, google_pse; its key is CSA_WEB_SEARCH_API_KEY
+    max_results: 8
+  community:
+    max_age_days: 365
+    block_hosts: []
+
+resilience:
+  model_timeout_s: 120
+  tool_timeout_s: 30
+  run_model_call_ceiling: 20000   # runaway guard only, not a per-run cap
+  run_spend_limit_usd: ~
+
+cache:
+  tool_ttl_s: {docs: 86400, price: 3600, model: 3600, community: 86400}
+
+org_id: default
+
+roles: []                  # filled by the agent-roles task
+
+hooks:
+  tool_policy: {}          # {role: [tool names]}; filled by the agent-roles task
+
+skills:
+  dir: skills/
+  enterprise_dir: skills/enterprise/
+  assignments: {}          # {role: [skill names]}
+
+standards:
+  packs_dir: standards/
+  enabled: []
+  enterprise_packs_dir: standards/enterprise/
+
+memory:
+  search_limit: 8
+
+documents:
+  allowed_types: [md, txt, pdf, docx, pptx]
+  max_file_mb: 50
+
+retention:
+  imported_docs_days: 365
+
+refinement:
+  summarize_trigger_tokens: 60000
+  summarize_keep_messages: 20
+
+planning:
+  tco_years: 3
+
+cost:
+  tiers: [low, expected, peak]
+
+output_dir: out/
+
+paths:
+  thresholds: config/thresholds.yaml
+  vendors: config/vendors.yaml
+  sources_dir: config/sources/

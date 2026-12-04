@@ -1,0 +1,2 @@
+# Numeric thresholds for checks and gates. Populated by the tasks that consume them.
+thresholds: {}

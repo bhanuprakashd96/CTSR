@@ -1,0 +1,29 @@
+from pathlib import Path
+
+import pytest
+
+from csa.config import Settings, load_settings
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+
+
+@pytest.fixture
+def default_yaml() -> Path:
+    return REPO_ROOT / "config" / "csa.yaml"
+
+
+@pytest.fixture
+def full_env() -> dict[str, str]:
+    return {
+        "GOOGLE_API_KEY": "test-key",
+        "GOOGLE_CLOUD_PROJECT": "test-project",
+        "CSA__MODELS__REASONING": "google_genai:reasoning-x",
+        "CSA__MODELS__FAST": "google_genai:fast-x",
+        "CSA__MODELS__EMBEDDING_MODEL": "google_genai:embed-x",
+        "CSA__MODELS__EMBEDDING_DIMS": "768",
+    }
+
+
+@pytest.fixture
+def s(default_yaml: Path, full_env: dict[str, str]) -> Settings:
+    return load_settings(default_yaml, full_env)

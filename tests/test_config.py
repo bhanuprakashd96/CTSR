@@ -1,0 +1,135 @@
+from pathlib import Path
+
+import pytest
+import yaml
+
+from csa.config import ConfigError, Settings, config_hash, load_settings, model_for
+
+
+def test_missing_secrets_and_models_are_all_named(default_yaml: Path) -> None:
+    with pytest.raises(ConfigError) as e:
+        load_settings(default_yaml, {})
+    for n in [
+        "GOOGLE_API_KEY",
+        "GOOGLE_CLOUD_PROJECT",
+        "models.reasoning",
+        "models.fast",
+        "models.embedding_model",
+        "models.embedding_dims",
+    ]:
+        assert n in str(e.value)
+
+
+def test_env_override_beats_yaml(default_yaml: Path, full_env: dict[str, str]) -> None:
+    got = load_settings(default_yaml, {**full_env, "CSA__REVIEW__MAX_DEBATE_ROUNDS": "5"})
+    assert got.review.max_debate_rounds == 5
+
+
+def test_shipped_defaults(s: Settings) -> None:
+    assert s.review.max_debate_rounds == 3
+    assert s.review.max_external_rounds == 3
+    assert s.review.max_clarification_rounds == 2
+    assert s.grounding.max_evidence_age_days["price"] == 7
+    assert s.resilience.run_model_call_ceiling == 20000
+    assert s.resilience.run_spend_limit_usd is None
+    assert s.org_id == "default"
+    assert s.cost.tiers == ("low", "expected", "peak")
+    assert s.documents.allowed_types == ("md", "txt", "pdf", "docx", "pptx")
+    assert s.models.fallbacks == {"reasoning": (), "fast": ()}
+    assert s.secrets.google_api_key.get_secret_value() == "test-key"
+
+
+def test_nested_and_list_env_overrides_are_yaml_parsed(
+    default_yaml: Path, full_env: dict[str, str]
+) -> None:
+    got = load_settings(
+        default_yaml,
+        {
+            **full_env,
+            "CSA__MODELS__OVERRIDES__LEAD": "google_genai:lead-x",
+            "CSA__COST__TIERS": "[a, b]",
+            "CSA__GROUNDING__MAX_EVIDENCE_AGE_DAYS__PRICE": "1",
+        },
+    )
+    assert got.models.overrides == {"lead": "google_genai:lead-x"}
+    assert got.cost.tiers == ("a", "b")
+    assert got.grounding.max_evidence_age_days["price"] == 1
+
+
+def test_unknown_env_key_and_bad_value_are_config_errors(
+    default_yaml: Path, full_env: dict[str, str]
+) -> None:
+    with pytest.raises(ConfigError, match="bogus"):
+        load_settings(default_yaml, {**full_env, "CSA__REVIEW__BOGUS": "1"})
+    with pytest.raises(ConfigError, match="max_debate_rounds"):
+        load_settings(default_yaml, {**full_env, "CSA__REVIEW__MAX_DEBATE_ROUNDS": "many"})
+
+
+def test_web_search_provider_requires_its_api_key(
+    default_yaml: Path, full_env: dict[str, str]
+) -> None:
+    env = {**full_env, "CSA__GROUNDING__WEB_SEARCH__PROVIDER": "tavily"}
+    with pytest.raises(ConfigError, match="CSA_WEB_SEARCH_API_KEY"):
+        load_settings(default_yaml, env)
+    ok = load_settings(default_yaml, {**env, "CSA_WEB_SEARCH_API_KEY": "k"})
+    assert ok.grounding.web_search.provider == "tavily"
+
+
+def test_model_for_role_override_else_tier(default_yaml: Path, full_env: dict[str, str]) -> None:
+    got = load_settings(default_yaml, {**full_env, "CSA__MODELS__OVERRIDES__LEAD": "x:lead"})
+    assert model_for(got, "lead", "fast") == "x:lead"
+    assert model_for(got, "other", "fast") == "google_genai:fast-x"
+    assert model_for(got, "other", "reasoning") == "google_genai:reasoning-x"
+    with pytest.raises(ValueError, match="tier"):
+        model_for(got, "other", "huge")
+
+
+def test_config_hash_ignores_secrets_and_changes_with_config(
+    default_yaml: Path, full_env: dict[str, str], s: Settings
+) -> None:
+    other_secret = load_settings(default_yaml, {**full_env, "GOOGLE_API_KEY": "different"})
+    assert config_hash(s) == config_hash(other_secret)
+    changed = load_settings(default_yaml, {**full_env, "CSA__REVIEW__MAX_DEBATE_ROUNDS": "4"})
+    assert config_hash(s) != config_hash(changed)
+    assert len(config_hash(s)) == 64
+
+
+def test_settings_are_frozen(s: Settings) -> None:
+    with pytest.raises(Exception, match="frozen"):
+        s.org_id = "other"  # type: ignore[misc]
+
+
+def test_secrets_not_in_repr(s: Settings) -> None:
+    assert "test-key" not in repr(s)
+
+
+def test_missing_config_file_is_config_error(tmp_path: Path, full_env: dict[str, str]) -> None:
+    with pytest.raises(ConfigError, match="not found"):
+        load_settings(tmp_path / "nope.yaml", full_env)
+
+
+def test_default_config_path_is_cwd_relative(
+    default_yaml: Path, full_env: dict[str, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "config").mkdir()
+    (tmp_path / "config" / "csa.yaml").write_text(default_yaml.read_text())
+    monkeypatch.chdir(tmp_path)
+    assert load_settings(env=full_env).org_id == "default"
+
+
+def test_non_mapping_yaml_is_config_error(tmp_path: Path, full_env: dict[str, str]) -> None:
+    bad = tmp_path / "csa.yaml"
+    bad.write_text(yaml.safe_dump(["a"]))
+    with pytest.raises(ConfigError, match="mapping"):
+        load_settings(bad, full_env)
+
+
+def test_blank_env_override_keeps_yaml_value(
+    default_yaml: Path, full_env: dict[str, str], tmp_path: Path
+) -> None:
+    cfg = yaml.safe_load(default_yaml.read_text())
+    cfg["models"]["reasoning"] = "from-yaml"
+    path = tmp_path / "csa.yaml"
+    path.write_text(yaml.safe_dump(cfg))
+    got = load_settings(path, {**full_env, "CSA__MODELS__REASONING": ""})
+    assert got.models.reasoning == "from-yaml"

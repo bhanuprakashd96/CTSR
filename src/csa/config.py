@@ -1,0 +1,253 @@
+"""Global configuration: one YAML file, env overrides, secrets from env only."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Any
+
+import yaml
+from pydantic import BaseModel, ConfigDict, SecretStr, ValidationError
+
+ENV_PREFIX = "CSA__"
+DEFAULT_CONFIG_PATH = Path("config/csa.yaml")
+TIERS = ("reasoning", "fast")
+REQUIRED_PARAMS = (
+    "models.reasoning",
+    "models.fast",
+    "models.embedding_model",
+    "models.embedding_dims",
+)
+REQUIRED_SECRETS = ("GOOGLE_API_KEY", "GOOGLE_CLOUD_PROJECT")
+WEB_SEARCH_KEY = "CSA_WEB_SEARCH_API_KEY"
+
+
+class ConfigError(Exception):
+    """Configuration is incomplete or invalid; the message names every problem."""
+
+
+class _Frozen(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+
+class Models(_Frozen):
+    reasoning: str
+    fast: str
+    overrides: dict[str, str]
+    fallbacks: dict[str, tuple[str, ...]]
+    embedding_model: str
+    embedding_dims: int
+
+
+class Review(_Frozen):
+    max_debate_rounds: int
+    max_clarification_rounds: int
+    max_external_rounds: int
+    external_review_default: bool
+    review_gates_default: tuple[str, ...]
+
+
+class WebSearch(_Frozen):
+    provider: str | None
+    max_results: int
+
+
+class Community(_Frozen):
+    max_age_days: int
+    block_hosts: tuple[str, ...]
+
+
+class Grounding(_Frozen):
+    official_first: bool
+    max_evidence_age_days: dict[str, int]
+    retry_attempts: int
+    backoff_base_s: float
+    strip_query_params: tuple[str, ...]
+    web_search: WebSearch
+    community: Community
+
+
+class Resilience(_Frozen):
+    model_timeout_s: float
+    tool_timeout_s: float
+    run_model_call_ceiling: int
+    run_spend_limit_usd: float | None
+
+
+class Cache(_Frozen):
+    tool_ttl_s: dict[str, int]
+
+
+class Hooks(_Frozen):
+    tool_policy: dict[str, tuple[str, ...]]
+
+
+class Skills(_Frozen):
+    dir: str
+    enterprise_dir: str
+    assignments: dict[str, tuple[str, ...]]
+
+
+class Standards(_Frozen):
+    packs_dir: str
+    enabled: tuple[str, ...]
+    enterprise_packs_dir: str
+
+
+class Memory(_Frozen):
+    search_limit: int
+
+
+class Documents(_Frozen):
+    allowed_types: tuple[str, ...]
+    max_file_mb: int
+
+
+class Retention(_Frozen):
+    imported_docs_days: int
+
+
+class Refinement(_Frozen):
+    summarize_trigger_tokens: int
+    summarize_keep_messages: int
+
+
+class Planning(_Frozen):
+    tco_years: int
+
+
+class Cost(_Frozen):
+    tiers: tuple[str, ...]
+
+
+class Paths(_Frozen):
+    thresholds: str
+    vendors: str
+    sources_dir: str
+
+
+class Secrets(_Frozen):
+    google_api_key: SecretStr
+    google_cloud_project: str
+    google_application_credentials: str | None = None
+    anthropic_api_key: SecretStr | None = None
+    web_search_api_key: SecretStr | None = None
+    postgres_uri: SecretStr | None = None
+    langfuse_public_key: SecretStr | None = None
+    langfuse_secret_key: SecretStr | None = None
+    langfuse_host: str | None = None
+
+
+class Settings(_Frozen):
+    models: Models
+    review: Review
+    grounding: Grounding
+    resilience: Resilience
+    cache: Cache
+    org_id: str
+    roles: tuple[str, ...]
+    hooks: Hooks
+    skills: Skills
+    standards: Standards
+    memory: Memory
+    documents: Documents
+    retention: Retention
+    refinement: Refinement
+    planning: Planning
+    cost: Cost
+    output_dir: str
+    paths: Paths
+    secrets: Secrets
+
+
+def _read_yaml(path: Path) -> dict[str, Any]:
+    if not path.is_file():
+        raise ConfigError(f"config file not found: {path}")
+    data = yaml.safe_load(path.read_text())
+    if not isinstance(data, dict):
+        raise ConfigError(f"config file must be a mapping at the top level: {path}")
+    return data
+
+
+def _apply_env_overrides(data: dict[str, Any], env: Mapping[str, str]) -> dict[str, Any]:
+    out: dict[str, Any] = json.loads(json.dumps(data))
+    for name, raw in env.items():
+        if not name.startswith(ENV_PREFIX) or raw == "":
+            continue
+        *parents, leaf = name[len(ENV_PREFIX) :].lower().split("__")
+        node = out
+        for part in parents:
+            child = node.get(part)
+            if not isinstance(child, dict):
+                child = node[part] = {}
+            node = child
+        node[leaf] = yaml.safe_load(raw)
+    return out
+
+
+def _lookup(data: Mapping[str, Any], dotted: str) -> Any:
+    node: Any = data
+    for part in dotted.split("."):
+        if not isinstance(node, Mapping) or part not in node:
+            return None
+        node = node[part]
+    return node
+
+
+def _secrets_from_env(env: Mapping[str, str]) -> dict[str, str | None]:
+    def get(name: str) -> str | None:
+        return env.get(name) or None
+
+    return {
+        "google_api_key": get("GOOGLE_API_KEY"),
+        "google_cloud_project": get("GOOGLE_CLOUD_PROJECT"),
+        "google_application_credentials": get("GOOGLE_APPLICATION_CREDENTIALS"),
+        "anthropic_api_key": get("ANTHROPIC_API_KEY"),
+        "web_search_api_key": get(WEB_SEARCH_KEY),
+        "postgres_uri": get("CSA_POSTGRES_URI"),
+        "langfuse_public_key": get("LANGFUSE_PUBLIC_KEY"),
+        "langfuse_secret_key": get("LANGFUSE_SECRET_KEY"),
+        "langfuse_host": get("LANGFUSE_HOST"),
+    }
+
+
+def load_settings(
+    config_path: Path = DEFAULT_CONFIG_PATH, env: Mapping[str, str] = os.environ
+) -> Settings:
+    """Load YAML, apply CSA__ env overrides, attach env secrets; raise ConfigError naming
+    every missing secret and unset required parameter."""
+    data = _apply_env_overrides(_read_yaml(config_path), env)
+    secrets = _secrets_from_env(env)
+
+    problems = [f"missing secret: {n}" for n in REQUIRED_SECRETS if not env.get(n)]
+    problems += [
+        f"unset required parameter: {p}" for p in REQUIRED_PARAMS if _lookup(data, p) in (None, "")
+    ]
+    if _lookup(data, "grounding.web_search.provider") and not secrets["web_search_api_key"]:
+        problems.append(f"missing secret: {WEB_SEARCH_KEY} (web search provider is configured)")
+    if problems:
+        raise ConfigError("; ".join(problems))
+
+    try:
+        return Settings.model_validate({**data, "secrets": secrets})
+    except ValidationError as e:
+        details = "; ".join(
+            f"{'.'.join(str(p) for p in err['loc'])}: {err['msg']}" for err in e.errors()
+        )
+        raise ConfigError(f"invalid configuration: {details}") from e
+
+
+def model_for(settings: Settings, role: str, tier: str) -> str:
+    """Model id for a role: its explicit override, else the tier's model."""
+    if tier not in TIERS:
+        raise ValueError(f"unknown model tier {tier!r}; expected one of {TIERS}")
+    return settings.models.overrides.get(role) or str(getattr(settings.models, tier))
+
+
+def config_hash(settings: Settings) -> str:
+    """sha256 of the effective non-secret configuration."""
+    effective = settings.model_dump(mode="json", exclude={"secrets"})
+    return hashlib.sha256(json.dumps(effective, sort_keys=True).encode()).hexdigest()
