@@ -1,10 +1,14 @@
 import asyncio
+import os
+import uuid
 
 import pytest
 from langgraph.store.memory import InMemoryStore
+from langgraph.store.postgres import PostgresStore
 
-from csa.memory.store import NS
-from csa.requirements.registry import RequirementRegistry, normalise_text
+from csa.memory.store import NS, _connect
+from csa.requirements.model import Requirement
+from csa.requirements.registry import RequirementRegistry, _advisory_key, normalise_text
 from tests.fakes import FakeEmbeddings
 
 
@@ -20,7 +24,7 @@ def reg() -> RequirementRegistry:
 
 async def add(
     reg: RequirementRegistry, store: InMemoryStore, text: str, key: str, project: str = "p1"
-):  # type: ignore[no-untyped-def]
+) -> Requirement:
     return await reg.register(store, text, "functional", project, "chat:1", idem_key=key)
 
 
@@ -127,3 +131,54 @@ async def test_search_finds_by_text(reg: RequirementRegistry, store: InMemorySto
 
 def test_normalise_text() -> None:
     assert normalise_text("  Hello   World!! ") == "hello world"
+
+
+@pytest.fixture
+def pg_uri() -> str:
+    uri = os.environ.get("CSA_POSTGRES_URI")
+    if not uri:
+        pytest.skip("CSA_POSTGRES_URI not set")
+    return uri
+
+
+def _pg_store(uri: str) -> PostgresStore:
+    store = PostgresStore(_connect(uri))
+    store.setup()
+    return store
+
+
+@pytest.mark.integration
+async def test_ids_stay_sequential_across_postgres_connections(pg_uri: str) -> None:
+    org = f"acme-{uuid.uuid4().hex}"
+    stores = [_pg_store(pg_uri), _pg_store(pg_uri)]
+    regs = [RequirementRegistry(org), RequirementRegistry(org)]
+    got = await asyncio.gather(
+        *(
+            regs[i % 2].register(
+                stores[i % 2], f"need {i}", "functional", "p1", "chat:1", idem_key=f"k{i}"
+            )
+            for i in range(20)
+        )
+    )
+    assert sorted(r.id for r in got) == [f"REQ-{i:03d}" for i in range(1, 21)]
+
+
+@pytest.mark.integration
+async def test_advisory_lock_is_not_taken_while_the_store_lock_is_held(pg_uri: str) -> None:
+    org = f"acme-{uuid.uuid4().hex}"
+    store = _pg_store(pg_uri)
+    reg = RequirementRegistry(org)
+    probe = _connect(pg_uri)
+    key = _advisory_key(org)
+    store.lock.acquire()  # another thread is mid-pipeline on the shared connection
+    try:
+        task = asyncio.create_task(
+            reg.register(store, "need", "functional", "p1", "chat:1", idem_key="k")
+        )
+        await asyncio.sleep(0.3)
+        row = probe.execute("SELECT pg_try_advisory_lock(%s) AS got", (key,)).fetchone()
+        assert row is not None and row["got"], "advisory lock was issued outside the store lock"
+        probe.execute("SELECT pg_advisory_unlock(%s)", (key,))
+    finally:
+        store.lock.release()
+    assert (await asyncio.wait_for(task, 10)).id == "REQ-001"

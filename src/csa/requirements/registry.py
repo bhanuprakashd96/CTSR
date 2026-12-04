@@ -50,8 +50,11 @@ def _loop_lock(org_id: str) -> asyncio.Lock:
     return by_org.setdefault(org_id, asyncio.Lock())
 
 
-def _pg_advisory(conn: psycopg.Connection[Any], sql: str, key: int) -> None:
-    conn.execute(sql, (key,))
+def _pg_advisory(store: PostgresStore, conn: psycopg.Connection[Any], sql: str, key: int) -> None:
+    # The store holds this lock while it pipelines on the shared connection; a statement issued
+    # outside it would be queued into that pipeline and return before the server has run it.
+    with store.lock:
+        conn.execute(sql, (key,))
 
 
 def _seq(req_id: str) -> int:
@@ -70,16 +73,20 @@ class RequirementRegistry:
     async def _locked(self, store: BaseStore) -> AsyncIterator[None]:
         async with _loop_lock(self.org_id):
             # A session-level lock needs one stable session, so a connection pool is not locked.
-            conn = store.conn if isinstance(store, PostgresStore) else None
-            if not isinstance(conn, psycopg.Connection):
+            if not (
+                isinstance(store, PostgresStore) and isinstance(store.conn, psycopg.Connection)
+            ):
                 yield
                 return
+            conn = store.conn
             key = _advisory_key(self.org_id)
-            await asyncio.to_thread(_pg_advisory, conn, "SELECT pg_advisory_lock(%s)", key)
+            await asyncio.to_thread(_pg_advisory, store, conn, "SELECT pg_advisory_lock(%s)", key)
             try:
                 yield
             finally:
-                await asyncio.to_thread(_pg_advisory, conn, "SELECT pg_advisory_unlock(%s)", key)
+                await asyncio.to_thread(
+                    _pg_advisory, store, conn, "SELECT pg_advisory_unlock(%s)", key
+                )
 
     async def _all(self, store: BaseStore, filt: dict[str, Any] | None = None) -> Requirements:
         found: Requirements = []
@@ -120,9 +127,7 @@ class RequirementRegistry:
                 (
                     r
                     for r in existing
-                    if r.is_live
-                    and r.project_id == project_id
-                    and normalise_text(r.text) == wanted
+                    if r.is_live and r.project_id == project_id and normalise_text(r.text) == wanted
                 ),
                 None,
             )
