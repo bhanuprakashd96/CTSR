@@ -91,6 +91,7 @@ roles:
   - refine
   - requirements_analyst
   - document_extractor
+  - eval_builder
 
 hooks:
   tool_policy: {}          # {role: [tool names]} overrides; defaults ship in config/tool_policy.yaml

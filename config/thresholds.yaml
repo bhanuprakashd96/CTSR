@@ -7,3 +7,7 @@ thresholds:
     moderate: {max_services: 15, max_monthly_usd: 15000}
     complex: {max_services: 30, max_monthly_usd: 100000}
     extreme: {max_services: null, max_monthly_usd: null}
+  # Evaluation regression gate: a score may fall this far below evals/baseline.json before the
+  # eval job fails.
+  eval:
+    regression_tolerance: 0.05

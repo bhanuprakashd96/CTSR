@@ -71,23 +71,31 @@ def _source_map(ctx: RunContext) -> SourceMap:
     return source_map
 
 
-async def coverage_critic(state: DesignState, ctx: RunContext) -> list[Objection]:
-    """Every coverage area has a decision or a `not_needed` record with a reason and a flip
-    condition."""
-    by_layer = state["design"].records_by_layer()
-    out: list[Objection] = []
+def coverage_defects(design: CloudDesign) -> list[tuple[str, str]]:
+    """`(area, defect)` for each coverage area with no decision or `not_needed` record, or with a
+    `not_needed` record lacking a reason and a flip condition."""
+    by_layer = design.records_by_layer()
+    out: list[tuple[str, str]] = []
     for area in CoverageArea:
         records = by_layer.get(area, [])
         if not records:
-            text = f"{area.value}: no decision record and no not_needed record"
+            out.append((area.value, f"{area.value}: no decision record and no not_needed record"))
         elif all(r.not_needed for r in records) and not any(
             r.why.strip() and r.flips_when.strip() for r in records
         ):
-            text = f"{area.value}: not_needed record needs a reason and a flip condition"
-        else:
-            continue
-        out.append(make_objection("coverage_critic", text, target=area.value))
+            out.append(
+                (area.value, f"{area.value}: not_needed record needs a reason and a flip condition")
+            )
     return out
+
+
+async def coverage_critic(state: DesignState, ctx: RunContext) -> list[Objection]:
+    """Every coverage area has a decision or a `not_needed` record with a reason and a flip
+    condition."""
+    return [
+        make_objection("coverage_critic", text, target=area)
+        for area, text in coverage_defects(state["design"])
+    ]
 
 
 def _missing_kind(record: DecisionRecord, defect: str) -> bool:
@@ -137,7 +145,7 @@ def _catalog_defects(records: Iterable[DecisionRecord], services: set[str] | Non
     return out
 
 
-def _model_defects(records: Iterable[DecisionRecord], catalog: Sequence[Any] | None) -> list[str]:
+def model_defects(records: Iterable[DecisionRecord], catalog: Sequence[Any] | None) -> list[str]:
     out: list[str] = []
     for r in records:
         if catalog is None:
@@ -166,7 +174,7 @@ async def catalog_critic(state: DesignState, ctx: RunContext) -> list[Objection]
     billed = [r for r in records if r.catalog_ids]
     models = [r for r in records if r.layer == CoverageArea.models]
     defects = _catalog_defects(billed, await tools.billing_service_names() if billed else set())
-    defects += _model_defects(models, await tools.publisher_models() if models else [])
+    defects += model_defects(models, await tools.publisher_models() if models else [])
     return [make_objection("catalog_critic", d, record_id=d.split(":", 1)[0]) for d in defects]
 
 
@@ -220,10 +228,9 @@ def _view_defects(view: DiagramView, view_ids: set[str], record_ids: set[str]) -
     return out
 
 
-async def diagram_critic(state: DesignState, ctx: RunContext) -> list[Objection]:
+def diagram_defects(design: CloudDesign) -> list[str]:
     """One overview plus detail views; every live record in a view; every node maps to a record
     (external actors excepted); `expands_to` valid; every view reachable; no orphan nodes."""
-    design = state["design"]
     views = design.views
     overviews = [v for v in views if v.kind == OVERVIEW]
     out: list[str] = []
@@ -240,7 +247,15 @@ async def diagram_critic(state: DesignState, ctx: RunContext) -> list[Objection]
         reachable = _reachable(views, overviews[0].id)
         out += [f"{v.id}: view is not reachable from the overview" for v in views
                 if v.id not in reachable]  # fmt: skip
-    return [make_objection("diagram_critic", d, target=d.split(":", 1)[0]) for d in out]
+    return out
+
+
+async def diagram_critic(state: DesignState, ctx: RunContext) -> list[Objection]:
+    """The diagram defects of the design (see `diagram_defects`) as objections."""
+    return [
+        make_objection("diagram_critic", d, target=d.split(":", 1)[0])
+        for d in diagram_defects(state["design"])
+    ]
 
 
 def _fmea_gaps(design: CloudDesign) -> list[str]:
@@ -266,10 +281,9 @@ def _fmea_gaps(design: CloudDesign) -> list[str]:
     return out
 
 
-async def failure_mode_critic(state: DesignState, ctx: RunContext) -> list[Objection]:
+def fmea_defects(design: CloudDesign) -> list[str]:
     """The FMEA covers every node and connection and every failure category (or marks it not
     applicable), and each entry names detection, mitigation, recovery and test."""
-    design = state["design"]
     out = _fmea_gaps(design)
     for f in design.failure_modes:
         out += [
@@ -277,7 +291,15 @@ async def failure_mode_critic(state: DesignState, ctx: RunContext) -> list[Objec
             for name in ("detection", "mitigation", "recovery", "test")
             if not getattr(f, name).strip()
         ]
-    return [make_objection("failure_mode_critic", d, target=d.split(":", 1)[0]) for d in out]
+    return out
+
+
+async def failure_mode_critic(state: DesignState, ctx: RunContext) -> list[Objection]:
+    """The FMEA defects of the design (see `fmea_defects`) as objections."""
+    return [
+        make_objection("failure_mode_critic", d, target=d.split(":", 1)[0])
+        for d in fmea_defects(state["design"])
+    ]
 
 
 async def traceability_critic(state: DesignState, ctx: RunContext) -> list[Objection]:
@@ -348,28 +370,39 @@ def _over(limit: Any, value: float) -> bool:
     return limit is not None and value > float(limit)
 
 
-async def right_sizing_critic(state: DesignState, ctx: RunContext) -> list[Objection]:
-    """Service count and expected monthly cost against `thresholds.right_sizing` for the design's
-    complexity class; does not apply before feasibility has set one."""
-    complexity = state.get("complexity")
-    limits = load_thresholds(ctx.settings).get("right_sizing", {}).get(complexity or "")
+def right_sizing_defects(
+    design: CloudDesign,
+    complexity: str | None,
+    limits: dict[str, Any] | None,
+    expected_monthly: float | None,
+) -> list[str]:
+    """Service count and expected monthly cost against the limits of the design's complexity
+    class; none when no limits apply."""
     if not limits:
         return []
     out: list[str] = []
-    services = len({r.chosen.strip().lower() for r in _active(state["design"])
+    services = len({r.chosen.strip().lower() for r in _active(design)
                     if r.provider != "none"})  # fmt: skip
     if _over(limits.get("max_services"), services):
         out.append(
             f"design: {services} services exceed {limits['max_services']} for a {complexity} design"
         )
-    cost = state.get("cost")
-    if cost is not None and _over(
-        limits.get("max_monthly_usd"), expected := expected_monthly_usd(cost)
-    ):
+    if expected_monthly is not None and _over(limits.get("max_monthly_usd"), expected_monthly):
         out.append(
-            f"cost: expected ${expected:,.2f}/month exceeds "
+            f"cost: expected ${expected_monthly:,.2f}/month exceeds "
             f"${float(limits['max_monthly_usd']):,.2f} for a {complexity} design"
         )
+    return out
+
+
+async def right_sizing_critic(state: DesignState, ctx: RunContext) -> list[Objection]:
+    """Service count and expected monthly cost against `thresholds.right_sizing` for the design's
+    complexity class; does not apply before feasibility has set one."""
+    complexity = state.get("complexity")
+    limits = load_thresholds(ctx.settings).get("right_sizing", {}).get(complexity or "")
+    cost = state.get("cost")
+    expected = None if cost is None else expected_monthly_usd(cost)
+    out = right_sizing_defects(state["design"], complexity, limits, expected)
     return [make_objection("right_sizing_critic", d, target=d.split(":", 1)[0]) for d in out]
 
 
