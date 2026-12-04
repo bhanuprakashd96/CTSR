@@ -175,6 +175,41 @@ async def test_refresh_detects_a_changed_hash_and_flags_the_design_that_cites_it
     assert await impacted_by_standards(store, ORG) == [("proj-1", ["owasp-test:A03"])]
 
 
+@respx.mock
+async def test_refresh_leaves_the_pack_untouched_when_its_changes_cannot_be_recorded(
+    out_dir: Path, store: InMemoryStore, s: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    route = respx.get(URL).respond(200, text=page("v1"))
+    first = FakeAgentRunner({"document_extractor": [extracted("A01")]})
+    await go("build", out_dir, first, store, s)
+    before = (out_dir / "owasp-test.yaml").read_text()
+
+    async def store_down(*_args: Any) -> None:
+        raise ConnectionError("store down")
+
+    monkeypatch.setattr(bp, "record_standards_changes", store_down)
+    route.respond(200, text=page("v2"))
+    second = FakeAgentRunner({"document_extractor": [extracted("A01", "A02")]})
+    summary = await go("refresh", out_dir, second, store, s)
+    assert "store down" in summary.failed["owasp-test"]
+    assert (out_dir / "owasp-test.yaml").read_text() == before
+
+
+def test_refresh_refuses_without_a_persistent_store(
+    s: Settings, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert s.secrets.postgres_uri is None
+    monkeypatch.setenv("CSA_LIVE", "1")
+    monkeypatch.setattr(bp, "load_settings", lambda: s)
+
+    async def must_not_run(*_args: Any, **_kwargs: Any) -> None:
+        raise AssertionError("refresh ran without a persistent store")
+
+    monkeypatch.setattr(bp, "run", must_not_run)
+    assert bp.main(["refresh"]) == 2
+    assert "CSA_POSTGRES_URI" in capsys.readouterr().out
+
+
 def test_live_gate_refuses_without_csa_live(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

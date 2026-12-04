@@ -255,15 +255,14 @@ async def _build_or_refresh(
     raw_dir: Path,
     now: datetime,
 ) -> tuple[StandardsPack, list[str] | None] | None:
-    """The rebuilt pack and, on refresh, its changed control ids (None for a first build);
-    None when a refresh finds every source hash unchanged."""
+    """The rebuilt pack (not yet written) and, on refresh, its changed control ids (None for a
+    first build); None when a refresh finds every source hash unchanged."""
     docs = await download(spec, client, raw_dir, now)
     existing = out_dir / f"{spec.id}.yaml"
     old = load_pack(existing) if command == "refresh" and existing.is_file() else None
     if old and {d.url: d.sha256 for d, _ in docs} == {s.url: s.sha256 for s in old.sources}:
         return None
     pack = await build_from_docs(spec, docs, runner=runner, system=system, chunk=chunk)
-    write_pack(pack, out_dir)
     return pack, changed_control_ids(old, pack) if old else None
 
 
@@ -280,7 +279,8 @@ async def run(
     now: datetime | None = None,
 ) -> Summary:
     """Build or refresh the selected packs. A pack that fails is reported and does not stop the
-    others. A refresh logs each pack's changed control ids to the store."""
+    others. A refresh logs each pack's changed control ids to the store before writing the pack,
+    so a failed log leaves the old pack on disk and the next refresh retries it."""
     catalog = load_catalog(out_dir / "sources.yaml")
     system = PromptRegistry().get(PROMPT_NAME).text
     built: list[str] = []
@@ -298,13 +298,15 @@ async def run(
             if result is None:
                 unchanged.append(spec.id)
                 continue
+            pack, changed_ids = result
+            if changed_ids:
+                await record_standards_changes(store, settings.org_id, spec.id, changed_ids)
+            write_pack(pack, out_dir)
             built.append(spec.id)
             if spec.access == "summary_only":
                 summary_only.append(spec.id)
-            if result[1] is not None:
-                changed[spec.id] = result[1]
-                if result[1]:
-                    await record_standards_changes(store, settings.org_id, spec.id, result[1])
+            if changed_ids is not None:
+                changed[spec.id] = changed_ids
         except Exception as e:
             failed[spec.id] = f"{type(e).__name__}: {e}"
     return Summary(
@@ -314,8 +316,9 @@ async def run(
 
 async def _main(command: Literal["build", "refresh"], pack_ids: Sequence[str]) -> int:
     settings = load_settings()
-    if settings.secrets.postgres_uri is None:
-        print("warning: CSA_POSTGRES_URI is unset; refresh changes will not persist")
+    if command == "refresh" and settings.secrets.postgres_uri is None:
+        print("refresh needs CSA_POSTGRES_URI: without it the changed controls are not recorded")
+        return 2
     async with httpx.AsyncClient(
         timeout=settings.resilience.tool_timeout_s * 4, headers={"User-Agent": USER_AGENT}
     ) as client:
