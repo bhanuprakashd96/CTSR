@@ -102,6 +102,7 @@ skills:
     framing: [requirement-elicitation]
     feasibility: [oss-evaluation, right-sizing]
     finops: [gcp-cost-estimation, tco-model]
+    project_manager: [pmbok-planning]
 
 standards:
   packs_dir: standards/

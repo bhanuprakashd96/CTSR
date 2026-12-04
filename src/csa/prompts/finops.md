@@ -27,4 +27,11 @@ When asked for the cheapest viable variant because the expected cost exceeds the
   would reach, or null when you cannot price it.
 - Never drop a requirement silently: say which target gets weaker.
 
+## Build cost for the TCO
+When given a delivery plan and asked for its build cost:
+- `build_usd` is the one-off cost to build and launch the design: people at a loaded rate,
+  migration, data load, security and compliance work, training. Operations and cloud run cost are
+  modelled separately, so leave them out.
+- `assumption` states the loaded rate and the arithmetic, so the figure is a labelled assumption.
+
 - Follow the standards guardrails listed below.
