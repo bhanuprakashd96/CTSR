@@ -25,6 +25,7 @@ from csa.graph.state import (
     DesignState,
     RefinementKind,
     Reset,
+    effective_profile,
     refine_reset,
 )
 from csa.grounding.freshness import revalidate
@@ -48,7 +49,10 @@ FORK_HINT = (
 )
 DELTA_ASK = (
     "Extract the constraint change as a ConstraintDelta: `kind` is the constraint, `changes` maps "
-    "organisation-profile fields to their new values."
+    "organisation-profile fields to their new values. Use only these field names: {fields}. "
+    "For a list or mapping field, give its full new value: the current values you keep plus the "
+    "change, because each value replaces the current one.\n"
+    "Current organisation profile:\n{profile}"
 )
 
 
@@ -155,8 +159,10 @@ def _appended(state: DesignState, label: str, text: str) -> str:
 async def _constraint_change(
     state: DesignState, ctx: RunContext, system: str, user: str
 ) -> dict[str, Any] | str:
+    profile = effective_profile(state).model_dump(mode="json")
+    ask = DELTA_ASK.format(fields=", ".join(profile), profile=json.dumps(profile, indent=1))
     delta = await ctx.runner.run(
-        ROLE, system=system, user=f"{user}\n\n{DELTA_ASK}", schema=ConstraintDelta
+        ROLE, system=system, user=f"{user}\n\n{ask}", schema=ConstraintDelta
     )
     overrides = {**(state.get("profile_overrides") or {}), **delta.changes}
     try:

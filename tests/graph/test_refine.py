@@ -155,6 +155,27 @@ async def test_constraint_change_halves_budget_and_specialists_see_new_value(
     assert state["profile"].budget_monthly_usd == 2000.0
 
 
+async def test_constraint_delta_call_sees_current_profile_and_field_names(
+    graph_for: Graph, stubs: Stubs, store: InMemoryStore
+) -> None:
+    await put_profile(store, budget_monthly_usd=2000.0, banned_services=["Cloud Functions"])
+    delta = ConstraintDelta(kind="budget", changes={"budget_monthly_usd": 1000.0})
+    runner = SchemaRunner({"refine": [RefineOutput(kind="constraint_change"), delta]})
+    graph = graph_for(runner)
+    await executed(graph, first_turn())
+
+    await executed(graph, turn("Also ban Cloud Run."))
+
+    [ask] = [
+        u
+        for (_, schema), u in zip(runner.calls, runner.users, strict=True)
+        if schema is ConstraintDelta
+    ]
+    assert "budget_monthly_usd" in ask and "banned_services" in ask
+    assert '"Cloud Functions"' in ask
+    assert "full new value" in ask
+
+
 async def test_budget_constraint_reruns_only_cost_driving_areas(
     graph_for: Graph, stubs: Stubs, store: InMemoryStore
 ) -> None:

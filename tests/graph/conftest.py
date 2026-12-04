@@ -48,14 +48,16 @@ BUY = Approach(name="HR SaaS", summary="buy it", kind="buy")
 class SchemaRunner:
     """AgentRunner double: `script` maps role -> queue of outputs (an Exception is raised);
     with nothing scripted, a framing call gets a fitting brief and any other schema its empty
-    default. Every call is recorded as (role, schema)."""
+    default. Every call is recorded as (role, schema), and its user prompt in `users`."""
 
     def __init__(self, script: dict[str, list[BaseModel | Exception]] | None = None) -> None:
         self.script = {role: list(items) for role, items in (script or {}).items()}
         self.calls: list[tuple[str, type[Any]]] = []
+        self.users: list[str] = []
 
-    async def run(self, role: str, *, schema: type[Any], **_: Any) -> Any:
+    async def run(self, role: str, *, schema: type[Any], **kwargs: Any) -> Any:
         self.calls.append((role, schema))
+        self.users.append(kwargs.get("user", ""))
         queue = self.script.get(role)
         if queue:
             item = queue.pop(0)
