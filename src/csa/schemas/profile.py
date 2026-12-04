@@ -28,9 +28,14 @@ class OrgProfile(Frozen):
 
 
 def _inline_sop(entry: str, base: Path) -> str:
-    candidate = base / entry
-    if "\n" not in entry and candidate.is_file():
-        return candidate.read_text(encoding="utf-8")
+    if "\n" in entry:
+        return entry
+    try:
+        candidate = base / entry
+        if candidate.is_file():
+            return candidate.read_text(encoding="utf-8")
+    except (OSError, ValueError):
+        pass  # not a usable path (too long, NUL byte): treat as inline text
     return entry
 
 

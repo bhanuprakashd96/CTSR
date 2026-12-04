@@ -3,6 +3,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 from pydantic import ValidationError
 
 from csa.schemas.brief import RequirementBrief
@@ -147,6 +148,13 @@ def test_load_profile_inlines_sop_files(tmp_path: Path) -> None:
     assert p.sops == ["Rotate secrets every 90 days.", "Inline SOP text"]
     assert p.budget_monthly_usd == 5000
     assert p.external_stakeholder_title == "Client stakeholder"
+
+
+@pytest.mark.parametrize("sop", ["x" * 300, "Rotate keys\x00now"])
+def test_load_profile_treats_unpathable_sop_as_inline(tmp_path: Path, sop: str) -> None:
+    f = tmp_path / "p.yaml"
+    f.write_text(yaml.safe_dump({"sops": [sop]}), encoding="utf-8")
+    assert load_profile(f).sops == [sop]
 
 
 def test_load_profile_json_and_empty(tmp_path: Path) -> None:
