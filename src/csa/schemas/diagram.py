@@ -1,0 +1,31 @@
+"""Diagram views: nodes map to decision records, edges are connections."""
+
+from __future__ import annotations
+
+from typing import Literal
+
+from csa.schemas.base import Frozen
+
+
+class DiagramNode(Frozen):
+    id: str
+    label: str
+    record_ids: list[str]
+    expands_to: str | None = None
+    external: bool = False
+
+
+class DiagramEdge(Frozen):
+    src: str
+    dst: str
+    label: str
+    protocol: str | None = None
+
+
+class DiagramView(Frozen):
+    id: str
+    title: str
+    kind: Literal["context", "overview", "flow", "deployment", "security", "sequence", "program"]
+    c4_level: Literal["L1", "L2", "L3"] | None = None
+    nodes: list[DiagramNode]
+    edges: list[DiagramEdge]
