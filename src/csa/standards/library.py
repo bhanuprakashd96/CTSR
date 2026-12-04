@@ -55,12 +55,28 @@ def _select_global(
     packs: list[StandardsPack], settings: Settings, profile: OrgProfile, directory: str
 ) -> list[StandardsPack]:
     by_id = {p.id: p for p in packs if p.regime is None}
+    regime_ids = {p.id for p in packs if p.regime}
+    misplaced = [i for i in settings.standards.enabled if i in regime_ids]
+    if misplaced:
+        raise ConfigError(
+            f"compliance packs {misplaced} cannot be enabled in standards.enabled; "
+            "list their regime in the org profile's profile.compliance instead"
+        )
     missing = [i for i in settings.standards.enabled if i not in by_id]
     if missing:
         raise ConfigError(f"enabled standards packs not found in {directory}: {missing}")
     chosen = [by_id[i] for i in settings.standards.enabled]
-    wanted = {_slug(c) for c in profile.compliance}
-    return chosen + [p for p in packs if p.regime and _slug(p.regime) in wanted]
+    regimes = [p for p in packs if p.regime and _slug(p.regime)]
+    selected: list[StandardsPack] = []
+    for entry in profile.compliance:
+        # Prefix match so "SOC 2 Type II" or "PCI DSS v4" selects the SOC2 / PCI-DSS pack.
+        hits = [p for p in regimes if _slug(entry).startswith(_slug(p.regime or ""))]
+        if not hits:
+            log.warning(
+                "profile.compliance entry %r matches no standards pack; not enforced", entry
+            )
+        selected += [p for p in hits if p not in selected]
+    return chosen + [p for p in regimes if p in selected]
 
 
 def _apply_overrides(

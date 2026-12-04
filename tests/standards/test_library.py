@@ -44,6 +44,33 @@ async def test_compliance_packs_come_only_from_the_profile(
     assert {p.id for p in none} == {"owasp"}
 
 
+async def test_compliance_phrasing_variants_select_the_regime_pack(
+    globals_dir: Settings, store: InMemoryStore
+) -> None:
+    profile = OrgProfile(compliance=["GDPR (EU)", "PCI DSS v4"])
+    lib = await load_library(globals_dir, profile, store, ORG)
+    assert {p.id for p in lib} == {"owasp", "gdpr", "pci-dss"}
+
+
+async def test_compliance_entry_matching_no_pack_is_logged(
+    globals_dir: Settings, store: InMemoryStore, caplog: pytest.LogCaptureFixture
+) -> None:
+    profile = OrgProfile(compliance=["gdpr", "ISO 27001"])
+    with caplog.at_level(logging.WARNING, logger="csa.standards.library"):
+        lib = await load_library(globals_dir, profile, store, ORG)
+    assert {p.id for p in lib} == {"owasp", "gdpr"}
+    assert [r.getMessage() for r in caplog.records if "compliance" in r.getMessage()] == [
+        "profile.compliance entry 'ISO 27001' matches no standards pack; not enforced"
+    ]
+
+
+async def test_enabling_a_regime_pack_says_it_comes_from_the_profile(
+    globals_dir: Settings, store: InMemoryStore
+) -> None:
+    with pytest.raises(ConfigError, match="profile.compliance"):
+        await load_library(with_enabled(globals_dir, "gdpr"), OrgProfile(), store, ORG)
+
+
 async def test_enabled_pack_that_does_not_exist_fails_loudly(
     cfg: Settings, store: InMemoryStore
 ) -> None:
