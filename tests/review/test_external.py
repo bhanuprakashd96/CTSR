@@ -285,3 +285,14 @@ async def test_minutes_keep_a_dismissed_objection_through_a_later_board_rerun(
     assert '"EU only"' in minutes and "Cloud Run cold starts are unacceptable" in minutes
     actions = minutes.split("## Actions")[1]
     assert "human:1" not in actions and "human:2" not in actions
+
+
+async def test_new_objection_never_reuses_a_closed_objection_id(
+    make_ctx: MakeCtx, store: InMemoryStore
+) -> None:
+    two = [human_objection("human:1"), human_objection("human:2", text="EU only")]
+    flow = Flow(make_ctx, store, ReviewRunner())
+    await flow.start(human_objections=two)
+    await flow.resume({"decision": "dismiss", "ids": ["human:2"]})
+    shown = pause(await flow.resume(OBJECT))
+    assert [o["id"] for o in shown["open"]] == ["human:1", "human:3"]

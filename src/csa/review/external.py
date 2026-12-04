@@ -180,7 +180,8 @@ async def external_review_node(state: DesignState, *, ctx: RunContext) -> Comman
         }
         return Command(goto="planning", update=update)
     if reply.decision == "object":
-        added = _new_objections(reply.items, open_)
+        closed = state.get("closed_human_objections") or []
+        added = _new_objections(reply.items, [*open_, *closed])
         return Command(goto="external_rebut", update={"human_objections": [*open_, *added]})
     if reply.decision in ("accept_rebuttal", "dismiss"):
         remaining = [o for o in open_ if o.id not in chosen]
