@@ -325,6 +325,16 @@ async def test_publisher_models_none_when_unreadable(
     assert await make_tools().publisher_models() is None
 
 
+async def test_billing_service_names_lowercased_or_none_when_unreadable(
+    router: respx.MockRouter, make_tools: MakeTools
+) -> None:
+    route = router.get("https://cloudbilling.googleapis.com/v1/services")
+    route.respond(json={"services": [{"name": "services/A", "displayName": "Cloud Run"}]})
+    assert await make_tools().billing_service_names() == {"cloud run"}
+    route.respond(500)
+    assert await make_tools().billing_service_names() is None
+
+
 async def test_create_builds_client_and_survives_missing_mcp(
     s: Settings, source_maps: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:

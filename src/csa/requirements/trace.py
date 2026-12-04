@@ -34,6 +34,7 @@ class TraceIndex:
                 if node.external:
                     self._external.add(node.id)
         self._fm_reqs = {f.id: set(f.requirement_ids) for f in design.failure_modes}
+        self._fm_targets = {f.id: f.target for f in design.failure_modes}
         self._threat_records = {t.id: set(t.record_ids) for t in design.threats}
         self._edge_case_records = {e.id: set(e.record_ids) for e in design.edge_cases}
         self._test_fms = {t.id: set(t.failure_mode_ids) for t in design.resilience_tests}
@@ -73,6 +74,20 @@ class TraceIndex:
         if not known:
             raise KeyError(element_id)
         return sorted(found)
+
+    def records_behind(self, element_id: str) -> list[str]:
+        """Decision record ids a design element stands for: a record itself, a node's records,
+        a threat's or edge case's records, and a failure mode's target (a record or node).
+        Empty for an unknown id."""
+        if element_id in self._record_reqs:
+            return [element_id]
+        found = set(self._node_records.get(element_id, set()))
+        found |= self._threat_records.get(element_id, set())
+        found |= self._edge_case_records.get(element_id, set())
+        target = self._fm_targets.get(element_id)
+        if target is not None:
+            found |= {target} | self._node_records.get(target, set())
+        return sorted(found & set(self._record_reqs))
 
     def _records_of(self, req_ids: Iterable[str]) -> list[str]:
         wanted = set(req_ids)

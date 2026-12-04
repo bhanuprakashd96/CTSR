@@ -157,3 +157,16 @@ def test_impact_returns_exact_areas_and_views(design: CloudDesign, reqs: list[Re
         ["overview", "data"],
     )
     assert idx.impact([]) == ([], [])
+
+
+def test_records_behind_resolves_elements_to_their_records(
+    design: CloudDesign, reqs: list[Requirement]
+) -> None:
+    idx = TraceIndex.build(design, reqs)
+    assert idx.records_behind("R-q") == ["R-q"]
+    assert idx.records_behind("queue") == ["R-db", "R-q"]
+    assert idx.records_behind("T-1") == ["R-db"]
+    assert idx.records_behind("EC-1") == ["R-q"]
+    assert idx.records_behind("FM-2") == ["R-obs"]
+    assert idx.records_behind("user") == []
+    assert idx.records_behind("cost") == []

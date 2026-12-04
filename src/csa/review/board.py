@@ -1,0 +1,342 @@
+"""The architecture review board: one debate round per call. Stakeholders and process critics
+object, the arbiter rules, and the board either sends the design back for revision or settles:
+records get their review status and dissent, accountable stakeholders sign off, and the
+review-derived risks are rebuilt."""
+
+from __future__ import annotations
+
+import asyncio
+import inspect
+import json
+from collections.abc import Sequence
+from datetime import UTC, datetime
+from typing import Any, Literal
+
+from langgraph.types import Command
+
+from csa.context import RunContext
+from csa.graph.state import DesignState, Reset
+from csa.requirements.trace import TraceIndex
+from csa.review.stakeholders import (
+    DEVILS_ADVOCATE,
+    RACI,
+    active_stakeholders,
+    records_json,
+    role_tools,
+    stakeholder,
+    stakeholder_review,
+)
+from csa.schemas.base import Frozen
+from csa.schemas.decision import CoverageArea, DecisionRecord
+from csa.schemas.design import REVIEW_RISK_SOURCES, AcceptedRisk, SignOff
+from csa.schemas.manifest import Objection, Ruling
+from csa.standards.conformance import ControlAssessment
+from csa.standards.guardrails import violation_rule
+
+ARBITER = "arbiter"
+PROMPT = "arbiter"
+MUST_RISK_OWNER = "enterprise_architect"
+CRITIC_OWNERS = {"failure_mode_critic": "sre"}  # the FMEA critic speaks for the SRE sign-off
+NO_RULING = "The arbiter gave no ruling; the objection stands."
+NO_REBUTTAL = "The arbiter gave no rebuttal; the objection stands until you decide on it."
+NOTHING_REVISED = "nothing was revised for this objection."
+
+
+class ArbiterOutput(Frozen):
+    rulings: list[Ruling] = []
+
+
+class Rebuttal(Frozen):
+    objection_id: str
+    outcome: Literal["upheld", "revise"] = "upheld"
+    rebuttal: str
+    reasoning: str
+    revised: str = ""
+
+
+class RebuttalOutput(Frozen):
+    rebuttals: list[Rebuttal] = []
+
+
+def objection_areas(objections: Sequence[Objection], state: DesignState) -> list[str]:
+    """Coverage areas to re-design for these objections: a record's layer; for a target-only
+    objection, the layers of the records the target maps to through the trace index; every area
+    when nothing maps."""
+    design = state["design"]
+    index = TraceIndex(design, state.get("requirements") or [])
+    layer_of = {r.id: r.layer for r in design.records}
+    record_ids: set[str] = set()
+    for o in objections:
+        if o.record_id in layer_of:
+            record_ids.add(o.record_id)
+        elif o.target:
+            record_ids.update(index.records_behind(o.target))
+    areas = {layer_of[r] for r in record_ids if layer_of[r] is not None}
+    return [a.value for a in CoverageArea if a in areas or not areas]
+
+
+def _protected(o: Objection) -> bool:
+    return o.is_human or o.severity == "must"
+
+
+def _enforce(o: Objection, ruling: Ruling | None) -> Ruling:
+    """One ruling per objection; a human or `must` objection is never overruled."""
+    if ruling is None:
+        outcome = "revise" if o.severity == "must" and not o.is_human else "upheld"
+        return Ruling(objection_id=o.id, outcome=outcome, reasoning=NO_RULING)
+    if ruling.outcome == "overruled" and _protected(o):
+        kind = "a human" if o.is_human else "a must"
+        return ruling.model_copy(
+            update={
+                "outcome": "upheld" if o.is_human else "revise",
+                "reasoning": f"{ruling.reasoning} ({kind} objection cannot be overruled)",
+            }
+        )
+    return ruling
+
+
+def _system(ctx: RunContext) -> str:
+    return str(ctx.prompts.get(PROMPT).text)
+
+
+def _objections_json(objections: Sequence[Objection]) -> str:
+    keep = {"id", "raised_by", "record_id", "target", "text", "severity", "is_human"}
+    return json.dumps([o.model_dump(mode="json", include=keep) for o in objections], indent=1)
+
+
+async def arbiter_rule(
+    objections: Sequence[Objection], state: DesignState, ctx: RunContext
+) -> list[Ruling]:
+    """The arbiter's ruling on each objection, in objection order. A missing ruling leaves the
+    objection standing; `must` and human objections are never overruled."""
+    if not objections:
+        return []
+    user = (
+        f"## Decision records\n{records_json(state['design'])}\n\n"
+        f"## Objections to rule on\n{_objections_json(objections)}\n\n"
+        "Rule on every objection: upheld, revise or overruled. A `must` objection and a human "
+        "objection cannot be overruled."
+    )
+    out: ArbiterOutput = await ctx.runner.run(
+        ARBITER,
+        system=_system(ctx),
+        user=user,
+        schema=ArbiterOutput,
+        tools=role_tools(ctx, ARBITER),
+    )
+    given = {r.objection_id: r for r in out.rulings}
+    return [_enforce(o, given.get(o.id)) for o in objections]
+
+
+async def arbiter_rebut(
+    human_objections: Sequence[Objection], state: DesignState, ctx: RunContext
+) -> list[Ruling]:
+    """A rebuttal for every open human objection; never `overruled`. After a design re-run each
+    rebuttal also states what was revised in response."""
+    if not human_objections:
+        return []
+    rerun = state.get("external_round", 0) > 0
+    user = (
+        f"## Decision records\n{records_json(state['design'])}\n\n"
+        f"## Open objections from the external stakeholder\n{_objections_json(human_objections)}"
+        "\n\nAnswer each with a rebuttal backed by evidence. You cannot overrule them."
+    )
+    if rerun:
+        user += (
+            f"\nThe design was re-run {state['external_round']} time(s) for these objections: "
+            "in `revised`, say what was revised in response to each."
+        )
+    out: RebuttalOutput = await ctx.runner.run(
+        ARBITER,
+        system=_system(ctx),
+        user=user,
+        schema=RebuttalOutput,
+        tools=role_tools(ctx, ARBITER),
+    )
+    given = {r.objection_id: r for r in out.rebuttals}
+    rulings = []
+    for o in human_objections:
+        r = given.get(o.id)
+        text = r.rebuttal if r else NO_REBUTTAL
+        if rerun:
+            revised = r.revised.strip() if r and r.revised.strip() else NOTHING_REVISED
+            text = f"{text}\n\nRevised in response: {revised}"
+        rulings.append(
+            Ruling(
+                objection_id=o.id,
+                outcome=r.outcome if r else "upheld",
+                reasoning=r.reasoning if r else NO_REBUTTAL,
+                rebuttal=text,
+            )
+        )
+    return rulings
+
+
+def signoffs_for(state: DesignState, rulings: Sequence[Ruling]) -> list[SignOff]:
+    """A sign-off from every accountable stakeholder of every RACI stage: `withheld` while any of
+    its objections (or its critic's) is not overruled, else `signed`."""
+    outcome = {r.objection_id: r.outcome for r in rulings}
+    open_by: dict[str, list[str]] = {}
+    for o in state.get("objections") or []:
+        if o.is_human or outcome.get(o.id) == "overruled":
+            continue
+        open_by.setdefault(CRITIC_OWNERS.get(o.raised_by, o.raised_by), []).append(o.id)
+    now = datetime.now(UTC)
+    return [
+        SignOff(
+            stakeholder=key,
+            stage=stage,
+            status="withheld" if open_by.get(key) else "signed",
+            objection_ids=open_by.get(key, []),
+            at=now,
+        )
+        for stage, raci in RACI.items()
+        for key in raci.a
+    ]
+
+
+def _quote(objections: Sequence[Objection]) -> str:
+    return "; ".join(f'"{o.text}"' for o in objections)
+
+
+def _record_ids(objections: Sequence[Objection]) -> list[str]:
+    return list(dict.fromkeys(o.record_id for o in objections if o.record_id))
+
+
+def _withheld_risks(
+    signoffs: Sequence[SignOff], objections: Sequence[Objection]
+) -> list[AcceptedRisk]:
+    by_id = {o.id: o for o in objections}
+    risks = []
+    for s in signoffs:
+        if s.status != "withheld":
+            continue
+        quoted = [by_id[i] for i in s.objection_ids]
+        risks.append(
+            AcceptedRisk(
+                id=f"risk:signoff:{s.stakeholder}:{s.stage}",
+                text=f"{stakeholder(s.stakeholder).title} withholds sign-off on {s.stage}: "
+                f"{_quote(quoted)}",
+                owner=s.stakeholder,
+                source="signoff_withheld",
+                record_ids=_record_ids(quoted),
+            )
+        )
+    return risks
+
+
+def _must_risks(objections: Sequence[Objection]) -> list[AcceptedRisk]:
+    return [
+        AcceptedRisk(
+            id=f"risk:must:{o.id}",
+            text=f'Unresolved must objection from {o.raised_by}: "{o.text}"',
+            owner=MUST_RISK_OWNER,
+            source="unresolved_must",
+            record_ids=_record_ids([o]),
+            blocking=True,
+            rule=violation_rule(o.text),
+        )
+        for o in objections
+        if o.severity == "must"
+    ]
+
+
+def _standards_risks(assessments: Sequence[ControlAssessment]) -> list[AcceptedRisk]:
+    return [
+        AcceptedRisk(
+            id=f"risk:standards:{a.pack_id}:{a.control_id}",
+            text=f"{a.pack_id}/{a.control_id} is assessed as {a.status}; risk accepted",
+            owner=a.accepted_risk_owner or "",
+            source="standards",
+            record_ids=list(a.linked_ids),
+            rule=a.control_id,
+        )
+        for a in assessments
+        if a.status in ("partial", "gap") and a.accepted_risk_owner
+    ]
+
+
+def _revised_last_round(state: DesignState) -> set[str]:
+    revised = {r.objection_id for r in state.get("rulings") or [] if r.outcome == "revise"}
+    return {o.record_id for o in state.get("objections") or [] if o.id in revised and o.record_id}
+
+
+def _settle_record(
+    record: DecisionRecord,
+    disputes: Sequence[Objection],
+    rulings: dict[str, Ruling],
+    revised: set[str],
+) -> DecisionRecord:
+    if disputes:
+        dissent = [f"{o.raised_by}: {o.text}" for o in disputes]
+        dissent += [d for o in disputes for d in rulings[o.id].dissent]
+        return record.model_copy(update={"review_status": "arbiter_ruled", "dissent": dissent})
+    status = "revised" if record.id in revised else "passed"
+    return record.model_copy(update={"review_status": status, "dissent": []})
+
+
+def _settlement(
+    state: DesignState,
+    agent: list[Objection],
+    rulings: list[Ruling],
+    assessments: list[ControlAssessment],
+    notes: list[str],
+) -> dict[str, Any]:
+    by_id = {r.objection_id: r for r in rulings}
+    revised = _revised_last_round(state)
+    design = state["design"]
+    records = [
+        _settle_record(r, [o for o in agent if o.record_id == r.id], by_id, revised)
+        for r in design.records
+    ]
+    signoffs = signoffs_for({**state, "objections": agent}, rulings)
+    unresolved = [o for o in agent if by_id[o.id].outcome != "overruled"]
+    fresh = (
+        _withheld_risks(signoffs, agent) + _must_risks(unresolved) + _standards_risks(assessments)
+    )
+    kept = [r for r in state.get("accepted_risks") or [] if r.source not in REVIEW_RISK_SOURCES]
+    seen = set(state.get("stage_notes") or [])
+    return {
+        "design": design.model_copy(update={"records": records}),
+        "board_settled": True,
+        "signoffs": signoffs,
+        "accepted_risks": Reset(kept + fresh),
+        "stage_notes": [f"review_board: {n}" for n in notes if f"review_board: {n}" not in seen],
+    }
+
+
+async def _run_critic(critic: Any, state: DesignState, ctx: RunContext) -> list[Objection]:
+    found = critic(state, ctx)
+    return list(await found if inspect.isawaitable(found) else found)
+
+
+async def review_board_node(state: DesignState, *, ctx: RunContext) -> Command[Any]:
+    """One debate round. Revisions go back to design while `debate_round` is under the limit;
+    otherwise the board settles and hands over to the external stakeholder."""
+    debate_round = state.get("debate_round", 0)
+    active, notes = active_stakeholders(state["design"], state.get("brief"))
+    reviewers = [s for s in active if s.key != ARBITER] + [DEVILS_ADVOCATE]
+    reviews = await asyncio.gather(*(stakeholder_review(s, state, ctx) for s in reviewers))
+    raised = [o for objections, _ in reviews for o in objections]
+    assessments = [a for _, found in reviews for a in found]
+    reviewed: DesignState = {**state, "assessments": assessments}
+    for critic in ctx.critics:
+        raised += await _run_critic(critic, reviewed, ctx)
+    agent = list({o.id: o for o in raised}.values())
+    human = list(state.get("human_objections") or [])
+    rulings = await arbiter_rule(agent, state, ctx)
+    update: dict[str, Any] = {
+        "objections": [*agent, *human],
+        "rulings": rulings,
+        "assessments": assessments,
+    }
+    revise = [o for o, r in zip(agent, rulings, strict=True) if r.outcome == "revise"]
+    if revise and debate_round < ctx.settings.review.max_debate_rounds:
+        update |= {
+            "rerun_areas": objection_areas(revise, state),
+            "debate_round": debate_round + 1,
+            "board_settled": False,
+        }
+        return Command(goto="gcp_design", update=update)
+    update |= _settlement(state, agent, rulings, assessments, notes)
+    return Command(goto="external_rebut" if human else "external_review", update=update)

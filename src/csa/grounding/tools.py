@@ -208,6 +208,14 @@ class GroundingTools:
         )
         return result.value if result.verified else None
 
+    async def billing_service_names(self) -> set[str] | None:
+        """Lower-cased display names of the GCP billing catalog's services; None when it cannot
+        be read."""
+        result = await self._run(self._pricing.list_services, "billing services", "price")
+        if not result.verified:
+            return None
+        return {str(s.get("displayName", "")).lower() for s in result.value}
+
     def as_langchain_tools(self, role: str) -> list[BaseTool]:
         """The grounding tools the role's policy permits."""
         allowed = set(self.settings.hooks.tool_policy.get(role, ()))

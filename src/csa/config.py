@@ -269,3 +269,11 @@ def config_hash(settings: Settings) -> str:
     """sha256 of the effective non-secret configuration."""
     effective = settings.model_dump(mode="json", exclude={"secrets"})
     return hashlib.sha256(json.dumps(effective, sort_keys=True).encode()).hexdigest()
+
+
+def load_thresholds(settings: Settings) -> dict[str, Any]:
+    """The `thresholds` mapping of the thresholds file named by `settings.paths.thresholds`."""
+    data = _read_yaml(Path(settings.paths.thresholds)).get("thresholds") or {}
+    if not isinstance(data, dict):
+        raise ConfigError(f"{settings.paths.thresholds}: `thresholds` must be a mapping")
+    return data

@@ -1,2 +1,9 @@
 # Numeric thresholds for checks and gates. Populated by the tasks that consume them.
-thresholds: {}
+thresholds:
+  # Right-sizing critic: limits per complexity class (null = no limit). `max_services` counts the
+  # distinct services the design picks; `max_monthly_usd` is the expected-tier monthly cost.
+  right_sizing:
+    simple: {max_services: 8, max_monthly_usd: 2000}
+    moderate: {max_services: 15, max_monthly_usd: 15000}
+    complex: {max_services: 30, max_monthly_usd: 100000}
+    extreme: {max_services: null, max_monthly_usd: null}

@@ -1,0 +1,363 @@
+"""Deterministic process critics of the review board. Each is `async (state, ctx) ->
+list[Objection]` and returns `[]` when it does not apply."""
+
+from __future__ import annotations
+
+import hashlib
+import inspect
+from collections.abc import Awaitable, Callable, Iterable, Sequence
+from typing import Any, Literal
+
+from langgraph.config import get_store
+
+from csa.config import load_thresholds
+from csa.context import RunContext
+from csa.graph.state import DesignState, effective_profile
+from csa.grounding.checks import evidence_defects, model_surface_defects
+from csa.grounding.source_map import SourceMap
+from csa.requirements.trace import TraceIndex
+from csa.schemas.decision import CoverageArea, DecisionRecord, Evidence
+from csa.schemas.design import CloudDesign
+from csa.schemas.diagram import DiagramView
+from csa.schemas.failure import FailureCategory
+from csa.schemas.manifest import Objection
+from csa.stages.cost_review import expected_monthly_usd
+from csa.standards.conformance import ControlAssessment, validate_assessment
+from csa.standards.guardrails import check_hard_guardrails
+from csa.standards.model import StandardsPack
+
+CLOUD = "gcp"
+OVERVIEW = "overview"
+Critic = Callable[[DesignState, RunContext], Awaitable[list[Objection]]]
+Severity = Literal["must", "should"]
+
+
+def make_objection(
+    raised_by: str,
+    text: str,
+    *,
+    record_id: str | None = None,
+    target: str | None = None,
+    severity: Severity = "should",
+    evidence: Sequence[Evidence] = (),
+) -> Objection:
+    """An objection whose id is stable for the same raiser, subject and text, so the same concern
+    raised again in a later round keeps its id."""
+    digest = hashlib.sha256(f"{record_id}|{target}|{text}".encode()).hexdigest()[:12]
+    return Objection(
+        id=f"{raised_by}:{digest}",
+        raised_by=raised_by,
+        record_id=record_id,
+        target=target,
+        text=text,
+        evidence=list(evidence),
+        severity=severity,
+    )
+
+
+def _active(design: CloudDesign) -> list[DecisionRecord]:
+    return [r for r in design.records if not r.not_needed]
+
+
+async def library_of(ctx: RunContext, state: DesignState) -> list[StandardsPack]:
+    loaded = ctx.library_for(get_store(), effective_profile(state), state["org_id"])
+    return list(await loaded if inspect.isawaitable(loaded) else loaded)
+
+
+def _source_map(ctx: RunContext) -> SourceMap:
+    source_map: SourceMap = ctx.source_maps[CLOUD]
+    return source_map
+
+
+async def coverage_critic(state: DesignState, ctx: RunContext) -> list[Objection]:
+    """Every coverage area has a decision or a `not_needed` record with a reason and a flip
+    condition."""
+    by_layer = state["design"].records_by_layer()
+    out: list[Objection] = []
+    for area in CoverageArea:
+        records = by_layer.get(area, [])
+        if not records:
+            text = f"{area.value}: no decision record and no not_needed record"
+        elif all(r.not_needed for r in records) and not any(
+            r.why.strip() and r.flips_when.strip() for r in records
+        ):
+            text = f"{area.value}: not_needed record needs a reason and a flip condition"
+        else:
+            continue
+        out.append(make_objection("coverage_critic", text, target=area.value))
+    return out
+
+
+def _missing_kind(record: DecisionRecord, defect: str) -> bool:
+    return defect.startswith(f"{record.id}: missing ") and defect.endswith(" evidence")
+
+
+async def grounding_critic(state: DesignState, ctx: RunContext) -> list[Objection]:
+    """Evidence defects (community-only facts, stale community sources, official conflicts,
+    unledgered citations); missing evidence kinds are the research-completeness critic's."""
+    store, profile = get_store(), effective_profile(state)
+    out: list[Objection] = []
+    for r in state["design"].records:
+        defects = await evidence_defects(
+            r, _source_map(ctx), profile, ctx.settings,
+            store=store, org_id=state["org_id"], project_id=state["project_id"],
+        )  # fmt: skip
+        out += [
+            make_objection("grounding_critic", d, record_id=r.id)
+            for d in defects
+            if not _missing_kind(r, d)
+        ]
+    return out
+
+
+async def research_completeness_critic(state: DesignState, ctx: RunContext) -> list[Objection]:
+    """Each record carries the evidence kinds the source map requires, and a models record cites
+    the model pages of its surfaces."""
+    source_map, profile = _source_map(ctx), effective_profile(state)
+    out: list[Objection] = []
+    for r in state["design"].records:
+        present = {e.kind for e in r.evidence}
+        missing = sorted(source_map.required_kinds(r, profile) - present)
+        defects = [f"{r.id}: missing {k} evidence" for k in missing]
+        defects += model_surface_defects(r, source_map)
+        out += [make_objection("research_completeness_critic", d, record_id=r.id) for d in defects]
+    return out
+
+
+def _catalog_defects(records: Iterable[DecisionRecord], services: set[str] | None) -> list[str]:
+    out: list[str] = []
+    for r in records:
+        for cid in r.catalog_ids:
+            if services is None:
+                out.append(f"{r.id}: the GCP billing catalog could not be read to confirm {cid!r}")
+            elif cid.lower() not in services:
+                out.append(f"{r.id}: catalog id {cid!r} is not in the GCP billing catalog")
+    return out
+
+
+def _model_defects(records: Iterable[DecisionRecord], catalog: Sequence[Any] | None) -> list[str]:
+    out: list[str] = []
+    for r in records:
+        if catalog is None:
+            out.append(f"{r.id}: model lifecycle could not be read from the catalog")
+            continue
+        chosen = r.chosen.lower()
+        hits = [m for m in catalog if m.model_id.lower() in chosen]
+        out += [
+            f"{r.id}: model {m.model_id} is {m.launch_stage or m.version_state}"
+            for m in hits
+            if m.is_retired_or_deprecated
+        ]
+        if not hits and r.provider == "gcp":
+            out.append(f"{r.id}: model {r.chosen!r} is not in the Vertex AI model catalog")
+    return out
+
+
+async def catalog_critic(state: DesignState, ctx: RunContext) -> list[Objection]:
+    """Every `catalog_ids` entry exists in the live billing catalog, and every chosen model is in
+    the Vertex catalog and neither retired nor deprecated. Without catalog tools it does not
+    apply."""
+    tools = ctx.tools
+    if tools is None or not hasattr(tools, "publisher_models"):
+        return []
+    records = _active(state["design"])
+    billed = [r for r in records if r.catalog_ids]
+    models = [r for r in records if r.layer == CoverageArea.models]
+    defects = _catalog_defects(billed, await tools.billing_service_names() if billed else set())
+    defects += _model_defects(models, await tools.publisher_models() if models else [])
+    return [make_objection("catalog_critic", d, record_id=d.split(":", 1)[0]) for d in defects]
+
+
+async def profile_critic(state: DesignState, ctx: RunContext) -> list[Objection]:
+    """The profile's bans and the library's checked `must` controls, as `must` objections whose
+    text starts with the rule an `ExceptionApproval` names; approved rules are not raised."""
+    library, profile = await library_of(ctx, state), effective_profile(state)
+    exceptions = state.get("exceptions") or []
+    return [
+        make_objection("profile_critic", v, record_id=r.id, severity="must")
+        for r in state["design"].records
+        for v in check_hard_guardrails(r, library, profile, exceptions)
+    ]
+
+
+def _reachable(views: Sequence[DiagramView], start: str) -> set[str]:
+    by_id = {v.id: v for v in views}
+    seen, todo = {start}, [start]
+    while todo:
+        for n in by_id[todo.pop()].nodes:
+            if n.expands_to in by_id and n.expands_to not in seen:
+                seen.add(n.expands_to)
+                todo.append(n.expands_to)
+    return seen
+
+
+def _view_defects(view: DiagramView, view_ids: set[str], record_ids: set[str]) -> list[str]:
+    nodes = {n.id for n in view.nodes}
+    out = [
+        f"{view.id}/{n.id}: node maps to no decision record"
+        for n in view.nodes
+        if not n.external and not set(n.record_ids) & record_ids
+    ]
+    out += [
+        f"{view.id}/{n.id}: expands_to names unknown view {n.expands_to!r}"
+        for n in view.nodes
+        if n.expands_to and n.expands_to not in view_ids
+    ]
+    out += [
+        f"{view.id}/{e.src}->{e.dst}: edge names unknown node"
+        for e in view.edges
+        if e.src not in nodes or e.dst not in nodes
+    ]
+    linked = {x for e in view.edges for x in (e.src, e.dst)}
+    if len(view.nodes) > 1:
+        out += [
+            f"{view.id}/{n.id}: orphan node (no connection)"
+            for n in view.nodes
+            if n.id not in linked
+        ]
+    return out
+
+
+async def diagram_critic(state: DesignState, ctx: RunContext) -> list[Objection]:
+    """One overview plus detail views; every live record in a view; every node maps to a record
+    (external actors excepted); `expands_to` valid; every view reachable; no orphan nodes."""
+    design = state["design"]
+    views = design.views
+    overviews = [v for v in views if v.kind == OVERVIEW]
+    out: list[str] = []
+    if len(overviews) != 1:
+        out.append(f"diagram: exactly one overview view is required (found {len(overviews)})")
+    drawn = {rid for v in views for n in v.nodes for rid in n.record_ids}
+    out += [
+        f"{r.id}: record appears in no diagram view" for r in _active(design) if r.id not in drawn
+    ]
+    view_ids, record_ids = {v.id for v in views}, {r.id for r in design.records}
+    for v in views:
+        out += _view_defects(v, view_ids, record_ids)
+    if len(overviews) == 1:
+        reachable = _reachable(views, overviews[0].id)
+        out += [f"{v.id}: view is not reachable from the overview" for v in views
+                if v.id not in reachable]  # fmt: skip
+    return [make_objection("diagram_critic", d, target=d.split(":", 1)[0]) for d in out]
+
+
+def _fmea_gaps(design: CloudDesign) -> list[str]:
+    component_targets = {f.target for f in design.failure_modes if f.target_kind == "component"}
+    connection_targets = {f.target for f in design.failure_modes if f.target_kind == "connection"}
+    out: list[str] = []
+    components = {n.id: n for v in design.views for n in v.nodes if not n.external}
+    for n in components.values():
+        if not {n.id, n.label, *n.record_ids} & component_targets:
+            out.append(f"{n.id}: component has no failure mode")
+    edges = {(e.src, e.dst): e for v in design.views for e in v.edges}
+    for (src, dst), e in edges.items():
+        if not {f"{src}->{dst}", e.label} & connection_targets:
+            out.append(f"{src}->{dst}: connection has no failure mode")
+    covered = {f.category for f in design.failure_modes} | {
+        n.category for n in design.not_applicable
+    }
+    out += [
+        f"fmea: category {c.value} is neither covered nor marked not applicable"
+        for c in FailureCategory
+        if c not in covered
+    ]
+    return out
+
+
+async def failure_mode_critic(state: DesignState, ctx: RunContext) -> list[Objection]:
+    """The FMEA covers every node and connection and every failure category (or marks it not
+    applicable), and each entry names detection, mitigation, recovery and test."""
+    design = state["design"]
+    out = _fmea_gaps(design)
+    for f in design.failure_modes:
+        out += [
+            f"{f.id}: failure mode needs {name}"
+            for name in ("detection", "mitigation", "recovery", "test")
+            if not getattr(f, name).strip()
+        ]
+    return [make_objection("failure_mode_critic", d, target=d.split(":", 1)[0]) for d in out]
+
+
+async def traceability_critic(state: DesignState, ctx: RunContext) -> list[Objection]:
+    """Every record, component and failure mode links to a live requirement."""
+    design = state["design"]
+    records = {r.id for r in design.records}
+    orphans = TraceIndex(design, state.get("requirements") or []).orphans()
+    return [
+        make_objection(
+            "traceability_critic",
+            f"{o}: serves no live requirement",
+            record_id=o if o in records else None,
+            target=None if o in records else o,
+        )
+        for o in orphans
+    ]
+
+
+async def standards_critic(state: DesignState, ctx: RunContext) -> list[Objection]:
+    """Every control of every pack in the library is assessed and the assessment is complete; a
+    `must` control assessed as a gap is a `must` objection (its rule is the control id, so an
+    `ExceptionApproval` for that control clears it)."""
+    library = await library_of(ctx, state)
+    approved = {e.rule for e in state.get("exceptions") or []}
+    assessed: dict[tuple[str, str], ControlAssessment] = {
+        (a.pack_id, a.control_id): a for a in state.get("assessments") or []
+    }
+    out: list[Objection] = []
+    for pack in library:
+        for c in pack.controls:
+            a = assessed.get((pack.id, c.id))
+            if a is None:
+                text = f"{pack.id}/{c.id}: control not assessed"
+                out.append(make_objection("standards_critic", text, target=c.id))
+                continue
+            out += [
+                make_objection("standards_critic", d, target=c.id) for d in validate_assessment(a)
+            ]
+            if a.status == "gap" and c.severity == "must" and c.id not in approved:
+                text = f"{c.id}: must control assessed as a gap ({pack.name} {pack.version})"
+                out.append(make_objection("standards_critic", text, target=c.id, severity="must"))
+    return out
+
+
+def _over(limit: Any, value: float) -> bool:
+    return limit is not None and value > float(limit)
+
+
+async def right_sizing_critic(state: DesignState, ctx: RunContext) -> list[Objection]:
+    """Service count and expected monthly cost against `thresholds.right_sizing` for the design's
+    complexity class; does not apply before feasibility has set one."""
+    complexity = state.get("complexity")
+    limits = load_thresholds(ctx.settings).get("right_sizing", {}).get(complexity or "")
+    if not limits:
+        return []
+    out: list[str] = []
+    services = len({r.chosen.strip().lower() for r in _active(state["design"])
+                    if r.provider != "none"})  # fmt: skip
+    if _over(limits.get("max_services"), services):
+        out.append(
+            f"design: {services} services exceed {limits['max_services']} for a {complexity} design"
+        )
+    cost = state.get("cost")
+    if cost is not None and _over(
+        limits.get("max_monthly_usd"), expected := expected_monthly_usd(cost)
+    ):
+        out.append(
+            f"cost: expected ${expected:,.2f}/month exceeds "
+            f"${float(limits['max_monthly_usd']):,.2f} for a {complexity} design"
+        )
+    return [make_objection("right_sizing_critic", d, target=d.split(":", 1)[0]) for d in out]
+
+
+CRITICS: tuple[Critic, ...] = (
+    coverage_critic,
+    grounding_critic,
+    catalog_critic,
+    research_completeness_critic,
+    profile_critic,
+    diagram_critic,
+    failure_mode_critic,
+    traceability_critic,
+    standards_critic,
+    right_sizing_critic,
+)
