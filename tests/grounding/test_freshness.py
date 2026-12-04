@@ -8,6 +8,7 @@ import pytest
 import respx
 
 from csa.config import Settings
+from csa.grounding.evidence import make_evidence
 from csa.grounding.fetch import FetchedPage
 from csa.grounding.freshness import _retirement_flags, is_stale, revalidate
 from csa.grounding.tools import GroundingTools
@@ -88,24 +89,28 @@ async def test_revalidate_flags_deprecation_near_the_chosen_service(
     assert flags == [f"r1: {RUN_PAGE} mentions 'deprecat' near 'Cloud Run'"]
 
 
-async def test_revalidate_flags_a_page_whose_content_no_longer_confirms_the_claim(
+async def test_revalidate_flags_a_page_that_now_conflicts_with_the_claim(
     router: respx.MockRouter, make_tools: MakeTools, s: Settings
 ) -> None:
     price = "Cloud Run costs $0.10 per vCPU-hour"
     router.get(RUN_PAGE).respond(text="Cloud Run costs $0.12 per vCPU-hour")
     rec = record(evidence=[aged("docs", 40, claim=price)])
     new, flags = await revalidate(design(rec), make_tools(), s, clock=lambda: NOW)
-    assert flags == [f"r1: {RUN_PAGE} changed and no longer confirms {price!r}"]
+    assert flags == [f"r1: {RUN_PAGE} now conflicts with {price!r}"]
     assert new.records[0].evidence == rec.evidence
 
 
 async def test_revalidate_restamps_unchanged_content_even_when_it_is_silent_on_the_claim(
     router: respx.MockRouter, make_tools: MakeTools, s: Settings
 ) -> None:
-    router.get(RUN_PAGE).respond(text="unrelated")
-    first = await make_tools().refetch(RUN_PAGE)
-    assert first is not None
-    rec = record(evidence=[aged("docs", 40).model_copy(update={"sha256": first.sha256})])
+    router.get(RUN_PAGE).respond(html="<html><body><p>Cloud Run serves HTTP.</p></body></html>")
+    page = await make_tools().refetch(RUN_PAGE)
+    assert page is not None
+    stamped = make_evidence(
+        "Cloud Run handles web requests", RUN_PAGE, "docs", page.text,
+        strip_params=s.grounding.strip_query_params, clock=lambda: NOW - timedelta(days=40),
+    )  # fmt: skip
+    rec = record(evidence=[stamped])
     new, flags = await revalidate(design(rec), make_tools(), s, clock=lambda: NOW)
     assert flags == [] and new.records[0].evidence[0].retrieved_at > NOW - timedelta(days=1)
 

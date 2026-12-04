@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
 
 from csa.config import Settings
@@ -77,13 +78,16 @@ async def _refresh(
             refreshed.append(evidence)
             continue
         flags += _retirement_flags(record, page)
+        # Decided on the verdict alone: stored hashes cover extracted text or tool JSON, never
+        # the raw body, so they cannot tell whether the page changed.
         verdict = judge_claim(evidence.claim, page.text, settings.grounding.verify_subject_match)
-        if verdict != "confirms" and page.sha256 != evidence.sha256:
-            flags.append(f"{record.id}: {url} changed and no longer confirms {evidence.claim!r}")
+        if verdict == "conflicts":
+            flags.append(f"{record.id}: {url} now conflicts with {evidence.claim!r}")
             refreshed.append(evidence)
             continue
+        sha = hashlib.sha256(page.text.encode()).hexdigest()
         refreshed.append(
-            evidence.model_copy(update={"retrieved_at": page.retrieved_at, "sha256": page.sha256})
+            evidence.model_copy(update={"retrieved_at": page.retrieved_at, "sha256": sha})
         )
     return record.model_copy(update={"evidence": refreshed}), flags
 
