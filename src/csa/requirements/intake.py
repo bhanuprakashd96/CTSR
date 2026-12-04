@@ -38,6 +38,7 @@ class RelatedRequirement(Frozen):
     reason: str
     text: str = ""
     project_id: str = ""
+    program_id: str | None = None
 
 
 class IntakeAssessment(Frozen):
@@ -98,7 +99,8 @@ def _resolved(out: IntakeAssessment, text: str, known: dict[str, Requirement]) -
     related requirement's project (or program)."""
     related = [
         r.model_copy(update={"text": known[r.requirement_id].text,
-                             "project_id": known[r.requirement_id].project_id})
+                             "project_id": known[r.requirement_id].project_id,
+                             "program_id": known[r.requirement_id].program_id})
         for r in out.related
         if r.requirement_id in known and r.relationship != "independent"
     ]  # fmt: skip

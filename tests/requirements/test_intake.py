@@ -116,6 +116,51 @@ async def test_independent_requirement_becomes_a_new_project(
     assert "Track the delivery fleet" in [r.text for r in new]
 
 
+async def test_new_project_from_a_program_bound_run_leaves_the_program(
+    graph_for: Any, stubs: Stubs, store: InMemoryStore
+) -> None:
+    runner = SchemaRunner(
+        {
+            "refine": [RefineOutput(kind="requirement_change")],
+            "requirements_analyst": [IntakeAssessment(placement="new_project")],
+        }
+    )
+    graph = graph_for(runner)
+    await executed(graph, first_turn(program_id="prog-1"))
+
+    await executed(graph, turn("Track the delivery fleet"))
+    await executed(graph, Command(resume={"decision": "accept"}))
+
+    state = (await graph.aget_state(cfg())).values
+    assert state["program_id"] is None
+    new = await RequirementRegistry(ORG).list(store, project_id=state["project_id"])
+    assert new and all(r.program_id is None for r in new)
+
+
+async def test_change_in_a_program_member_project_registers_under_its_program(
+    graph_for: Any, stubs: Stubs, store: InMemoryStore
+) -> None:
+    stubs.design_records = lambda: [run_record(requirement_ids=["REQ-001"]), sql_record()]
+    extends = IntakeAssessment(
+        related=[related("REQ-001", "extends")], placement="existing_project"
+    )
+    runner = SchemaRunner(
+        {"refine": [RefineOutput(kind="requirement_change")], "requirements_analyst": [extends]}
+    )
+    graph = graph_for(runner)
+    await executed(graph, first_turn(program_id="prog-1"))
+    project = (await graph.aget_state(cfg())).values["project_id"]
+
+    await executed(graph, turn("Answers must also cover payroll."))
+    await executed(graph, Command(resume={"decision": "accept"}))
+
+    state = (await graph.aget_state(cfg())).values
+    assert state["project_id"] == project and state["program_id"] == "prog-1"
+    reqs = await RequirementRegistry(ORG).list(store, project_id=project)
+    [payroll] = [r for r in reqs if r.text == "Answers must also cover payroll."]
+    assert payroll.program_id == "prog-1"
+
+
 async def test_dependent_requirement_joins_a_program_with_an_interface(
     store: InMemoryStore,
 ) -> None:

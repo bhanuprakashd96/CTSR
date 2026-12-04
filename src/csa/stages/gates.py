@@ -340,10 +340,11 @@ def _placement_payload(result: IntakeResult) -> dict[str, Any]:
 
 
 def _final(
-    result: IntakeResult, decision: PlacementDecision, here: str, new_id: str
+    result: IntakeResult, decision: PlacementDecision, here: str, new_id: str, program: str | None
 ) -> IntakeResult:
     """The placement to apply: the human's edit over the proposal, with every target filled in.
-    A new project or program member is this run's project (`new_id` is `here` on a first run)."""
+    A new project or program member is this run's project (`new_id` is `here` on a first run).
+    An existing project keeps its program (`program` is this run's); a new project has none."""
     edited = decision.decision == "edit"
     placement = decision.placement if edited and decision.placement else result.placement
     if placement == "existing_project":
@@ -359,6 +360,10 @@ def _final(
     )
     if placement == "program_member":
         return final.model_copy(update={"target_program_id": program_id_for(final, target)})
+    if placement == "existing_project":
+        known = [r.program_id for r in final.related if r.project_id == target and r.program_id]
+        kept = program if target == here else None
+        return final.model_copy(update={"target_program_id": kept or next(iter(known), None)})
     return final.model_copy(update={"target_program_id": None})
 
 
@@ -437,14 +442,14 @@ async def requirement_placement_node(state: DesignState, *, ctx: RunContext) -> 
         return _rejected(state, result, is_change)
     run_key = _placement_key(state, result.requirement_text)
     new_id = str(uuid.uuid5(uuid.NAMESPACE_URL, run_key)) if is_change else here
-    final = _final(result, decision, here, new_id)
+    final = _final(result, decision, here, new_id, state.get("program_id"))
     target = final.target_project_id
     changed = await apply_intake(
         final, decision, RequirementRegistry(state["org_id"]), ctx.programs,
         store=get_store(), idem_key=run_key, register=is_change or target != here,
     )  # fmt: skip
     update: dict[str, Any] = {"intake_result": final, "reopen_notes": None}
-    if final.target_program_id:
+    if final.target_program_id or target != here:
         update["program_id"] = final.target_program_id
     if target != here and final.placement == "existing_project":
         text = f"Placed in project {target}; refine that project to design it."
