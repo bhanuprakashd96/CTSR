@@ -52,6 +52,13 @@ async def _all(store: BaseStore, ns: tuple[str, ...]) -> list[tuple[str, dict[st
     return out
 
 
+async def _all_namespaces(store: BaseStore, prefix: tuple[str, ...]) -> list[tuple[str, ...]]:
+    out: list[tuple[str, ...]] = []
+    while page := await store.alist_namespaces(prefix=prefix, limit=PAGE, offset=len(out)):
+        out += page
+    return out
+
+
 async def impacted_by_standards(store: BaseStore, org_id: str) -> list[tuple[str, list[str]]]:
     """`(project_id, control_ids)` for each project whose latest design version cited a control
     that a standards refresh changed after that version was created. A version's item carries
@@ -64,7 +71,7 @@ async def impacted_by_standards(store: BaseStore, org_id: str) -> list[tuple[str
     if not changes:
         return []
     impacted: list[tuple[str, list[str]]] = []
-    for ns in await store.alist_namespaces(prefix=(org_id, "versions")):
+    for ns in await _all_namespaces(store, (org_id, "versions")):
         latest = max(await _all(store, ns), key=lambda kv: int(kv[1]["version"]), default=None)
         if latest is None:
             continue

@@ -85,3 +85,11 @@ async def test_a_change_to_another_pack_with_the_same_control_id_does_not_match(
 async def test_no_changes_means_nothing_impacted(store: InMemoryStore) -> None:
     await put_version(store, "p1", 1, [("owasp", "A01")], T0)
     assert await impacted_by_standards(store, ORG) == []
+
+
+async def test_impacted_pages_past_the_default_namespace_limit(store: InMemoryStore) -> None:
+    for i in range(205):
+        await put_version(store, f"proj-{i:03d}", 1, [("owasp", "A01")], T0)
+    await record_standards_changes(store, ORG, "owasp", ["A01"], at=T0 + timedelta(days=1))
+    got = await impacted_by_standards(store, ORG)
+    assert len(got) == 205
