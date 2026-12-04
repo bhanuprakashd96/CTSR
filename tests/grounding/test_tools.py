@@ -347,3 +347,9 @@ async def test_create_builds_client_and_survives_missing_mcp(
     tools = await GroundingTools.create(s, source_maps=source_maps, vendors={})
     assert "UNVERIFIED" in await call(tools, "ciso", "search_gcp_docs", query="q")
     await tools.aclose()
+
+
+def test_tools_are_looked_up_by_name(make_tools: Any) -> None:
+    tools = make_tools()
+    assert "search_documents" in tools and "nope" not in tools
+    assert tools["search_standards"].name == "search_standards"

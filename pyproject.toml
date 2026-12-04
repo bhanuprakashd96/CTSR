@@ -19,6 +19,9 @@ dependencies = [
   "pypandoc-binary==1.17",
 ]
 
+[project.scripts]
+csa = "csa.cli:main"
+
 [dependency-groups]
 dev = [
   "pytest==9.2.0",

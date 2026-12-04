@@ -216,6 +216,12 @@ class GroundingTools:
             return None
         return {str(s.get("displayName", "")).lower() for s in result.value}
 
+    def __contains__(self, name: object) -> bool:
+        return name in self._tools
+
+    def __getitem__(self, name: str) -> BaseTool:
+        return self._tools[name]
+
     def as_langchain_tools(self, role: str) -> list[BaseTool]:
         """The grounding tools the role's policy permits."""
         allowed = set(self.settings.hooks.tool_policy.get(role, ()))

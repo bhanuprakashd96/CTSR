@@ -1,0 +1,276 @@
+"""Refine: classifies an architect's message about an existing design. A question or a first
+challenge is answered from the records and ends the turn; every other kind reopens the design
+(re-validated, reset, draft) and re-runs from its earliest affected stage."""
+
+from __future__ import annotations
+
+import inspect
+import json
+from collections.abc import Sequence
+from typing import Any
+
+from langchain.agents.middleware import AgentMiddleware, SummarizationMiddleware
+from langchain_core.messages import AIMessage, AnyMessage
+from langgraph.config import get_store
+from langgraph.graph import END
+from langgraph.types import Command
+from pydantic import ValidationError
+
+from csa.config import Settings, model_for
+from csa.context import RunContext
+from csa.deliverables.package import all_records
+from csa.graph.routing import start_stage_for
+from csa.graph.state import (
+    ConstraintDelta,
+    DesignState,
+    RefinementKind,
+    Reset,
+    refine_reset,
+)
+from csa.grounding.freshness import revalidate
+from csa.hooks.evidence import UNVERIFIED
+from csa.memory.versions import list_versions
+from csa.requirements.trace import TraceIndex
+from csa.review.stakeholders import HUMAN_KEY
+from csa.runtime.attempts import build_model
+from csa.schemas.base import Frozen
+from csa.schemas.decision import DecisionRecord
+from csa.schemas.profile import OrgProfile
+from csa.stages.cost_review import cost_driving_areas
+from csa.stages.intake import latest_human_text
+from csa.standards.conformance import impacted_by_standards
+
+ROLE = "refine"
+ANSWERED: frozenset[str] = frozenset({"question", "component_challenge"})
+FORK_HINT = (
+    "A 'what if' variant is made from a checkpoint so this design stays untouched: run "
+    "`csa fork --thread <thread> --checkpoint <checkpoint> [--set key=value]`."
+)
+DELTA_ASK = (
+    "Extract the constraint change as a ConstraintDelta: `kind` is the constraint, `changes` maps "
+    "organisation-profile fields to their new values."
+)
+
+
+class RefineOutput(Frozen):
+    kind: RefinementKind
+    answer: str = ""
+    record_id: str | None = None
+    requirement_ids: list[str] = []
+
+
+def refine_middleware(settings: Settings) -> list[AgentMiddleware]:
+    """The refine role's extra middleware: long conversations are summarised for the model."""
+    cfg = settings.refinement
+    return [
+        SummarizationMiddleware(
+            build_model(settings, model_for(settings, ROLE, "fast")),
+            trigger=("tokens", cfg.summarize_trigger_tokens),
+            keep=("messages", cfg.summarize_keep_messages),
+        )
+    ]
+
+
+def _record_json(r: DecisionRecord) -> dict[str, Any]:
+    return {
+        "id": r.id,
+        "stage": r.stage,
+        "layer": r.layer.value if r.layer else None,
+        "chosen": r.chosen,
+        "why": r.why,
+        "alternatives": [a.model_dump() for a in r.alternatives],
+        "flips_when": r.flips_when,
+        "review_status": r.review_status,
+        "requirement_ids": r.requirement_ids,
+        "evidence": [{"claim": e.claim, "url": str(e.source_url)} for e in r.evidence],
+    }
+
+
+async def _context(state: DesignState) -> tuple[str, list[str]]:
+    """The model's view of the design, and this project's standards-change notes."""
+    store, org, project = get_store(), state["org_id"], state["project_id"]
+    versions = [
+        {"version": v.version, "status": v.status, "change": v.change_summary}
+        for v in await list_versions(store, org, project)
+    ]
+    impacted = [
+        f"impacted by standards change: {', '.join(ids)}"
+        for pid, ids in await impacted_by_standards(store, org)
+        if pid == project
+    ]
+    parts = {
+        "decision_records": [_record_json(r) for r in all_records(state)],
+        "requirements": [
+            {"id": r.id, "text": r.text, "status": r.status}
+            for r in state.get("requirements") or []
+        ],
+        "versions": versions,
+        "notes": impacted,
+    }
+    return json.dumps(parts, indent=1, default=str), impacted
+
+
+def _record(state: DesignState, record_id: str | None) -> DecisionRecord | None:
+    return next((r for r in all_records(state) if r.id == record_id), None)
+
+
+def _reasons(state: DesignState, record: DecisionRecord) -> list[str]:
+    design = state.get("design")
+    try:
+        reqs = TraceIndex(design, state.get("requirements") or []).why(record.id) if design else []
+    except KeyError:
+        reqs = []
+    reqs = reqs or record.requirement_ids
+    urls = dict.fromkeys(str(e.source_url) for e in record.evidence if e.source_url != UNVERIFIED)
+    lines = [f"Requirements behind {record.id}: {', '.join(reqs)}."] if reqs else []
+    if urls:
+        lines.append("Sources:\n" + "\n".join(f"- {u}" for u in urls))
+    return lines
+
+
+def _reply(text: str) -> Command[Any]:
+    return Command(update={"messages": [AIMessage(content=text)]}, goto=END)
+
+
+async def _reopen(state: DesignState, ctx: RunContext) -> dict[str, Any]:
+    """The common path of every re-run: re-validate stale evidence, reset review and gate state,
+    reopen as draft, and keep the still-open objections imported from real stakeholders."""
+    design, flags = state.get("design"), list[str]()
+    if design is not None:
+        design, flags = await revalidate(design, ctx.tools, ctx.settings)
+    update = refine_reset({**state, "design": design} if design else state)
+    imported = [o for o in state.get("human_objections") or [] if o.raised_by != HUMAN_KEY]
+    return {
+        **update,
+        "status": "draft",
+        "human_objections": imported,
+        "stage_notes": Reset([f"refine: {f}" for f in flags]),
+    }
+
+
+def _appended(state: DesignState, label: str, text: str) -> str:
+    return f"{state.get('requirement', '')}\n\n{label}: {text}"
+
+
+async def _constraint_change(
+    state: DesignState, ctx: RunContext, system: str, user: str
+) -> dict[str, Any] | str:
+    delta = await ctx.runner.run(
+        ROLE, system=system, user=f"{user}\n\n{DELTA_ASK}", schema=ConstraintDelta
+    )
+    overrides = {**(state.get("profile_overrides") or {}), **delta.changes}
+    try:
+        OrgProfile.model_validate({**state["profile"].model_dump(), **overrides})
+    except ValidationError as err:
+        return f"I could not apply that constraint change: {err}"
+    areas = None
+    if delta.kind == "budget" and state.get("cost") and state.get("design"):
+        areas = [a.value for a in cost_driving_areas(state["cost"], state["design"])] or None
+    return {
+        "profile_overrides": overrides,
+        "rerun_areas": areas,
+        "start_stage": start_stage_for("constraint_change", delta),
+    }
+
+
+def _component_override(state: DesignState, out: RefineOutput, text: str) -> dict[str, Any] | str:
+    record = _record(state, out.record_id)
+    if record is None:
+        return "Which decision record should change? Name its id from the design package."
+    return {
+        "requirement": _appended(state, f"Architect override on {record.id}", text),
+        "rerun_areas": [record.layer.value] if record.layer else None,
+        "start_stage": start_stage_for("component_override"),
+    }
+
+
+def _requirement_change(state: DesignState, out: RefineOutput, text: str) -> dict[str, Any]:
+    areas = None
+    if (design := state.get("design")) and out.requirement_ids:
+        impacted, _ = TraceIndex(design, state.get("requirements") or []).impact(
+            out.requirement_ids
+        )
+        areas = [a.value for a in impacted] or None
+    return {
+        "requirement": _appended(state, "Requirement change", text),
+        "rerun_areas": areas,
+        "start_stage": start_stage_for("requirement_change"),
+    }
+
+
+def _continue_after_buy(state: DesignState) -> dict[str, Any]:
+    builds = [a for a in state.get("approaches") or [] if a.kind == "build"]
+    return {
+        "stop_after_ideation": False,
+        "approach_record": None,
+        "approaches": builds,
+        "rerun_areas": None,
+        # No build approach survived: ideation re-runs and proposes build approaches only.
+        "start_stage": start_stage_for("continue_after_buy") if builds else "ideation",
+    }
+
+
+async def _start_next_project(state: DesignState, ctx: RunContext) -> dict[str, Any] | str:
+    program_id = state.get("program_id")
+    program = None
+    if ctx.programs is not None and program_id:
+        found = ctx.programs.get(get_store(), program_id)
+        program = await found if inspect.isawaitable(found) else found
+    planned = [
+        p
+        for p in (program.projects if program else [])
+        if p.status == "planned" and p.project_id != state.get("project_id")
+    ]
+    if not planned:
+        return "There is no planned project left in this program."
+    nxt = planned[0]
+    return {
+        "project_id": nxt.project_id,
+        "requirement": str(getattr(nxt, "scope", None) or nxt.title),
+        "design": None,
+        "requirements": [],
+        "rerun_areas": None,
+        "start_stage": start_stage_for("start_next_project"),
+    }
+
+
+async def _plan(
+    out: RefineOutput, text: str, state: DesignState, ctx: RunContext, system: str, user: str
+) -> dict[str, Any] | str:
+    """The kind-specific update, or a reply when the change cannot be applied."""
+    if out.kind == "constraint_change":
+        return await _constraint_change(state, ctx, system, user)
+    if out.kind == "component_override":
+        return _component_override(state, out, text)
+    if out.kind == "requirement_change":
+        return _requirement_change(state, out, text)
+    if out.kind == "continue_after_buy":
+        return _continue_after_buy(state)
+    return await _start_next_project(state, ctx)
+
+
+def _history(state: DesignState) -> Sequence[AnyMessage]:
+    return list(state.get("messages") or [])[:-1]
+
+
+async def refine_node(state: DesignState, *, ctx: RunContext) -> Command[Any]:
+    text = latest_human_text(state)
+    context, impacted = await _context(state)
+    system = ctx.prompts.get(ROLE).text
+    user = f"## Architect message\n{text}\n\n## Design\n{context}"
+    out = await ctx.runner.run(
+        ROLE, system=system, user=user, schema=RefineOutput, messages=list(_history(state))
+    )
+    if out.kind in ANSWERED:
+        record = _record(state, out.record_id)
+        reasons = _reasons(state, record) if record else []
+        return _reply("\n\n".join([out.answer.strip(), *reasons, *impacted]))
+    if out.kind == "fork":
+        return _reply(FORK_HINT)
+    plan = await _plan(out, text, state, ctx, system, user)
+    if isinstance(plan, str):
+        return _reply(plan)
+    update = {**await _reopen(state, ctx), **plan}
+    if impacted:
+        update["stage_notes"] = Reset([*update["stage_notes"].items, *impacted])
+    return Command(update=update, goto=update["start_stage"])

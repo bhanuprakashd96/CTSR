@@ -1,0 +1,168 @@
+"""The `csa` command line: source-map link checks, design versions, the org profile, "what if"
+forks of a thread, and the `langgraph.json` the dev server reads."""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import sys
+import uuid
+from collections.abc import Callable, Coroutine, Mapping, Sequence
+from pathlib import Path
+from typing import Any
+
+import httpx
+import yaml
+from langgraph.graph.state import CompiledStateGraph
+
+from csa.config import Settings, load_settings
+from csa.context import build_context
+from csa.graph.build import build_graph
+from csa.grounding.fetch import check_links
+from csa.grounding.source_map import load_source_maps
+from csa.memory.store import NS, make_checkpointer, make_store
+from csa.memory.versions import list_versions
+from csa.schemas.profile import load_profile
+from csa.stages.intake import PROFILE_KEY
+from csa.standards.conformance import impacted_by_standards
+
+GRAPH_PATH = "./src/csa/graph/build.py:make_graph"
+LANGGRAPH_JSON = "langgraph.json"
+FORK_AS_NODE = "composer"
+
+Command = Callable[[argparse.Namespace, Settings], Coroutine[Any, Any, int]]
+
+
+def langgraph_config(settings: Settings) -> dict[str, Any]:
+    """The dev-server config: the graph factory and the store's semantic index from config."""
+    return {
+        "dependencies": ["."],
+        "graphs": {"csa": GRAPH_PATH},
+        "env": ".env",
+        "store": {
+            "index": {
+                "embed": settings.models.embedding_model,
+                "dims": settings.models.embedding_dims,
+            }
+        },
+    }
+
+
+def parse_sets(pairs: Sequence[str]) -> dict[str, Any]:
+    """`key=value` pairs; each value is parsed as YAML (`500`, `[a, b]`, `{k: v}`)."""
+    out: dict[str, Any] = {}
+    for pair in pairs:
+        key, sep, raw = pair.partition("=")
+        if not sep or not key.strip():
+            raise ValueError(f"--set expects key=value, got {pair!r}")
+        out[key.strip()] = yaml.safe_load(raw)
+    return out
+
+
+async def fork(
+    graph: CompiledStateGraph[Any, Any, Any, Any],
+    thread: str,
+    checkpoint: str,
+    sets: Mapping[str, Any],
+) -> str:
+    """Copy the state at `checkpoint` of `thread` (with `sets` applied) onto a new thread and
+    return its id. The original thread is untouched; the new one continues like any design."""
+    source = await graph.aget_state(
+        {"configurable": {"thread_id": thread, "checkpoint_id": checkpoint}}
+    )
+    if not source.values:
+        raise ValueError(f"no state at checkpoint {checkpoint} of thread {thread}")
+    new_thread = f"{thread}-fork-{uuid.uuid4().hex[:8]}"
+    await graph.aupdate_state(
+        {"configurable": {"thread_id": new_thread}},
+        {**source.values, **sets},
+        as_node=FORK_AS_NODE,
+    )
+    return new_thread
+
+
+async def _emit_langgraph(args: argparse.Namespace, settings: Settings) -> int:
+    Path(args.out).write_text(json.dumps(langgraph_config(settings), indent=2) + "\n")
+    print(f"wrote {args.out}")
+    return 0
+
+
+async def _sources_check(args: argparse.Namespace, settings: Settings) -> int:
+    maps = load_source_maps(settings.paths.sources_dir)
+    clouds = [args.cloud] if args.cloud else sorted(maps)
+    async with httpx.AsyncClient(timeout=settings.resilience.tool_timeout_s) as client:
+        results = await check_links([u for c in clouds for u in maps[c].link_targets()], client)
+    broken = {url: status for url, status in results.items() if status != "ok"}
+    for url, status in sorted(broken.items()):
+        print(f"BROKEN {status} {url}")
+    print(f"{len(results) - len(broken)}/{len(results)} links ok")
+    return 1 if broken else 0
+
+
+async def _versions(args: argparse.Namespace, settings: Settings) -> int:
+    store = make_store(settings)
+    for v in await list_versions(store, settings.org_id, args.project):
+        print(f"v{v.version} {v.status} {v.created_at:%Y-%m-%d %H:%M} {v.package_path}")
+        print(f"    {v.change_summary}")
+    for project, controls in await impacted_by_standards(store, settings.org_id):
+        if project == args.project:
+            print(f"impacted by standards change: {', '.join(controls)}")
+    return 0
+
+
+async def _profile_set(args: argparse.Namespace, settings: Settings) -> int:
+    profile = load_profile(args.org)
+    await make_store(settings).aput(
+        NS.profile(settings.org_id), PROFILE_KEY, profile.model_dump(mode="json")
+    )
+    print(f"profile set for org {settings.org_id}")
+    return 0
+
+
+async def _fork(args: argparse.Namespace, settings: Settings) -> int:
+    saver = await make_checkpointer(settings)
+    graph = build_graph(build_context(settings), checkpointer=saver, store=None)
+    print(await fork(graph, args.thread, args.checkpoint, parse_sets(args.set)))
+    return 0
+
+
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="csa")
+    groups = parser.add_subparsers(dest="group", required=True)
+
+    config = groups.add_parser("config").add_subparsers(dest="command", required=True)
+    emit = config.add_parser("emit-langgraph", help="write langgraph.json from config")
+    emit.add_argument("--out", default=LANGGRAPH_JSON)
+    emit.set_defaults(run=_emit_langgraph)
+
+    sources = groups.add_parser("sources").add_subparsers(dest="command", required=True)
+    check = sources.add_parser("check", help="link-check the official source maps")
+    check.add_argument("--cloud", choices=["gcp", "aws", "azure"])
+    check.set_defaults(run=_sources_check)
+
+    versions = groups.add_parser("versions", help="list a project's design versions")
+    versions.add_argument("--project", required=True)
+    versions.set_defaults(run=_versions)
+
+    profile = groups.add_parser("profile").add_subparsers(dest="command", required=True)
+    put = profile.add_parser("set", help="store the organisation profile from a YAML/JSON file")
+    put.add_argument("--org", required=True, metavar="FILE")
+    put.set_defaults(run=_profile_set)
+
+    branch = groups.add_parser("fork", help="'what if' variant of a thread from a checkpoint")
+    branch.add_argument("--thread", required=True)
+    branch.add_argument("--checkpoint", required=True)
+    branch.add_argument("--set", action="append", default=[], metavar="KEY=VALUE")
+    branch.set_defaults(run=_fork)
+    return parser
+
+
+def main(argv: Sequence[str] | None = None, settings: Settings | None = None) -> int:
+    args = _parser().parse_args(argv)
+    run: Command = args.run
+    return asyncio.run(run(args, settings or load_settings()))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

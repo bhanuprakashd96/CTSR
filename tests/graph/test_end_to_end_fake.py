@@ -1,0 +1,192 @@
+from __future__ import annotations
+
+import json
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import pytest
+from langchain_core.messages import HumanMessage
+from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.store.memory import InMemoryStore
+from langgraph.types import Command
+
+from csa.cli import fork
+from csa.graph import build
+from csa.graph.state import ConstraintDelta, DesignState
+from csa.memory.versions import list_versions
+from csa.runtime.budget import BudgetExceeded
+from csa.runtime.runner import AllModelsFailed, MalformedModelOutput
+from csa.stages.refine import RefineOutput
+from tests.graph.conftest import (
+    BUY,
+    SchemaRunner,
+    Stubs,
+    cfg,
+    executed,
+    first_turn,
+    put_profile,
+    turn,
+)
+from tests.stages.conftest import framed
+
+Graph = Callable[..., Any]
+
+
+async def state_of(graph: Any, thread: str = "t1") -> dict[str, Any]:
+    return dict((await graph.aget_state(cfg(thread))).values)
+
+
+async def test_end_to_end_with_fakes_produces_versioned_package(
+    graph_for: Graph, stubs: Stubs, store: InMemoryStore
+) -> None:
+    graph = graph_for(SchemaRunner())
+    ran = await executed(graph, first_turn())
+    assert ran == [
+        "intake", "framing", "ideation", "feasibility", "gcp_design", "cost_review",
+        "review_board", "external_review", "planning", "composer",
+    ]  # fmt: skip
+    state = await state_of(graph)
+    package = Path(state["package_path"])
+    assert package.name == "v1" and (package / "design.md").is_file()
+    decisions = json.loads((package / "decisions.json").read_text())
+    assert {d["id"] for d in decisions} >= {"gcp_design-run", "gcp_design-sql"}
+    assert state["status"] == "draft"
+    assert "Design v1 is draft" in state["messages"][-1].text
+    [v1] = await list_versions(store, "default", state["project_id"])
+    assert v1.version == 1 and v1.package_path == state["package_path"]
+
+
+async def test_buy_decision_skips_cloud_design(graph_for: Graph, stubs: Stubs) -> None:
+    stubs.ideation_choice = BUY
+    graph = graph_for(SchemaRunner())
+    ran = await executed(graph, first_turn())
+    assert ran == ["intake", "framing", "ideation", "composer"]
+    assert stubs.design_calls == []
+    assert (await state_of(graph))["stop_after_ideation"] is True
+
+
+async def test_budget_refinement_runs_from_design_in_canonical_order(
+    graph_for: Graph, stubs: Stubs, store: InMemoryStore
+) -> None:
+    await put_profile(store, budget_monthly_usd=2000.0)
+    delta = ConstraintDelta(kind="budget", changes={"budget_monthly_usd": 1000.0})
+    runner = SchemaRunner({"refine": [RefineOutput(kind="constraint_change"), delta]})
+    graph = graph_for(runner)
+    await executed(graph, first_turn())
+    # executed = streamed node names filtered to STAGES plus intake/refine
+    executed_names = await executed(graph, turn("Our budget is half that"))
+    assert executed_names == [
+        "intake", "refine", "gcp_design", "cost_review", "review_board", "external_review",
+        "planning", "composer",
+    ]  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        BudgetExceeded("model call ceiling 10 exceeded (11)"),
+        AllModelsFailed("framing", "timeout; timeout"),
+        MalformedModelOutput("framing", "brief missing"),
+    ],
+)
+async def test_budget_exceeded_ends_with_incomplete_package(
+    graph_for: Graph, stubs: Stubs, error: Exception
+) -> None:
+    graph = graph_for(SchemaRunner({"framing": [error]}))
+    ran = await executed(graph, first_turn())
+    assert ran == ["intake", "framing", "composer"]
+    state = await state_of(graph)
+    assert state["status"] == "incomplete"
+    assert state["error"].startswith("framing: ")
+    assert (Path(state["package_path"]) / "design.md").is_file()
+    assert "partial" in state["messages"][-1].text
+
+
+async def test_guarded_node_reraises_interrupts(graph_for: Graph, stubs: Stubs) -> None:
+    asking = framed(brief_over={"missing_critical": ["Is personal data involved?"]})
+    graph = graph_for(SchemaRunner({"framing": [asking]}))
+    result = await graph.ainvoke(first_turn(), cfg())
+    [pause] = result["__interrupt__"]
+    assert pause.value["type"] == "missing_facts"
+    snapshot = await graph.aget_state(cfg())
+    assert snapshot.next == ("ask_missing_facts",)
+    assert not snapshot.values.get("error")
+
+
+async def test_error_inside_composer_ends_incomplete_without_looping(
+    graph_for: Graph, stubs: Stubs, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[int] = []
+
+    async def failing_composer(state: DesignState, *, ctx: Any) -> dict[str, Any]:
+        calls.append(1)
+        raise BudgetExceeded("spend limit exceeded")
+
+    monkeypatch.setitem(build.NODES, "composer", failing_composer)
+    graph = graph_for(SchemaRunner({"framing": [BudgetExceeded("ceiling")]}))
+    ran = await executed(graph, first_turn())
+    assert ran == ["intake", "framing", "composer"] and calls == [1]
+    state = await state_of(graph)
+    assert state["status"] == "incomplete"
+    assert state["error"] == "composer: spend limit exceeded"
+    package = Path(state["package_path"])
+    assert package.name == "incomplete-run1"
+    assert json.loads((package / "status.json").read_text())["status"] == "incomplete"
+    assert json.loads((package / "decisions.json").read_text()) == []
+    assert (await graph.aget_state(cfg())).next == ()
+
+
+async def test_review_gate_pauses_after_framing_when_enabled(
+    graph_for: Graph, stubs: Stubs
+) -> None:
+    graph = graph_for(SchemaRunner())
+    result = await graph.ainvoke(first_turn(review_gates=["framing"]), cfg())
+    [pause] = result["__interrupt__"]
+    assert pause.value == {"type": "review_gate", "stage": "framing"}
+    assert stubs.design_calls == []
+    ran = await executed(graph, Command(resume="continue"))
+    assert ran[0] == "ideation" and ran[-1] == "composer"
+
+
+async def test_review_gates_pass_through_when_not_enabled(graph_for: Graph, stubs: Stubs) -> None:
+    graph = graph_for(SchemaRunner())
+    seen: list[str] = []
+    async for chunk in graph.astream(first_turn(), cfg(), stream_mode="updates"):
+        seen += list(chunk)
+    gates = [n for n in seen if n.startswith("review_gate_")]
+    assert gates == [f"review_gate_{s}" for s in build.GATED_STAGES]
+    assert "__interrupt__" not in seen
+
+
+async def test_fork_creates_variant_thread_and_keeps_original(
+    graph_for: Graph, stubs: Stubs
+) -> None:
+    graph = graph_for(SchemaRunner(), saver=InMemorySaver())
+    await executed(graph, first_turn())
+    original = await graph.aget_state(cfg())
+    checkpoint = original.config["configurable"]["checkpoint_id"]
+    overrides = {"budget_monthly_usd": 500.0}
+
+    variant = await fork(graph, "t1", checkpoint, {"profile_overrides": overrides})
+
+    forked = await graph.aget_state(cfg(variant))
+    assert variant != "t1" and forked.values["profile_overrides"] == overrides
+    assert forked.values["package_path"] == original.values["package_path"]
+    assert len(forked.values["messages"]) == len(original.values["messages"])
+    after = await graph.aget_state(cfg())
+    assert after.config["configurable"]["checkpoint_id"] == checkpoint
+    assert "profile_overrides" not in after.values
+    with pytest.raises(ValueError, match="no state"):
+        await fork(graph, "nope", checkpoint, {})
+
+
+async def test_a_forked_thread_refines_independently(graph_for: Graph, stubs: Stubs) -> None:
+    question = RefineOutput(kind="question", answer="It is serverless.")
+    graph = graph_for(SchemaRunner({"refine": [question]}))
+    await executed(graph, first_turn())
+    checkpoint = (await graph.aget_state(cfg())).config["configurable"]["checkpoint_id"]
+    variant = await fork(graph, "t1", checkpoint, {})
+    ran = await executed(graph, {"messages": [HumanMessage("why Cloud Run?")]}, variant)
+    assert ran == ["intake", "refine"]
+    assert len((await state_of(graph))["messages"]) == 2

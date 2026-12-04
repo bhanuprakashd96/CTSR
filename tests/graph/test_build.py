@@ -1,0 +1,51 @@
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+from langchain.agents.middleware import SummarizationMiddleware
+from langgraph.store.memory import InMemoryStore
+
+from csa.config import Settings
+from csa.graph import build
+from csa.hooks.audit import AuditMiddleware
+from csa.review.critics import CRITICS
+from csa.runtime.runner import LangChainAgentRunner
+from csa.schemas.profile import OrgProfile
+from tests.conftest import REPO_ROOT
+
+
+class NoTools:
+    @classmethod
+    async def create(cls, *_: Any, **__: Any) -> NoTools:
+        return cls()
+
+
+@pytest.fixture
+def production(monkeypatch: pytest.MonkeyPatch, s: Settings) -> Settings:
+    monkeypatch.chdir(REPO_ROOT)
+    monkeypatch.setenv("GOOGLE_API_KEY", "test-key")
+    monkeypatch.setattr(build, "GroundingTools", NoTools)
+    monkeypatch.setattr(build, "load_settings", lambda: s)
+    return s
+
+
+async def test_production_context_wires_hooks_critics_and_refine_summarisation(
+    production: Settings,
+) -> None:
+    ctx = await build.production_context(production)
+    assert isinstance(ctx.runner, LangChainAgentRunner) and isinstance(ctx.tools, NoTools)
+    assert ctx.critics == list(CRITICS)
+    refine = ctx.runner._middleware_factory("refine")
+    framing = ctx.runner._middleware_factory("framing")
+    assert isinstance(refine[0], AuditMiddleware)
+    assert isinstance(refine[-1], SummarizationMiddleware)
+    assert not any(isinstance(m, SummarizationMiddleware) for m in framing)
+    assert await ctx.library_for(InMemoryStore(), OrgProfile(), "default")
+
+
+async def test_make_graph_compiles_every_node_for_the_platform(production: Settings) -> None:
+    graph = await build.make_graph()
+    nodes = set(graph.get_graph().nodes)
+    assert set(build.NODES) | {f"review_gate_{s}" for s in build.GATED_STAGES} <= nodes
+    assert graph.checkpointer is None and graph.store is None
