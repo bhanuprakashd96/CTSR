@@ -52,6 +52,10 @@ class SkillRegistry:
                 return _read(root / name).path
         raise ConfigError(f"skill {name}: not found in {self._enterprise} or {self._base}")
 
+    def path(self, name: str) -> Path:
+        """Directory of one skill by name (enterprise first)."""
+        return self._resolve(name)
+
     def skills_for(self, role: str) -> list[Path]:
         """Assigned skill directories, then enterprise skills not already included."""
         assigned = self._assignments.get(role, [])
