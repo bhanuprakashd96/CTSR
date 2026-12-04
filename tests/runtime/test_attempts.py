@@ -8,6 +8,7 @@ from langchain.agents.middleware.types import ModelRequest, ModelResponse
 from langchain.agents.structured_output import ToolStrategy
 from langchain_core.messages import HumanMessage
 from langchain_core.tools import tool
+from langchain_google_genai.chat_models import GoogleInvalidRequestError, GoogleRateLimitError
 from pydantic import BaseModel
 
 from csa.config import Settings, load_settings
@@ -121,6 +122,40 @@ async def test_http_status_classification(s: Settings, code: int, retried: bool)
         with pytest.raises(Status):
             await invoke(make_agent(primary, s))
         assert primary.requests == 1
+
+
+async def test_gemini_rate_limit_falls_back(
+    with_fallback: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    primary = ScriptedChatModel(script=[GoogleRateLimitError("Error calling model (429)")])
+    fallback = ScriptedChatModel(script=[FINAL])
+    monkeypatch.setattr(attempts, "init_chat_model", lambda *_, **__: fallback)
+    result = await invoke(make_agent(primary, with_fallback))
+    assert result["structured_response"].answer == "done"
+    assert (primary.requests, fallback.requests) == (1, 1)
+
+
+def _wrapped(cause: BaseException) -> RuntimeError:
+    try:
+        raise RuntimeError("provider wrapper") from cause
+    except RuntimeError as e:
+        return e
+
+
+@pytest.mark.parametrize(
+    "error, transient",
+    [
+        (GoogleRateLimitError("429"), True),
+        (GoogleInvalidRequestError("400"), False),
+        (_wrapped(Status(429)), True),
+        (_wrapped(Status(400)), False),
+        (_wrapped(_wrapped(TimeoutError())), True),
+    ],
+)
+def test_is_transient_honours_is_retryable_and_cause_chain(
+    error: BaseException, transient: bool
+) -> None:
+    assert attempts.is_transient(error) is transient
 
 
 async def test_each_model_request_in_a_tool_loop_has_its_own_budget(s: Settings) -> None:

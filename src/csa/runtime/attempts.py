@@ -45,7 +45,22 @@ def run_config() -> dict[str, Any]:
 
 
 def is_transient(error: BaseException) -> bool:
-    """Timeouts, connection failures, HTTP 429 and 5xx."""
+    """Timeouts, connection failures, HTTP 429 and 5xx, anywhere in the exception's
+    __cause__/__context__ chain (providers wrap SDK errors), or any langchain_core
+    ModelError marked is_retryable."""
+    seen: set[int] = set()
+    current: BaseException | None = error
+    while current is not None and id(current) not in seen:
+        if _is_transient_one(current):
+            return True
+        seen.add(id(current))
+        current = current.__cause__ or current.__context__
+    return False
+
+
+def _is_transient_one(error: BaseException) -> bool:
+    if getattr(error, "is_retryable", False) is True:
+        return True
     if isinstance(error, TimeoutError | ConnectionError | httpx.TransportError):
         return True
     code = (
