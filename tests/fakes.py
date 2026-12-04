@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import zlib
 from collections.abc import Sequence
 from typing import Any
 
+from langchain_core.embeddings import Embeddings
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, AnyMessage, BaseMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
@@ -77,3 +79,19 @@ class ScriptedChatModel(BaseChatModel):
 
 def tool_call(name: str, args: dict[str, Any], call_id: str = "c1") -> AIMessage:
     return AIMessage(content="", tool_calls=[{"name": name, "args": args, "id": call_id}])
+
+
+class FakeEmbeddings(Embeddings):
+    """Bag-of-words hashing embeddings: texts sharing words are close (no numpy needed)."""
+
+    def __init__(self, dims: int = 64) -> None:
+        self.dims = dims
+
+    def embed_query(self, text: str) -> list[float]:
+        vec = [0.0] * self.dims
+        for word in text.lower().split():
+            vec[zlib.crc32(word.encode()) % self.dims] += 1.0
+        return vec
+
+    def embed_documents(self, texts: list[str]) -> list[list[float]]:
+        return [self.embed_query(t) for t in texts]

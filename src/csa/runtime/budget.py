@@ -10,6 +10,7 @@ from typing import Any
 from langgraph.store.base import BaseStore
 
 from csa.config import Settings
+from csa.memory.store import NS
 
 PAGE_SIZE = 500
 
@@ -22,10 +23,6 @@ class BudgetExceeded(Exception):
 class _Totals:
     calls: int = 0
     usd: float = 0.0
-
-
-def _namespace(org_id: str, thread_id: str, run_seq: int | str) -> tuple[str, ...]:
-    return ("budget", org_id, str(thread_id), str(run_seq))
 
 
 class CallBudget:
@@ -58,7 +55,7 @@ class CallBudget:
         calls: int = 1,
     ) -> None:
         """Record a charge; raise BudgetExceeded once a total is past its limit."""
-        ns = _namespace(org_id, thread_id, run_seq)
+        ns = NS.budget(org_id, thread_id, run_seq)
         async with self._lock:
             if ns not in self._totals:
                 records = await self._read(store, ns)
@@ -79,7 +76,7 @@ class CallBudget:
     ) -> dict[str, Any]:
         """Totals and per-role breakdown, summed from the stored records."""
         by_role: dict[str, dict[str, float]] = {}
-        for r in await self._read(store, _namespace(org_id, thread_id, run_seq)):
+        for r in await self._read(store, NS.budget(org_id, thread_id, run_seq)):
             row = by_role.setdefault(r["role"], {"calls": 0, "usd": 0.0})
             row["calls"] += r["calls"]
             row["usd"] += r["usd"]

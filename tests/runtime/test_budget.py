@@ -4,6 +4,7 @@ import pytest
 from langgraph.store.memory import InMemoryStore
 
 from csa.config import Settings, load_settings
+from csa.memory.store import NS
 from csa.runtime.budget import BudgetExceeded, CallBudget
 
 ORG = "default"
@@ -60,9 +61,7 @@ async def test_concurrent_charges_lose_nothing(s: Settings) -> None:
 async def test_summary_sums_more_than_one_page_of_records(s: Settings) -> None:
     store, b = InMemoryStore(), CallBudget(s)
     for i in range(1203):
-        await store.aput(
-            ("budget", ORG, "t", "1"), f"k{i}", {"role": "lead", "usd": 1.0, "calls": 1}
-        )
+        await store.aput(NS.budget(ORG, "t", 1), f"k{i}", {"role": "lead", "usd": 1.0, "calls": 1})
     got = await b.summary(store, ORG, "t", 1)
     assert got["calls"] == 1203 and got["usd"] == 1203.0
     await b.charge(store, ORG, "t", 1, "lead", 1.0)  # cache warm-up also reads every page
