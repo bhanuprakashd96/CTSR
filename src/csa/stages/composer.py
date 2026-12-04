@@ -27,7 +27,10 @@ from csa.memory.versions import (
     save_version,
     version_for_run,
 )
+from csa.program.model import Program
+from csa.program.service import Flag, program_markdown, program_view
 from csa.review.stakeholders import HUMAN_KEY
+from csa.schemas.design import CloudDesign
 from csa.schemas.manifest import RunManifest
 from csa.schemas.profile import OrgProfile
 from csa.stages.cost_review import expected_monthly_usd
@@ -37,6 +40,7 @@ PACKAGES = ("langgraph", "langchain", "deepagents", "pydantic", "diagrams", "pyp
 Status = Literal["draft", "final", "incomplete"]
 TRIGGER_CHARS = 200
 SUMMARY_INDEX = ["summary"]
+PROGRAM_FILE = "program.md"
 
 
 def design_status(state: DesignState) -> Status:
@@ -112,23 +116,48 @@ def _change_summary(first: bool, total: int, changed: list[str]) -> str:
     return f"{len(changed)} decision record(s) changed: {', '.join(changed)}."
 
 
-async def _next_project(ctx: RunContext, state: DesignState) -> str | None:
+def _next_project(program: Program | None, project_id: str) -> str | None:
     """Title of the next planned project of the run's program, if there is one."""
-    program_id = state.get("program_id")
-    if ctx.programs is None or not program_id:
-        return None
-    found = ctx.programs.get(get_store(), program_id)
-    program = await found if inspect.isawaitable(found) else found
     if program is None:
         return None
     return next(
-        (
-            p.title
-            for p in program.projects
-            if p.status == "planned" and p.project_id != state.get("project_id")
-        ),
+        (p.title for p in program.projects if p.status == "planned" and p.project_id != project_id),
         None,
     )
+
+
+async def _update_program(
+    ctx: RunContext, state: DesignState, number: int, status: Status, changed: list[str]
+) -> tuple[Program | None, list[Flag]]:
+    """Records this version on the run's program project, promotes its shared-area decisions,
+    and flags the projects impacted by what changed."""
+    program_id, project_id = state.get("program_id"), state["project_id"]
+    if ctx.programs is None or not program_id:
+        return None, []
+    store = get_store()
+    program = await ctx.programs.get(store, program_id)
+    member = program.project(project_id) if program else None
+    if member is None:
+        return program, []
+    recorded = member.model_copy(
+        update={"status": "designing" if status == "incomplete" else status,
+                "latest_version": number}
+    )  # fmt: skip
+    await ctx.programs.add_project(store, program_id, recorded)
+    shared = set(ctx.settings.program.shared_areas)
+    flags: list[Flag] = []
+    for r in all_records(state):
+        if not r.not_needed and r.layer is not None and r.layer.value in shared:
+            flags += await ctx.programs.promote_shared_decision(store, program_id, r, project_id)
+    if changed:
+        flags += await ctx.programs.mark_impacted(store, program_id, [project_id])
+    return await ctx.programs.get(store, program_id), list(dict.fromkeys(flags))
+
+
+def _impact_lines(program: Program, flags: list[Flag]) -> list[str]:
+    titles = {p.project_id: p.title for p in program.projects}
+    return [f"Program project {titles.get(pid, pid)} ({pid}) is impacted: {reason}."
+            for pid, reason in flags]  # fmt: skip
 
 
 async def _store_summary(state: DesignState, saved: DesignVersion) -> None:
@@ -153,7 +182,11 @@ async def _store_summary(state: DesignState, saved: DesignVersion) -> None:
 
 
 def _chat_summary(
-    state: DesignState, saved: DesignVersion, spend: dict[str, Any], next_project: str | None
+    state: DesignState,
+    saved: DesignVersion,
+    spend: dict[str, Any],
+    next_project: str | None,
+    impact: list[str],
 ) -> str:
     lines = [
         f"Design v{saved.version} is {saved.status}. Package: {saved.package_path}",
@@ -166,7 +199,7 @@ def _chat_summary(
     lines.append(f"This run used {spend['calls']} model calls costing ${spend['usd']:,.4f}.")
     if next_project:
         lines.append(f"Next planned project in the program: {next_project}.")
-    return "\n".join(lines)
+    return "\n".join([*lines, *impact])
 
 
 async def composer_node(state: DesignState, *, ctx: RunContext) -> dict[str, Any]:
@@ -190,7 +223,20 @@ async def composer_node(state: DesignState, *, ctx: RunContext) -> dict[str, Any
         status=status,
         manifest=await build_manifest(ctx, state),
     )
-    write_package({**state, "status": status, "version": draft, "manifest": draft.manifest}, out)
+    program, flags = await _update_program(ctx, state, number, status, changed)
+    packaged: DesignState = {
+        **state,
+        "status": status,
+        "version": draft,
+        "manifest": draft.manifest,
+    }
+    if program is not None:
+        base = state.get("design") or CloudDesign(cloud="gcp", records=[])
+        views = [*base.views, program_view(program, project)]
+        packaged = {**packaged, "design": base.model_copy(update={"views": views})}
+    write_package(packaged, out)
+    if program is not None:
+        (out / PROGRAM_FILE).write_text(program_markdown(program, project, flags), "utf-8")
     notes: list[str] = []
     try:
         export_package(out, ctx.settings)
@@ -199,7 +245,8 @@ async def composer_node(state: DesignState, *, ctx: RunContext) -> dict[str, Any
     saved = await save_version(store, org, project, draft, run_key)
     await _store_summary(state, saved)
     spend = await ctx.budget.summary(store, org, thread, state["run_seq"])
-    text = _chat_summary(state, saved, spend, await _next_project(ctx, state))
+    impact = _impact_lines(program, flags) if program else []
+    text = _chat_summary(state, saved, spend, _next_project(program, project), impact)
     update: dict[str, Any] = {
         "version": saved,
         "package_path": saved.package_path,

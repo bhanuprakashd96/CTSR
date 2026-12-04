@@ -36,7 +36,8 @@ from csa.standards.guardrails import violation_rule
 ARBITER = "arbiter"
 PROMPT = "arbiter"
 MUST_RISK_OWNER = "enterprise_architect"
-CRITIC_OWNERS = {"failure_mode_critic": "sre"}  # the FMEA critic speaks for the SRE sign-off
+# A critic's objections withhold its owner's sign-off.
+CRITIC_OWNERS = {"failure_mode_critic": "sre", "program_consistency_critic": MUST_RISK_OWNER}
 NO_RULING = "The arbiter gave no ruling; the objection stands."
 NO_REBUTTAL = "The arbiter gave no rebuttal; the objection stands until you decide on it."
 NOTHING_REVISED = "nothing was revised for this objection."

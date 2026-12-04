@@ -12,6 +12,8 @@ from langgraph.store.memory import InMemoryStore
 from csa.context import RunContext
 from csa.memory.store import NS
 from csa.memory.versions import list_versions, read_decisions
+from csa.program.model import ProgramProject
+from csa.program.service import ProgramService
 from csa.schemas.design import AcceptedRisk, ExceptionApproval
 from csa.stages.composer import design_status
 from tests.deliverables.conftest import (
@@ -140,22 +142,15 @@ async def test_chat_summary_shows_the_run_spend_and_call_count(
 
 
 async def test_chat_summary_names_the_next_planned_program_project(
-    make_composer_ctx: Callable[..., RunContext], run_composer: Run
+    make_composer_ctx: Callable[..., RunContext], run_composer: Run, store: InMemoryStore
 ) -> None:
-    class Project:
-        def __init__(self, pid: str, title: str, status: str) -> None:
-            self.project_id, self.title, self.status = pid, title, status
-
-    class Programs:
-        async def get(self, _store: Any, program_id: str) -> Any:
-            assert program_id == "prog-1"
-            projects = [
-                Project(PROJECT, "Current", "designing"),
-                Project("p2", "Data platform", "planned"),
-            ]
-            return type("Program", (), {"projects": projects})()
-
-    ctx = make_composer_ctx(programs=Programs())
+    programs = ProgramService(ORG)
+    projects = [
+        ProgramProject(project_id=PROJECT, title="Current", scope="c", status="designing"),
+        ProgramProject(project_id="p2", title="Data platform", scope="d"),
+    ]
+    await programs.create(store, "platform", projects, program_id="prog-1")
+    ctx = make_composer_ctx(programs=programs)
 
     with_program = await run_composer(ctx, make_state(program_id="prog-1"))
     without = await run_composer(ctx, make_state(run_seq=2))

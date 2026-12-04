@@ -32,6 +32,7 @@ from csa.grounding.source_map import load_source_maps
 from csa.grounding.tools import GroundingTools
 from csa.hooks.stack import middleware_for
 from csa.memory.versions import DECISIONS_FILE
+from csa.program.service import ProgramService
 from csa.prompts import PromptRegistry
 from csa.review.board import review_board_node
 from csa.review.critics import CRITICS
@@ -257,6 +258,7 @@ async def production_context(settings: Settings) -> RunContext:
         prompts=PromptRegistry(),
         source_maps=source_maps,
         critics=list(CRITICS),
+        programs=ProgramService(settings.org_id),
     )
 
 

@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any
 
@@ -11,6 +10,8 @@ from langgraph.types import Command
 
 from csa.graph.state import ConstraintDelta
 from csa.memory.versions import list_versions
+from csa.program.model import ProgramProject
+from csa.program.service import ProgramService
 from csa.schemas.design import AcceptedRisk, ExceptionApproval
 from csa.schemas.manifest import Objection
 from csa.stages.refine import FORK_HINT, RefineOutput, refine_middleware
@@ -255,21 +256,13 @@ async def test_continue_after_buy_without_a_build_approach_reruns_ideation(
     assert ran[:3] == ["intake", "refine", "ideation"] and ran[-1] == "composer"
 
 
-@dataclass
-class Project:
-    project_id: str
-    title: str
-    status: str
-
-
-@dataclass
-class Program:
-    projects: list[Project]
-
-
-class Programs:
-    async def get(self, store: Any, program_id: str) -> Program:
-        return Program([Project("p-next", "Analytics workstream", "planned")])
+async def program_with_next(store: InMemoryStore) -> ProgramService:
+    svc = ProgramService("default")
+    nxt = ProgramProject(
+        project_id="p-next", title="Analytics workstream", scope="Analytics workstream"
+    )
+    await svc.create(store, "platform", [nxt], program_id="prog-1")
+    return svc
 
 
 def kind_script(kind: str) -> list[Any]:
@@ -294,12 +287,16 @@ def kind_script(kind: str) -> list[Any]:
     ],
 )
 async def test_every_rerun_kind_takes_common_reset_path_and_increments_run_seq(
-    graph_for: Graph, stubs: Stubs, kind: str
+    graph_for: Graph, stubs: Stubs, store: InMemoryStore, kind: str
 ) -> None:
     stale = evidence(RUN_PAGE, "price", retrieved_at=NOW - timedelta(days=30))
     stubs.design_records = lambda: [run_record(evidence=[stale]), sql_record()]
     tools = FakeTools()
-    graph = graph_for(SchemaRunner({"refine": kind_script(kind)}), tools=tools, programs=Programs())
+    graph = graph_for(
+        SchemaRunner({"refine": kind_script(kind)}),
+        tools=tools,
+        programs=await program_with_next(store),
+    )
     await executed(graph, first_turn(program_id="prog-1"))
     first = await state_of(graph)
     imported = Objection(id="doc:1", raised_by="cfo", text="too costly", evidence=[], is_human=True)

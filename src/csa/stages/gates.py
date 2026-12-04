@@ -7,11 +7,13 @@ from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from typing import Any, Literal, TypeVar
 
+from langgraph.config import get_store
 from langgraph.types import Command, interrupt
 from pydantic import ValidationError, field_validator, model_validator
 
 from csa.context import RunContext
 from csa.graph.state import DesignState, effective_profile
+from csa.program.service import projects_from_proposal
 from csa.schemas.base import Frozen
 from csa.schemas.design import AcceptedRisk, ExceptionApproval
 from csa.stages.cost_review import cost_driving_areas, expected_monthly_usd
@@ -126,7 +128,33 @@ async def decomposition_gate_node(state: DesignState, *, ctx: RunContext) -> Com
             "interfaces": scope.interfaces,
         }
     goto = "compliance_gate" if state.get("compliance_block") else "register_requirements"
-    return Command(update={"approved_decomposition": approved}, goto=goto)
+    update = {"approved_decomposition": approved, **await _start_program(state, ctx, approved)}
+    return Command(update=update, goto=goto)
+
+
+async def _start_program(
+    state: DesignState, ctx: RunContext, approved: dict[str, Any]
+) -> dict[str, Any]:
+    """An approved split becomes a program whose first project (in dependency order) is this
+    run's project; the run continues with it. The program id derives from the project id, so a
+    re-executed gate reuses the program."""
+    if ctx.programs is None or not approved["projects"]:
+        return {}
+    store, project_id = get_store(), state["project_id"]
+    program_id = f"program-{project_id}"
+    program = await ctx.programs.get(store, program_id)
+    if program is None:
+        projects, links = projects_from_proposal(
+            approved["projects"], approved["interfaces"], project_id
+        )
+        goal = state["brief"].goal if state.get("brief") else state["requirement"]
+        program = await ctx.programs.create(store, goal, projects, links, program_id=program_id)
+    first = program.projects[0]
+    note = (
+        f"program {program.id}: designing {first.title} first, "
+        f"of {len(program.projects)} projects in dependency order"
+    )
+    return {"program_id": program.id, "stage_notes": [note]}
 
 
 def _exception_updates(

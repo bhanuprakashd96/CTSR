@@ -26,6 +26,8 @@ from csa.memory.documents import DocumentRejected, import_document
 from csa.memory.retention import purge_document, purge_expired
 from csa.memory.store import NS, make_checkpointer, make_store
 from csa.memory.versions import list_versions
+from csa.program.model import ProgramProject
+from csa.program.service import ProgramService
 from csa.prompts import PromptRegistry
 from csa.schemas.profile import load_profile
 from csa.stages.intake import PROFILE_KEY
@@ -165,6 +167,88 @@ async def _fork(args: argparse.Namespace, settings: Settings) -> int:
     return 0
 
 
+async def _program_create(args: argparse.Namespace, settings: Settings) -> int:
+    program = await ProgramService(settings.org_id).create(
+        make_store(settings), args.goal, program_id=args.id
+    )
+    print(program.id)
+    return 0
+
+
+async def _program_show(args: argparse.Namespace, settings: Settings) -> int:
+    program = await ProgramService(settings.org_id).get(make_store(settings), args.program)
+    if program is None:
+        print(f"no program {args.program}")
+        return 1
+    print(f"Program {program.id}: {program.goal}")
+    for p in program.projects:
+        version = f" v{p.latest_version}" if p.latest_version else ""
+        after = f" (depends on {', '.join(p.depends_on)})" if p.depends_on else ""
+        print(f"  {p.project_id} {p.title}: {p.status}{version}{after}")
+    for d in program.shared_decisions:
+        print(f"  shared {d.id}: {d.record.chosen} (owner {d.owner_project_id})")
+    for i in program.interfaces:
+        print(f"  interface {i.id}: {i.provider_project_id} -> {i.consumer_project_id}: "
+              f"{i.description}")  # fmt: skip
+    return 0
+
+
+async def _program_add_project(args: argparse.Namespace, settings: Settings) -> int:
+    project = ProgramProject(
+        project_id=args.project_id or str(uuid.uuid4()),
+        title=args.title,
+        scope=args.scope or args.title,
+        depends_on=args.depends_on,
+    )
+    try:
+        await ProgramService(settings.org_id).add_project(
+            make_store(settings), args.program, project
+        )
+    except KeyError as err:
+        print(err.args[0])
+        return 1
+    print(project.project_id)
+    return 0
+
+
+async def _program_remove_project(args: argparse.Namespace, settings: Settings) -> int:
+    try:
+        flags = await ProgramService(settings.org_id).remove_project(
+            make_store(settings), args.program, args.project
+        )
+    except KeyError as err:
+        print(err.args[0])
+        return 1
+    print(f"removed {args.project}")
+    for project_id, reason in flags:
+        print(f"impacted {project_id}: {reason}")
+    return 0
+
+
+def _program_parser(groups: Any) -> None:
+    program = groups.add_parser("program", help="programs of related projects").add_subparsers(
+        dest="command", required=True
+    )
+    create = program.add_parser("create", help="create an empty program")
+    create.add_argument("--goal", required=True)
+    create.add_argument("--id", help="program id (default: generated)")
+    create.set_defaults(run=_program_create)
+    show = program.add_parser("show", help="projects, shared decisions and interfaces")
+    show.add_argument("--program", required=True)
+    show.set_defaults(run=_program_show)
+    add = program.add_parser("add-project", help="add or replace a project of the program")
+    add.add_argument("--program", required=True)
+    add.add_argument("--title", required=True)
+    add.add_argument("--scope")
+    add.add_argument("--project-id")
+    add.add_argument("--depends-on", action="append", default=[], metavar="PROJECT_ID")
+    add.set_defaults(run=_program_add_project)
+    remove = program.add_parser("remove-project", help="remove a project and flag its consumers")
+    remove.add_argument("--program", required=True)
+    remove.add_argument("--project", required=True)
+    remove.set_defaults(run=_program_remove_project)
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="csa")
     groups = parser.add_subparsers(dest="group", required=True)
@@ -206,6 +290,8 @@ def _parser() -> argparse.ArgumentParser:
     branch.add_argument("--checkpoint", required=True)
     branch.add_argument("--set", action="append", default=[], metavar="KEY=VALUE")
     branch.set_defaults(run=_fork)
+
+    _program_parser(groups)
     return parser
 
 

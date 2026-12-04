@@ -242,7 +242,8 @@ async def gcp_design_node(state: DesignState, *, ctx: RunContext) -> Command[str
     areas = _areas(state.get("rerun_areas"))
     previous = state.get("design")
     exceptions = state.get("exceptions") or []
-    shared = ctx.shared_decisions_for(state, ctx)
+    found = ctx.shared_decisions_for(state, ctx)
+    shared = await found if inspect.isawaitable(found) else found
     agent = ctx.design_agent_factory(ctx, areas, profile=profile, library=library, shared=shared)
     seed = {**agent_skill_files(ctx, areas), **(seed_files(previous) if previous else {})}
     task = HumanMessage(_task_message(state, areas, previous is not None))

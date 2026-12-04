@@ -5,6 +5,7 @@ from langchain.agents.middleware import AgentMiddleware
 
 from csa.config import Settings
 from csa.context import RunContext, build_context
+from csa.program.service import shared_decisions_for
 from csa.runtime.budget import CallBudget
 from csa.runtime.runner import LangChainAgentRunner
 from tests.fakes import FakeAgentRunner
@@ -26,7 +27,7 @@ def make(s: Settings) -> RunContext:
 
 def test_defaults_and_immutability(s: Settings) -> None:
     ctx = make(s)
-    assert ctx.shared_decisions_for("store", "project") == []
+    assert ctx.shared_decisions_for is shared_decisions_for
     assert ctx.programs is None and ctx.critics == []
     assert make(s).critics is not ctx.critics
     with pytest.raises(dataclasses.FrozenInstanceError):

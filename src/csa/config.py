@@ -126,6 +126,10 @@ class Planning(_Frozen):
     tco_years: int
 
 
+class ProgramConfig(_Frozen):
+    shared_areas: tuple[str, ...]
+
+
 class Cost(_Frozen):
     tiers: tuple[str, ...]
 
@@ -168,6 +172,7 @@ class Settings(_Frozen):
     retention: Retention
     refinement: Refinement
     planning: Planning
+    program: ProgramConfig
     cost: Cost
     export: Export
     output_dir: str

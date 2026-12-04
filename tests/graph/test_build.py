@@ -9,6 +9,7 @@ from langgraph.store.memory import InMemoryStore
 from csa.config import Settings
 from csa.graph import build
 from csa.hooks.audit import AuditMiddleware
+from csa.program.service import ProgramService
 from csa.review.critics import CRITICS
 from csa.runtime.runner import LangChainAgentRunner
 from csa.schemas.profile import OrgProfile
@@ -36,6 +37,7 @@ async def test_production_context_wires_hooks_critics_and_refine_summarisation(
     ctx = await build.production_context(production)
     assert isinstance(ctx.runner, LangChainAgentRunner) and isinstance(ctx.tools, NoTools)
     assert ctx.critics == list(CRITICS)
+    assert isinstance(ctx.programs, ProgramService) and ctx.programs.org_id == production.org_id
     refine = ctx.runner._middleware_factory("refine")
     framing = ctx.runner._middleware_factory("framing")
     assert isinstance(refine[0], AuditMiddleware)

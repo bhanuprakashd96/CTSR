@@ -129,6 +129,13 @@ refinement:
 planning:
   tco_years: 3
 
+program:
+  # Coverage areas whose decisions a program's projects share: a member project's choice here
+  # becomes the program's shared decision, which the other projects follow or deviate from.
+  shared_areas: [resource_hierarchy, org_policies, environments, networking, authentication,
+                 authorization, analytical_db, data_catalog_lineage, audit_logging, ci_cd,
+                 monitoring, observability, alerting]
+
 cost:
   tiers: [low, expected, peak]
 

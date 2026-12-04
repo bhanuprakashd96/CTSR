@@ -10,12 +10,9 @@ from typing import Any
 from langchain.agents.middleware import AgentMiddleware
 
 from csa.config import Settings
+from csa.program.service import shared_decisions_for
 from csa.runtime.budget import CallBudget
 from csa.runtime.runner import AgentRunner, LangChainAgentRunner
-
-
-def _no_shared_decisions(*_args: Any, **_kwargs: Any) -> list[Any]:
-    return []
 
 
 @dataclass(frozen=True)
@@ -30,7 +27,7 @@ class RunContext:
     prompts: Any
     source_maps: Any
     critics: list[Callable[..., Any]] = field(default_factory=list)
-    shared_decisions_for: Callable[..., Any] = _no_shared_decisions
+    shared_decisions_for: Callable[..., Any] = shared_decisions_for
     programs: Any | None = None
 
 

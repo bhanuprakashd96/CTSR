@@ -15,6 +15,7 @@ from csa.context import RunContext
 from csa.graph.state import DesignState, effective_profile
 from csa.grounding.checks import evidence_defects, model_surface_defects
 from csa.grounding.source_map import SourceMap
+from csa.program.model import Interface, Program, SharedDecision
 from csa.requirements.trace import TraceIndex
 from csa.schemas.decision import CoverageArea, DecisionRecord, Evidence
 from csa.schemas.design import CloudDesign
@@ -353,6 +354,85 @@ async def right_sizing_critic(state: DesignState, ctx: RunContext) -> list[Objec
     return [make_objection("right_sizing_critic", d, target=d.split(":", 1)[0]) for d in out]
 
 
+def _same(a: str, b: str) -> bool:
+    return a.strip().casefold() == b.strip().casefold()
+
+
+def _shared_defects(design: CloudDesign, shared: SharedDecision) -> list[tuple[str, str, Severity]]:
+    """(record id, text, severity) for each record that contradicts `shared`."""
+    mine = [r for r in _active(design) if shared.record.layer and r.layer == shared.record.layer]
+    if any(_same(r.chosen, shared.record.chosen) for r in mine):
+        return []
+    out: list[tuple[str, str, Severity]] = []
+    for r in mine:
+        head = (
+            f"{shared.control_id}: {r.id} chooses {r.chosen!r} but the program shared decision is "
+            f"{shared.record.chosen!r}"
+        )
+        deviated = any(d.control_id == shared.control_id for d in r.controls_deviated)
+        tail = (
+            "the recorded deviation needs enterprise architect sign-off"
+            if deviated
+            else f"align with it or record a deviation (controls_deviated `{shared.control_id}`) "
+            "for enterprise architect sign-off"
+        )
+        out.append((r.id, f"{head}; {tail}", "should" if deviated else "must"))
+    return out
+
+
+def _has_edge(design: CloudDesign, link: Interface, other: str, title: str) -> bool:
+    wanted = {other.casefold(), title.casefold()}
+    for view in design.views:
+        names = {n.id: {n.id.casefold(), n.label.casefold()} for n in view.nodes}
+        for e in view.edges:
+            ends = names.get(e.src, set()) | names.get(e.dst, set())
+            if link.id in e.label or any(w in end for w in wanted for end in ends):
+                return True
+    return False
+
+
+def _interface_defects(design: CloudDesign, program: Program, project_id: str) -> list[str]:
+    out: list[str] = []
+    for link in program.interfaces:
+        ends = (link.provider_project_id, link.consumer_project_id)
+        if project_id not in ends:
+            continue
+        other = ends[1] if ends[0] == project_id else ends[0]
+        found = program.project(other)
+        title = found.title if found else other
+        if not _has_edge(design, link, other, title):
+            out.append(
+                f"interface {link.id}: no diagram edge to or from project {title} "
+                f"({link.description})"
+            )
+    return out
+
+
+async def program_consistency_critic(state: DesignState, ctx: RunContext) -> list[Objection]:
+    """For a program member: every contradicted shared decision carries a deviation record
+    (which needs enterprise architect sign-off), and every interface the project provides or
+    consumes is drawn as a diagram edge. Does not apply to a standalone project."""
+    program_id = state.get("program_id")
+    if ctx.programs is None or not program_id:
+        return []
+    program: Program | None = await ctx.programs.get(get_store(), program_id)
+    if program is None:
+        return []
+    design, project_id = state["design"], state["project_id"]
+    approved = {e.rule for e in state.get("exceptions") or []}
+    out = [
+        make_objection("program_consistency_critic", text, record_id=rid, severity=sev)
+        for shared in program.shared_decisions
+        if shared.owner_project_id != project_id and shared.control_id not in approved
+        for rid, text, sev in _shared_defects(design, shared)
+    ]
+    out += [
+        make_objection("program_consistency_critic", d, target=d.split(":", 1)[0])
+        for d in _interface_defects(design, program, project_id)
+    ]
+    return out
+
+
 CRITICS: tuple[Critic, ...] = (
     coverage_critic,
     grounding_critic,
@@ -364,4 +444,5 @@ CRITICS: tuple[Critic, ...] = (
     traceability_critic,
     standards_critic,
     right_sizing_critic,
+    program_consistency_critic,
 )

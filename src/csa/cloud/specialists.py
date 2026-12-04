@@ -16,6 +16,7 @@ from csa.context import RunContext
 from csa.grounding.evidence import all_vendor_hosts, load_vendors
 from csa.grounding.source_map import SourceMap
 from csa.hooks.stack import middleware_for
+from csa.program.model import SharedDecision
 from csa.runtime.attempts import AttemptBudgetMiddleware, build_model
 from csa.schemas.decision import COVERAGE_GROUPS, CoverageArea
 from csa.schemas.profile import OrgProfile
@@ -96,12 +97,24 @@ def profile_section(profile: OrgProfile) -> str:
     return f"## Organisation profile (effective)\n{body}"
 
 
+def _shared_line(shared: Any) -> str:
+    if isinstance(shared, SharedDecision):
+        r = shared.record
+        area = r.layer.value if r.layer else r.id
+        return (
+            f"{area}: {r.chosen} (owned by project {shared.owner_project_id}; to deviate, the "
+            f"record lists controls_deviated `{shared.control_id}` with the reason)"
+        )
+    return shared.model_dump_json() if hasattr(shared, "model_dump_json") else str(shared)
+
+
 def shared_section(shared: Sequence[Any]) -> str:
     if not shared:
         return ""
-    rows = [s.model_dump_json() if hasattr(s, "model_dump_json") else str(s) for s in shared]
-    return "## Program shared decisions (stay consistent with these)\n" + "\n".join(
-        f"- {r}" for r in rows
+    return (
+        "## Program shared decisions (stay consistent with these)\n"
+        "A deviation needs a decision record arguing why, and the enterprise architect must "
+        "sign it off.\n" + "\n".join(f"- {_shared_line(s)}" for s in shared)
     )
 
 
