@@ -184,7 +184,12 @@ def test_missing_graphviz_note_reaches_the_design_notes(
     assert "```mermaid" in (out / "design.md").read_text()
 
 
-def test_a_view_with_a_dangling_edge_still_yields_a_package(tmp_path: Path) -> None:
+@pytest.mark.parametrize("dot", [True, False], ids=["with-graphviz", "without-graphviz"])
+def test_a_view_with_a_dangling_edge_still_yields_a_package(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, dot: bool
+) -> None:
+    if not dot:
+        monkeypatch.setattr(shutil, "which", lambda _name: None)
     design = make_design()
     ghost = DiagramEdge(src="user", dst="ghost", label="x")
     broken = [

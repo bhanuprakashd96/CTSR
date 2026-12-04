@@ -613,11 +613,10 @@ def _drop_dangling_edges(
 
 
 def _write_diagrams(views: Sequence[DiagramView], out: Path) -> tuple[frozenset[str], list[str]]:
-    """Mermaid and draw.io sources plus the renders; returns the stems that have a PNG and
-    the notes the renderer left."""
+    """Mermaid and draw.io sources plus the renders for views already cleaned of dangling
+    edges; returns the stems that have a PNG and the notes the renderer left."""
     folder = out / DIAGRAMS_DIR
     folder.mkdir(parents=True, exist_ok=True)
-    views, dropped = _drop_dangling_edges(views)
     for view in views:
         (folder / f"{view_stem(view.id)}.mmd").write_text(to_mermaid(view), encoding="utf-8")
     if views:
@@ -631,7 +630,7 @@ def _write_diagrams(views: Sequence[DiagramView], out: Path) -> tuple[frozenset[
         for line in p.read_text(encoding="utf-8").splitlines()
         if line.strip()
     ]
-    return stems, [*dropped, *notes]
+    return stems, notes
 
 
 def write_package(state: DesignState, out_dir: str | Path) -> Path:
@@ -642,7 +641,10 @@ def write_package(state: DesignState, out_dir: str | Path) -> Path:
     out.mkdir(parents=True, exist_ok=True)
     design = state.get("design") or CloudDesign(cloud="gcp", records=[])
     manifest: RunManifest = state["manifest"]
-    rendered, notes = _write_diagrams(design.views, out)
+    views, dropped = _drop_dangling_edges(design.views)
+    design = design.model_copy(update={"views": views})
+    rendered, render_notes = _write_diagrams(views, out)
+    notes = [*dropped, *render_notes]
     doc = _Doc(state, design, manifest, rendered)
     files = {
         "design.md": _design_md(doc, notes),
