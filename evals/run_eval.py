@@ -1,0 +1,386 @@
+"""Runs the golden set through the design graph and scores the designs (spec section 15).
+
+External review is off, so a run never waits for a human. The scores go to `evals/report.md` and
+`evals/report.json`; the exit code is non-zero when a score falls more than the tolerance below
+`evals/baseline.json`. Run live with `CSA_LIVE=1`:
+
+    uv run python -m evals.run_eval [--write-baseline]
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import inspect
+import json
+import os
+import statistics
+import sys
+import uuid
+from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from langchain_core.messages import HumanMessage
+from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.types import Command
+
+from csa.config import load_settings, load_thresholds
+from csa.context import RunContext
+from csa.graph.build import build_graph, production_context
+from csa.graph.state import effective_profile
+from csa.grounding.gcp_models import PublisherModel
+from csa.grounding.source_map import SourceMap
+from csa.memory.store import NS, make_store
+from csa.requirements.model import Requirement
+from csa.requirements.registry import RequirementRegistry
+from csa.schemas.design import AcceptedRisk, CloudDesign, ExceptionApproval
+from csa.schemas.profile import OrgProfile
+from csa.stages.cost_review import expected_monthly_usd
+from csa.stages.intake import PROFILE_KEY
+from csa.standards.conformance import ControlAssessment
+from csa.standards.model import StandardsPack
+from evals import checks
+from evals.build_golden import GoldenCase, load_golden
+
+EVALS_DIR = Path(__file__).parent
+DEFAULT_GOLDEN = EVALS_DIR / "golden.json"
+DEFAULT_BASELINE = EVALS_DIR / "baseline.json"
+MAX_PAUSES = 10
+ANSWER_QUESTIONS = 3
+DEFECTS_SHOWN = 5
+EXIT_REGRESSION = 1
+EXIT_NO_GOLDEN = 2
+PROFILE_METRIC = "profile_violations_flagged"
+DESIGN_METRIC = "design_produced"
+CASE_METRICS = (
+    "coverage",
+    "alternatives",
+    "sources",
+    "models_exist",
+    "model_surfaces",
+    "right_sizing",
+    "fmea",
+    "diagrams",
+    "traceability",
+    "conformance",
+    "fmea_recall",
+    "answer_consistency",
+)
+AUTO_ANSWERS: dict[str, Any] = {
+    "missing_facts": "No further detail is available: assume sensible defaults and record each "
+    "as an assumption.",
+    "decomposition_proposal": {"decision": "approve"},
+    "budget_infeasible": {"action": "accept_overrun"},
+    "compliance_conflict": {"decision": "stop"},
+}
+
+
+class UnresolvedPause(Exception):
+    """The graph paused for input the harness has no automatic answer for."""
+
+
+@dataclass(frozen=True)
+class CaseOutcome:
+    """What one graph run produced, with the context the checks need."""
+
+    design: CloudDesign | None
+    source_map: SourceMap
+    profile: OrgProfile = field(default_factory=OrgProfile)
+    requirements: Sequence[Requirement] = ()
+    complexity: str | None = None
+    right_sizing_limits: dict[str, Any] | None = None
+    expected_monthly_usd: float | None = None
+    library: Sequence[StandardsPack] = ()
+    assessments: Sequence[ControlAssessment] = ()
+    exceptions: Sequence[ExceptionApproval] = ()
+    accepted_risks: Sequence[AcceptedRisk] = ()
+    model_catalog: Sequence[PublisherModel] | None = None
+    answer_consistency: float | None = None
+    error: str | None = None
+
+
+@dataclass(frozen=True)
+class CaseScore:
+    reference_url: str
+    scores: dict[str, float]
+    defects: dict[str, list[str]]
+
+
+@dataclass(frozen=True)
+class EvalResult:
+    scores: dict[str, float]
+    cases: list[CaseScore]
+
+
+CaseRunner = Callable[[GoldenCase, OrgProfile | None], Awaitable[CaseOutcome]]
+RunnerFactory = Callable[[], Awaitable[tuple[CaseRunner, float]]]
+
+
+def _structural_defects(o: CaseOutcome, design: CloudDesign) -> dict[str, list[str]]:
+    return {
+        "coverage": checks.check_coverage(design),
+        "alternatives": checks.check_alternatives(design),
+        "sources": checks.check_sources(design),
+        "models_exist": checks.check_models_exist(design, o.model_catalog),
+        "model_surfaces": checks.check_model_surfaces(design, o.source_map),
+        "right_sizing": checks.check_right_sizing(
+            design, o.complexity, o.right_sizing_limits, o.expected_monthly_usd
+        ),
+        "fmea": checks.check_fmea(design),
+        "diagrams": checks.check_diagrams(design),
+        "traceability": checks.check_traceability(design, o.requirements),
+        "conformance": checks.check_conformance(design, o.library, o.assessments, o.exceptions),
+    }
+
+
+def score_case(case: GoldenCase, outcome: CaseOutcome) -> CaseScore:
+    """Score one outcome: 1.0 or 0.0 per structural check, a ratio for FMEA recall and answer
+    consistency. A run that produced no design scores 0.0 on every check, so it drags every
+    averaged metric (and `design_produced`) down instead of vanishing from them."""
+    design = outcome.design
+    if design is None:
+        reason = outcome.error or "no design was produced"
+        zeros = {name: 0.0 for name in (DESIGN_METRIC, *CASE_METRICS)}
+        return CaseScore(case.reference_url, zeros, {DESIGN_METRIC: [reason]})
+    defects = _structural_defects(outcome, design)
+    scores = {DESIGN_METRIC: 1.0}
+    scores |= {name: 0.0 if found else 1.0 for name, found in defects.items()}
+    scores["fmea_recall"] = checks.fmea_recall(design, case.reference_failure_modes)
+    if outcome.answer_consistency is not None:
+        scores["answer_consistency"] = outcome.answer_consistency
+    return CaseScore(case.reference_url, scores, defects)
+
+
+def conflict_profile(case: GoldenCase) -> OrgProfile | None:
+    """A profile that bans the first service the reference design uses; None without one."""
+    return (
+        OrgProfile(banned_services=case.reference_services[:1]) if case.reference_services else None
+    )
+
+
+def _profile_flagged(outcome: CaseOutcome) -> float:
+    if outcome.design is None:
+        return 0.0
+    flagged = checks.check_profile_violations_flagged(
+        outcome.design,
+        outcome.profile,
+        library=outcome.library,
+        accepted_risks=outcome.accepted_risks,
+    )
+    return 1.0 if flagged else 0.0
+
+
+def _aggregate(
+    case_scores: Sequence[CaseScore], profile_scores: Sequence[float]
+) -> dict[str, float]:
+    by_metric: dict[str, list[float]] = {}
+    for c in case_scores:
+        for name, value in c.scores.items():
+            by_metric.setdefault(name, []).append(value)
+    if profile_scores:
+        by_metric[PROFILE_METRIC] = list(profile_scores)
+    return {name: round(statistics.fmean(v), 4) for name, v in sorted(by_metric.items())}
+
+
+async def evaluate(cases: Sequence[GoldenCase], runner: CaseRunner) -> EvalResult:
+    """Run every case, then once more with a deliberately conflicting profile for the first case
+    that names a reference service."""
+    scored = [score_case(case, await runner(case, None)) for case in cases]
+    profile_scores: list[float] = []
+    for case in cases:
+        if (profile := conflict_profile(case)) is not None:
+            profile_scores.append(_profile_flagged(await runner(case, profile)))
+            break
+    return EvalResult(_aggregate(scored, profile_scores), scored)
+
+
+def find_regressions(
+    scores: dict[str, float], baseline: dict[str, float], tolerance: float
+) -> list[str]:
+    """Metrics that fell more than `tolerance` below the baseline, or are no longer reported."""
+    out: list[str] = []
+    for name, base in sorted(baseline.items()):
+        if name not in scores:
+            out.append(f"{name}: not reported (baseline {base:.3f})")
+        elif scores[name] < base - tolerance:
+            out.append(f"{name}: {scores[name]:.3f} is below baseline {base:.3f} - {tolerance}")
+    return out
+
+
+def render_report(
+    result: EvalResult, baseline: dict[str, float], tolerance: float, regressions: list[str]
+) -> str:
+    lines = ["# Evaluation report", "", f"Tolerance: {tolerance}", ""]
+    lines += ["| metric | baseline | score |", "|---|---|---|"]
+    for name, value in result.scores.items():
+        base = f"{baseline[name]:.3f}" if name in baseline else "-"
+        lines.append(f"| {name} | {base} | {value:.3f} |")
+    lines += ["", "## Regressions", ""]
+    lines += [f"- {r}" for r in regressions] or ["None."]
+    lines += ["", "## Defects by case", ""]
+    for c in result.cases:
+        found = {name: d for name, d in c.defects.items() if d}
+        if not found:
+            continue
+        lines.append(f"### {c.reference_url}")
+        for name, defects in found.items():
+            lines += [f"- {name}: {d}" for d in defects[:DEFECTS_SHOWN]]
+            if len(defects) > DEFECTS_SHOWN:
+                lines.append(f"- {name}: ... and {len(defects) - DEFECTS_SHOWN} more")
+        lines.append("")
+    return "\n".join(lines) + "\n"
+
+
+def write_outputs(result: EvalResult, report: str, out_dir: Path) -> None:
+    (out_dir / "report.md").write_text(report, encoding="utf-8")
+    payload = {
+        "scores": result.scores,
+        "cases": [
+            {"reference_url": c.reference_url, "scores": c.scores, "defects": c.defects}
+            for c in result.cases
+        ],
+    }
+    (out_dir / "report.json").write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+
+
+def _load_baseline(path: Path) -> dict[str, float]:
+    if not path.is_file():
+        return {}
+    return {k: float(v) for k, v in json.loads(path.read_text(encoding="utf-8"))["scores"].items()}
+
+
+def why_not_questions(design: CloudDesign, limit: int = ANSWER_QUESTIONS) -> list[str]:
+    """ "Why not X?" for the first rejected alternative of the first `limit` decisions."""
+    decided = [r for r in design.records if not r.not_needed and r.alternatives]
+    return [f"Why not {r.alternatives[0].name} for {r.chosen}?" for r in decided[:limit]]
+
+
+async def _answer_pauses(graph: Any, config: dict[str, Any], result: dict[str, Any]) -> None:
+    for _ in range(MAX_PAUSES):
+        pauses = result.get("__interrupt__")
+        if not pauses:
+            return
+        kind = pauses[0].value.get("type")
+        if kind not in AUTO_ANSWERS:
+            raise UnresolvedPause(f"the graph paused for {kind!r}, which has no automatic answer")
+        result = await graph.ainvoke(Command(resume=AUTO_ANSWERS[kind]), config)
+    raise UnresolvedPause(f"the graph still paused after {MAX_PAUSES} automatic answers")
+
+
+async def run_case_live(
+    ctx: RunContext, case: GoldenCase, profile: OrgProfile | None
+) -> CaseOutcome:
+    """Run one case through the real graph on in-process stores (so a conflicting profile never
+    outlives its run), then collect what the checks need."""
+    settings = ctx.settings
+    local = settings.model_copy(
+        update={"secrets": settings.secrets.model_copy(update={"postgres_uri": None})}
+    )
+    store = make_store(local)
+    if profile is not None:
+        await store.aput(NS.profile(settings.org_id), PROFILE_KEY, profile.model_dump(mode="json"))
+    graph = build_graph(ctx, checkpointer=InMemorySaver(), store=store)
+    config = {"configurable": {"thread_id": f"eval-{uuid.uuid4().hex[:8]}", "user_id": "eval"}}
+    first = {"messages": [HumanMessage(case.requirement)], "external_review": False}
+    try:
+        await _answer_pauses(graph, config, await graph.ainvoke(first, config))
+    except UnresolvedPause as err:
+        return CaseOutcome(design=None, source_map=ctx.source_maps["gcp"], error=str(err))
+    state = (await graph.aget_state(config)).values
+    design: CloudDesign | None = state.get("design")
+    if design is None:
+        error = state.get("error") or "no design was produced"
+        return CaseOutcome(design=None, source_map=ctx.source_maps["gcp"], error=str(error))
+    return await _collect(ctx, graph, config, store, state, design, profile)
+
+
+async def _library(ctx: RunContext, store: Any, profile: OrgProfile) -> list[StandardsPack]:
+    loaded = ctx.library_for(store, profile, ctx.settings.org_id)
+    return list(await loaded if inspect.isawaitable(loaded) else loaded)
+
+
+async def _collect(
+    ctx: RunContext,
+    graph: Any,
+    config: dict[str, Any],
+    store: Any,
+    state: dict[str, Any],
+    design: CloudDesign,
+    conflict: OrgProfile | None,
+) -> CaseOutcome:
+    complexity = state.get("complexity")
+    profile = effective_profile(state) if "profile" in state else (conflict or OrgProfile())
+    cost = state.get("cost")
+    requirements = await RequirementRegistry(ctx.settings.org_id).list(
+        store, project_id=state["project_id"]
+    )
+    consistency = None
+    if conflict is None:
+        consistency = await checks.check_answer_consistency(
+            graph, config["configurable"]["thread_id"], why_not_questions(design)
+        )
+    return CaseOutcome(
+        design=design,
+        source_map=ctx.source_maps["gcp"],
+        profile=profile,
+        requirements=requirements,
+        complexity=complexity,
+        right_sizing_limits=load_thresholds(ctx.settings).get("right_sizing", {}).get(complexity),
+        expected_monthly_usd=None if cost is None else expected_monthly_usd(cost),
+        library=await _library(ctx, store, profile),
+        assessments=state.get("assessments") or [],
+        exceptions=state.get("exceptions") or [],
+        accepted_risks=state.get("accepted_risks") or [],
+        model_catalog=await ctx.tools.publisher_models(),
+        answer_consistency=consistency,
+    )
+
+
+async def live_runner_factory() -> tuple[CaseRunner, float]:
+    settings = load_settings()
+    ctx = await production_context(settings)
+
+    async def run(case: GoldenCase, profile: OrgProfile | None) -> CaseOutcome:
+        return await run_case_live(ctx, case, profile)
+
+    tolerance = float(load_thresholds(settings)["eval"]["regression_tolerance"])
+    return run, tolerance
+
+
+async def _main(args: argparse.Namespace, factory: RunnerFactory) -> int:
+    if os.environ.get("CSA_LIVE") != "1":
+        print("SKIPPED: the evaluation calls live models; set CSA_LIVE=1 with model keys")
+        return 0
+    if not args.golden.is_file():
+        print(f"no golden set at {args.golden}; run `python -m evals.build_golden` first")
+        return EXIT_NO_GOLDEN
+    runner, configured = await factory()
+    tolerance = configured if args.tolerance is None else args.tolerance
+    result = await evaluate(load_golden(args.golden), runner)
+    baseline = _load_baseline(args.baseline)
+    regressions = (
+        [] if args.write_baseline else find_regressions(result.scores, baseline, tolerance)
+    )
+    write_outputs(result, render_report(result, baseline, tolerance, regressions), args.out_dir)
+    if args.write_baseline:
+        args.baseline.write_text(json.dumps({"scores": result.scores}, indent=2) + "\n")
+        print(f"wrote baseline to {args.baseline}")
+    for line in regressions:
+        print(f"REGRESSION {line}")
+    return EXIT_REGRESSION if regressions else 0
+
+
+def main(argv: Sequence[str] | None = None, factory: RunnerFactory = live_runner_factory) -> int:
+    parser = argparse.ArgumentParser(description="Evaluate the design graph on the golden set")
+    parser.add_argument("--golden", type=Path, default=DEFAULT_GOLDEN)
+    parser.add_argument("--baseline", type=Path, default=DEFAULT_BASELINE)
+    parser.add_argument("--out-dir", type=Path, default=EVALS_DIR)
+    parser.add_argument("--tolerance", type=float, default=None)
+    parser.add_argument("--write-baseline", action="store_true")
+    return asyncio.run(_main(parser.parse_args(argv), factory))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

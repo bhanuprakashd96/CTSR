@@ -1,0 +1,142 @@
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import pytest
+from evals.build_golden import (
+    Candidates,
+    GoldenCase,
+    GoldenSetIncomplete,
+    architecture_url,
+    build_golden,
+    load_golden,
+    write_golden,
+)
+from langgraph.store.memory import InMemoryStore
+
+from csa.config import Settings
+from csa.context import build_context
+from csa.prompts import PromptRegistry
+from csa.runtime.runner import MalformedModelOutput
+from evals import build_golden as bg
+from tests.fakes import FakeAgentRunner
+
+PAGE = "https://cloud.google.com/architecture/{}"
+
+
+class Tools:
+    def as_langchain_tools(self, role: str) -> list[Any]:
+        return []
+
+
+def case(name: str, complexity: str = "moderate", url: str = "ignored") -> GoldenCase:
+    return GoldenCase(
+        requirement=f"Requirement {name}",
+        complexity=complexity,  # type: ignore[arg-type]
+        reference_url=url,
+        reference_services=["Cloud Run"],
+        reference_failure_modes=["Regional outage"],
+    )
+
+
+def ctx_for(s: Settings, runner: FakeAgentRunner) -> Any:
+    return build_context(s, runner=runner, prompts=PromptRegistry(), tools=Tools())
+
+
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [
+        (PAGE.format("big-data/x?utm_source=a#top"), PAGE.format("big-data/x")),
+        (PAGE.format("big-data/x/"), PAGE.format("big-data/x")),
+        ("https://cloud.google.com/architecture", None),
+        ("https://cloud.google.com/run/docs", None),
+        ("http://cloud.google.com/architecture/x", None),
+        ("https://example.com/architecture/x", None),
+    ],
+)
+def test_architecture_url_keeps_only_architecture_center_pages(
+    url: str, expected: str | None
+) -> None:
+    assert architecture_url(url) == expected
+
+
+async def test_build_golden_derives_one_case_per_distinct_architecture_page(s: Settings) -> None:
+    urls = [
+        PAGE.format("a?x=1"),
+        PAGE.format("a"),
+        "https://example.com/other",
+        PAGE.format("b"),
+        PAGE.format("c"),
+        PAGE.format("d"),
+    ]
+    runner = FakeAgentRunner(
+        {
+            "eval_builder": [
+                Candidates(urls=urls),
+                case("a", "simple"),
+                MalformedModelOutput("eval_builder", "bad"),
+                case("c", "complex"),
+                case("d"),
+            ]
+        }
+    )
+    cases = await build_golden(ctx_for(s, runner), 3)
+    assert [c.reference_url for c in cases] == [PAGE.format(x) for x in "acd"]
+    assert [c.complexity for c in cases] == ["simple", "complex", "moderate"]
+    roles = {call[0] for call in runner.calls}
+    assert roles == {"eval_builder"} and PAGE.format("b") in runner.calls[2][2]
+
+
+async def test_build_golden_requires_a_simple_and_a_complex_case(s: Settings) -> None:
+    runner = FakeAgentRunner(
+        {
+            "eval_builder": [
+                Candidates(urls=[PAGE.format("a"), PAGE.format("b")]),
+                case("a"),
+                case("b"),
+            ]
+        }
+    )
+    with pytest.raises(
+        GoldenSetIncomplete, match=r"missing complexity classes: \['simple', 'complex'\]"
+    ):
+        await build_golden(ctx_for(s, runner), 2)
+
+
+async def test_build_golden_fails_when_the_agent_finds_too_few_pages(s: Settings) -> None:
+    script = [Candidates(urls=[PAGE.format("a")]), case("a", "simple")]
+    runner = FakeAgentRunner({"eval_builder": script})
+    with pytest.raises(GoldenSetIncomplete, match="built 1 of 2"):
+        await build_golden(ctx_for(s, runner), 2)
+
+
+def test_golden_set_round_trips_through_json(tmp_path: Path) -> None:
+    cases = [case("a", "simple", PAGE.format("a")), case("b", "complex", PAGE.format("b"))]
+    write_golden(cases, tmp_path / "golden.json")
+    assert load_golden(tmp_path / "golden.json") == cases
+
+
+async def test_run_in_graph_runs_the_work_under_a_run_identity(
+    s: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(bg, "make_store", lambda settings: InMemoryStore())
+    ctx = ctx_for(s, FakeAgentRunner({}))
+
+    async def work() -> list[GoldenCase]:
+        from langgraph.config import get_config
+
+        configurable = get_config()["configurable"]
+        assert configurable["org_id"] == s.org_id and configurable["project_id"] == "eval-golden"
+        return [case("a", "simple", PAGE.format("a"))]
+
+    assert [c.requirement for c in await bg.run_in_graph(ctx, work)] == ["Requirement a"]
+
+
+def test_main_skips_without_live_mode(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    monkeypatch.delenv("CSA_LIVE", raising=False)
+    assert bg.main(["--count", "3", "--out", str(tmp_path / "g.json")]) == 0
+    assert "SKIPPED" in capsys.readouterr().out
+    assert not (tmp_path / "g.json").exists()

@@ -1,0 +1,45 @@
+name: eval
+
+# Live evaluation of the design graph on the golden set. It calls real models, so it never runs
+# on push: only by hand or nightly.
+on:
+  workflow_dispatch:
+    inputs:
+      write_baseline:
+        description: Record this run's scores as evals/baseline.json instead of comparing
+        type: boolean
+        default: false
+  schedule:
+    - cron: "0 3 * * *"
+
+jobs:
+  eval:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    env:
+      CSA_LIVE: "1"
+      GOOGLE_API_KEY: ${{ secrets.GOOGLE_API_KEY }}
+      GOOGLE_CLOUD_PROJECT: ${{ secrets.GOOGLE_CLOUD_PROJECT }}
+      CSA__MODELS__REASONING: ${{ vars.CSA_MODEL_REASONING }}
+      CSA__MODELS__FAST: ${{ vars.CSA_MODEL_FAST }}
+      CSA__MODELS__EMBEDDING_MODEL: ${{ vars.CSA_EMBEDDING_MODEL }}
+      CSA__MODELS__EMBEDDING_DIMS: ${{ vars.CSA_EMBEDDING_DIMS }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv sync --python 3.11 --locked
+      - name: Build the golden set if it is not committed
+        run: test -f evals/golden.json || uv run python -m evals.build_golden --count 15
+      - name: Run the evaluation
+        run: >-
+          uv run python -m evals.run_eval
+          ${{ inputs.write_baseline && '--write-baseline' || '' }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: eval-report
+          path: |
+            evals/report.md
+            evals/report.json
+            evals/golden.json
+            evals/baseline.json

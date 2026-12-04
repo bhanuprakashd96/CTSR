@@ -1,0 +1,105 @@
+from __future__ import annotations
+
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+from evals.build_golden import GoldenCase
+from evals.run_eval import UnresolvedPause, run_case_live
+from langgraph.store.memory import InMemoryStore
+
+from csa.schemas.decision import Alternative
+from csa.schemas.profile import OrgProfile
+from csa.stages.refine import RefineOutput
+from evals import run_eval
+from tests.conftest import REPO_ROOT
+from tests.graph.conftest import RUN, SQL, MakeCtx, SchemaRunner, Stubs, run_record, sql_record
+from tests.stages.conftest import framed
+
+ALTERNATIVES = [
+    Alternative(name="GKE", why_rejected="needs a platform team nobody here has"),
+    Alternative(name="GCE", why_rejected="no scale to zero for the nightly batch"),
+]
+
+
+def golden() -> GoldenCase:
+    return GoldenCase(
+        requirement="Build an HR question bot",
+        complexity="simple",
+        reference_url="https://cloud.google.com/architecture/a",
+        reference_services=["Cloud Run"],
+        reference_failure_modes=[],
+    )
+
+
+def answer(record_id: str) -> RefineOutput:
+    text = "GKE was rejected: it needs a platform team nobody here has."
+    return RefineOutput(kind="question", answer=text, record_id=record_id)
+
+
+@pytest.fixture(autouse=True)
+def in_repo_with_store(store: InMemoryStore, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(REPO_ROOT)
+    monkeypatch.setattr(run_eval, "make_store", lambda settings: store)
+
+
+async def test_run_case_live_collects_the_outcome_of_a_graph_run(
+    make_ctx: MakeCtx, stubs: Stubs
+) -> None:
+    stubs.design_records = lambda: [
+        run_record(alternatives=ALTERNATIVES),
+        sql_record(alternatives=ALTERNATIVES),
+    ]
+    unrelated = RefineOutput(kind="question", answer="About $1,000 a month.", record_id=RUN)
+    script = [answer(RUN), unrelated, answer(RUN), answer(SQL), unrelated, answer(SQL)]
+    outcome = await run_case_live(make_ctx(SchemaRunner({"refine": script})), golden(), None)
+    assert outcome.error is None and outcome.design is not None
+    assert {r.id for r in outcome.design.records} >= {RUN, SQL}
+    assert outcome.complexity == "moderate" and outcome.expected_monthly_usd == 1000.0
+    assert outcome.right_sizing_limits == {"max_services": 15, "max_monthly_usd": 15000}
+    assert outcome.answer_consistency == 1.0
+
+
+async def test_run_case_live_answers_missing_facts_and_runs_on(
+    make_ctx: MakeCtx, stubs: Stubs
+) -> None:
+    asking = framed(brief_over={"missing_critical": ["Is personal data involved?"]})
+    chat = [RefineOutput(kind="question", answer="Noted.")] * 6
+    runner = SchemaRunner({"framing": [asking], "refine": chat})
+    outcome = await run_case_live(make_ctx(runner), golden(), None)
+    assert outcome.design is not None and outcome.error is None
+    assert runner.roles().count("framing") == 2
+
+
+async def test_run_case_live_with_a_conflicting_profile_skips_answer_checks(
+    make_ctx: MakeCtx, stubs: Stubs
+) -> None:
+    banning = OrgProfile(banned_services=["Cloud Run"])
+    outcome = await run_case_live(make_ctx(SchemaRunner()), golden(), banning)
+    assert outcome.profile.banned_services == ["Cloud Run"]
+    assert outcome.answer_consistency is None
+
+
+class Pausing:
+    """A graph that pauses for the same input every time it is resumed."""
+
+    def __init__(self, kind: str) -> None:
+        self.result = {"__interrupt__": [SimpleNamespace(value={"type": kind})]}
+        self.resumed = 0
+
+    async def ainvoke(self, value: Any, config: Any) -> dict[str, Any]:
+        self.resumed += 1
+        return self.result
+
+
+async def test_pauses_without_an_automatic_answer_are_reported() -> None:
+    pausing = Pausing("requirement_placement")
+    with pytest.raises(UnresolvedPause, match="'requirement_placement'"):
+        await run_eval._answer_pauses(pausing, {}, pausing.result)
+
+
+async def test_pauses_that_never_clear_stop_after_a_limit() -> None:
+    graph = Pausing("missing_facts")
+    with pytest.raises(UnresolvedPause, match="still paused"):
+        await run_eval._answer_pauses(graph, {}, graph.result)
+    assert graph.resumed == run_eval.MAX_PAUSES

@@ -85,3 +85,4 @@ devils_advocate: [load_skill, search_documents, search_standards, source_map_loo
 refine: [load_skill, search_documents, search_standards]
 requirements_analyst: [load_skill, search_documents, search_standards]
 document_extractor: [load_skill]
+eval_builder: [load_skill, search_gcp_docs, fetch_official_page, source_map_lookup]
