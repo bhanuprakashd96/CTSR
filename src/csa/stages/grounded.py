@@ -1,0 +1,124 @@
+"""Shared machinery of the grounded pre-design stages: the role's tools and system prompt, and
+the checks that run on every decision record before a stage returns."""
+
+from __future__ import annotations
+
+import inspect
+from collections.abc import Callable, Sequence
+from typing import Any, TypeVar
+
+from langchain_core.tools import BaseTool
+from langgraph.config import get_store
+from pydantic import BaseModel
+
+from csa.context import RunContext
+from csa.graph.state import DesignState, effective_profile
+from csa.grounding.checks import evidence_defects
+from csa.schemas.decision import DecisionRecord
+from csa.schemas.profile import OrgProfile
+from csa.skills.registry import load_skill_tool, skills_prompt_section
+from csa.standards.guardrails import check_hard_guardrails, guardrails_for
+from csa.standards.model import StandardsPack
+
+CLOUD = "gcp"
+GROUNDING_RULES_PROMPT = "grounding_rules"
+REVISION = (
+    "{user}\n\n## Revision required\nYour previous answer failed these checks:\n{defects}\n\n"
+    "Previous answer:\n{previous}\n\n"
+    "Return a corrected answer that fixes every listed defect and keeps the rest."
+)
+
+T = TypeVar("T", bound=BaseModel)
+
+
+async def _library(ctx: RunContext, state: DesignState, profile: OrgProfile) -> list[StandardsPack]:
+    loaded = ctx.library_for(get_store(), profile, state["org_id"])
+    return list(await loaded if inspect.isawaitable(loaded) else loaded)
+
+
+def _tools(ctx: RunContext, role: str) -> list[BaseTool]:
+    tools: list[BaseTool] = list(ctx.tools.as_langchain_tools(role))
+    paths = ctx.skills.skills_for(role)
+    return [*tools, load_skill_tool(paths)] if paths else tools
+
+
+def _system(ctx: RunContext, role: str, library: Sequence[StandardsPack]) -> str:
+    sections = [
+        ctx.prompts.get(role).text,
+        ctx.prompts.get(GROUNDING_RULES_PROMPT).text,
+        guardrails_for(library, stage=role, areas=()),
+        skills_prompt_section(ctx.skills.skills_for(role)),
+    ]
+    return "\n\n".join(s for s in sections if s)
+
+
+def requirement_lines(state: DesignState) -> str:
+    """The registered requirements, one per line, for a stage's user prompt."""
+    lines = [
+        f"- {r.id}: {r.text}" if hasattr(r, "id") and hasattr(r, "text") else f"- {r}"
+        for r in state.get("requirements", [])
+    ]
+    return "\n".join(lines) or "- (none registered)"
+
+
+def duplicate_ids(records: Sequence[DecisionRecord]) -> list[str]:
+    ids = [r.id for r in records]
+    return [f"{i}: duplicate record id" for i in sorted({i for i in ids if ids.count(i) > 1})]
+
+
+async def run_grounded(
+    ctx: RunContext,
+    state: DesignState,
+    *,
+    role: str,
+    user: str,
+    schema: type[T],
+    records_of: Callable[[T], Sequence[DecisionRecord]],
+    extra_defects: Callable[[T], list[str]],
+) -> tuple[T, list[str]]:
+    """Run the role's agent, check its records against the hard guardrails and the evidence
+    rules (plus the stage's own `extra_defects`), and allow one revision that is told every
+    defect. Returns the final output and the defects still left, which the caller records as
+    stage notes."""
+    profile = effective_profile(state)
+    library = await _library(ctx, state, profile)
+    system, tools, store = _system(ctx, role, library), _tools(ctx, role), get_store()
+    exceptions = state.get("exceptions", [])
+
+    async def defects(out: T) -> list[str]:
+        found = extra_defects(out)
+        for rec in records_of(out):
+            found += [
+                f"{rec.id}: {v}" for v in check_hard_guardrails(rec, library, profile, exceptions)
+            ]
+            found += await evidence_defects(
+                rec,
+                ctx.source_maps[CLOUD],
+                profile,
+                ctx.settings,
+                store=store,
+                org_id=state["org_id"],
+                project_id=state["project_id"],
+            )
+        return found
+
+    out = await ctx.runner.run(role, system=system, user=user, schema=schema, tools=tools)
+    found = await defects(out)
+    if found:
+        revision = REVISION.format(
+            user=user,
+            defects="\n".join(f"- {d}" for d in found),
+            previous=out.model_dump_json(),
+        )
+        out = await ctx.runner.run(role, system=system, user=revision, schema=schema, tools=tools)
+        found = await defects(out)
+    return out, found
+
+
+def with_stage(record: DecisionRecord, stage: str) -> DecisionRecord:
+    """The record pinned to the stage that produced it; pre-design records have no layer."""
+    return record.model_copy(update={"stage": stage, "layer": None})
+
+
+def as_notes(stage: str, defects: Sequence[Any]) -> list[str]:
+    return [f"{stage}: unresolved check: {d}" for d in defects]
