@@ -12,6 +12,7 @@ from typing import Any, Literal
 
 import httpx
 from langchain_core.tools import BaseTool, StructuredTool
+from langgraph.config import get_store
 
 from csa.config import Settings
 from csa.grounding import fetch as fetching
@@ -37,6 +38,8 @@ from csa.grounding.resilient import GroundedResult, with_fallback
 from csa.grounding.source_map import SourceMap
 from csa.hooks.evidence import Clock, utcnow
 from csa.hooks.policy import host_allowed
+from csa.memory.documents import search_documents as find_documents
+from csa.runtime.attempts import run_identity
 from csa.schemas.decision import CoverageArea, Evidence, EvidenceKind
 
 log = logging.getLogger(__name__)
@@ -409,8 +412,24 @@ class GroundingTools:
             return (await self.verify(claim, kind, community_url)).model_dump_json()
 
         async def search_documents(query: str) -> str:
-            """Search the organisation's imported documents."""
-            return "[]"
+            """Search the organisation's imported documents (SOPs, standards, meeting notes) and
+            this project's. Returns the best-matching passages with their source file."""
+            try:
+                store = get_store()
+            except (RuntimeError, KeyError):
+                return "[]"  # outside a graph run there is no store
+            try:
+                hits = await find_documents(
+                    store,
+                    self.settings.org_id,
+                    run_identity().project_id,
+                    query,
+                    self.settings.memory.search_limit,
+                )
+            except Exception as e:
+                log.warning("document search failed", exc_info=True)
+                return _status_json("UNVERIFIED", type(e).__name__)
+            return json.dumps(hits)
 
         async def search_standards(query: str) -> str:
             """Search the applicable standards and controls."""

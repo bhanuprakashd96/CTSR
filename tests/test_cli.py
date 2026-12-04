@@ -11,10 +11,13 @@ from langgraph.store.memory import InMemoryStore
 
 from csa import cli
 from csa.config import Settings
+from csa.context import build_context
+from csa.memory.documents import ExtractedInsight, Extraction
 from csa.memory.store import NS
 from csa.memory.versions import DesignVersion, save_version
 from csa.stages.intake import PROFILE_KEY
 from tests.deliverables.conftest import MANIFEST
+from tests.fakes import FakeAgentRunner
 from tests.grounding.conftest import NOW
 
 
@@ -116,3 +119,59 @@ def test_fork_command_forks_from_the_checkpointer(
     assert capsys.readouterr().out.strip() == "t1-fork-x"
     assert seen["sets"] == {"status": "draft"} and seen["checkpoint"] == "c1"
     assert "intake" in seen["graph"].get_graph().nodes
+
+
+def test_import_indexes_documents_and_prints_insights(
+    s: Settings,
+    store: InMemoryStore,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    quote = "The CISO objects to keys outside Secret Manager."
+    found = ExtractedInsight(
+        kind="stakeholder_concern", text="Keys must stay in Secret Manager", quote=quote,
+        location="Risks", raised_by="CISO",
+    )  # fmt: skip
+    runner = FakeAgentRunner({"document_extractor": [Extraction(insights=[found])]})
+    real = build_context
+    monkeypatch.setattr(
+        cli,
+        "build_context",
+        lambda settings, **kw: real(settings, runner=runner, **kw),
+    )
+    sop = tmp_path / "sop.md"
+    sop.write_text(f"# SOP\n{quote}\n")
+    bad = tmp_path / "tool.exe"
+    bad.write_bytes(b"MZ")
+
+    code = cli.main(["import", "--project", "p1", "--scope", "org", str(sop), str(bad)], s)
+
+    out = capsys.readouterr().out
+    assert code == 1
+    assert "sop.md: 1 insight(s)" in out and "[stakeholder_concern] (CISO)" in out
+    assert "REJECTED tool.exe" in out
+    [chunk] = asyncio.run(store.asearch(NS.org_docs("default"), limit=10))
+    assert chunk.value["source"] == "sop.md"
+
+
+def test_purge_removes_a_document_or_the_expired_ones(
+    s: Settings, store: InMemoryStore, capsys: pytest.CaptureFixture[str]
+) -> None:
+    ns = NS.project_docs("default", "p1")
+    old = {"doc_id": "d1", "source": "a.md", "text": "a", "retain_until": NOW.timestamp() - 1}
+    new = {"doc_id": "d2", "source": "b.md", "text": "b", "retain_until": NOW.timestamp() * 2}
+    asyncio.run(store.aput(ns, "d1:0", old))
+    asyncio.run(store.aput(ns, "d2:0", new))
+    asyncio.run(store.aput(ns, "d2:1", new))
+
+    assert cli.main(["purge", "--expired"], s) == 0
+    assert capsys.readouterr().out.strip() == "purged 1 chunk(s)"
+    assert cli.main(["purge", "--doc", "d2"], s) == 0
+    assert capsys.readouterr().out.strip() == "purged 2 chunk(s)"
+    assert asyncio.run(store.asearch(ns, limit=10)) == []
+
+
+def test_purge_needs_expired_or_a_document() -> None:
+    with pytest.raises(SystemExit):
+        cli.main(["purge"])

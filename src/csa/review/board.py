@@ -138,7 +138,8 @@ async def arbiter_rebut(
     rerun = state.get("external_round", 0) > 0
     user = (
         f"## Decision records\n{records_json(state['design'])}\n\n"
-        f"## Open objections from the external stakeholder\n{_objections_json(human_objections)}"
+        "## Open objections from the external stakeholder and from stakeholders quoted in imported "
+        f"documents (`raised_by` says who)\n{_objections_json(human_objections)}"
         "\n\nAnswer each with a rebuttal backed by evidence. You cannot overrule them."
     )
     if rerun:

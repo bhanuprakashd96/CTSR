@@ -14,7 +14,7 @@ dependencies = [
   "pydantic==2.14.4",
   "pyyaml==6.0.4",
   "httpx==0.29.0",
-  "markitdown[docx,pdf]==0.1.10",
+  "markitdown[docx,pdf,pptx]==0.1.10",
   "diagrams==0.25.1",
   "pypandoc-binary==1.17",
 ]

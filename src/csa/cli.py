@@ -1,5 +1,5 @@
-"""The `csa` command line: source-map link checks, design versions, the org profile, "what if"
-forks of a thread, and the `langgraph.json` the dev server reads."""
+"""The `csa` command line: source-map link checks, design versions, the org profile, document
+import and purge, "what if" forks of a thread, and the `langgraph.json` the dev server reads."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ import json
 import sys
 import uuid
 from collections.abc import Callable, Coroutine, Mapping, Sequence
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -21,8 +22,11 @@ from csa.context import build_context
 from csa.graph.build import build_graph
 from csa.grounding.fetch import check_links
 from csa.grounding.source_map import load_source_maps
+from csa.memory.documents import DocumentRejected, import_document
+from csa.memory.retention import purge_document, purge_expired
 from csa.memory.store import NS, make_checkpointer, make_store
 from csa.memory.versions import list_versions
+from csa.prompts import PromptRegistry
 from csa.schemas.profile import load_profile
 from csa.stages.intake import PROFILE_KEY
 from csa.standards.conformance import impacted_by_standards
@@ -120,6 +124,40 @@ async def _profile_set(args: argparse.Namespace, settings: Settings) -> int:
     return 0
 
 
+async def _import(args: argparse.Namespace, settings: Settings) -> int:
+    store = make_store(settings)
+    ctx = build_context(settings, prompts=PromptRegistry())
+    org = args.org or settings.org_id
+    rejected = 0
+    for raw in args.files:
+        path = Path(raw)
+        try:
+            insights = await import_document(
+                store, org_id=org, project_id=args.project, path=path, scope=args.scope, ctx=ctx
+            )
+        except DocumentRejected as err:
+            print(f"REJECTED {err}")
+            rejected += 1
+            continue
+        print(f"{path.name}: {len(insights)} insight(s)")
+        for i in insights:
+            where = f" @ {i.location}" if i.location else ""
+            who = f" ({i.raised_by})" if i.raised_by else ""
+            print(f'  [{i.kind}]{who} {i.text} -- "{i.quote}"{where}')
+    return 1 if rejected else 0
+
+
+async def _purge(args: argparse.Namespace, settings: Settings) -> int:
+    store = make_store(settings)
+    removed = (
+        await purge_document(store, args.doc)
+        if args.doc
+        else await purge_expired(store, datetime.now(UTC))
+    )
+    print(f"purged {removed} chunk(s)")
+    return 0
+
+
 async def _fork(args: argparse.Namespace, settings: Settings) -> int:
     saver = await make_checkpointer(settings)
     graph = build_graph(build_context(settings), checkpointer=saver, store=None)
@@ -149,6 +187,19 @@ def _parser() -> argparse.ArgumentParser:
     put = profile.add_parser("set", help="store the organisation profile from a YAML/JSON file")
     put.add_argument("--org", required=True, metavar="FILE")
     put.set_defaults(run=_profile_set)
+
+    ingest = groups.add_parser("import", help="import documents into the project's memory")
+    ingest.add_argument("--org", help="organisation id (default: the configured org)")
+    ingest.add_argument("--project", required=True)
+    ingest.add_argument("--scope", choices=["org", "project"], default="project")
+    ingest.add_argument("files", nargs="+", metavar="FILES")
+    ingest.set_defaults(run=_import)
+
+    purge = groups.add_parser("purge", help="delete imported documents and their index entries")
+    which = purge.add_mutually_exclusive_group(required=True)
+    which.add_argument("--expired", action="store_true", help="documents past their retention")
+    which.add_argument("--doc", metavar="ID", help="one document by id")
+    purge.set_defaults(run=_purge)
 
     branch = groups.add_parser("fork", help="'what if' variant of a thread from a checkpoint")
     branch.add_argument("--thread", required=True)

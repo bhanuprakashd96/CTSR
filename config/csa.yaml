@@ -116,6 +116,8 @@ memory:
 documents:
   allowed_types: [md, txt, pdf, docx, pptx]
   max_file_mb: 50
+  chunk_tokens: 1500
+  chunk_overlap_tokens: 200
 
 retention:
   imported_docs_days: 365

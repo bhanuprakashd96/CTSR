@@ -353,3 +353,35 @@ def test_tools_are_looked_up_by_name(make_tools: Any) -> None:
     tools = make_tools()
     assert "search_documents" in tools and "nope" not in tools
     assert tools["search_standards"].name == "search_standards"
+
+
+async def test_search_documents_reads_the_stored_documents(
+    make_tools: MakeTools, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from langgraph.store.memory import InMemoryStore
+
+    from csa.memory.store import NS
+    from tests.fakes import FakeEmbeddings
+
+    store = InMemoryStore(index={"dims": 64, "embed": FakeEmbeddings()})
+    value = {"doc_id": "d1", "source": "sop.md", "text": "rotate secrets every 90 days"}
+    await store.aput(NS.org_docs("default"), "d1:00000", value, index=["text"])
+    monkeypatch.setattr("csa.grounding.tools.get_store", lambda: store)
+
+    hits = json.loads(await call(make_tools(), "ciso", "search_documents", query="rotate secrets"))
+
+    assert hits == [value]
+
+
+async def test_search_documents_reports_a_store_failure(
+    make_tools: MakeTools, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class Broken:
+        async def asearch(self, *_: Any, **__: Any) -> None:
+            raise ConnectionError("down")
+
+    monkeypatch.setattr("csa.grounding.tools.get_store", lambda: Broken())
+
+    out = await call(make_tools(), "ciso", "search_documents", query="x")
+
+    assert json.loads(out)["status"] == "UNVERIFIED"

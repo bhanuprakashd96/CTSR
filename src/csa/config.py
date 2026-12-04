@@ -109,6 +109,8 @@ class Memory(_Frozen):
 class Documents(_Frozen):
     allowed_types: tuple[str, ...]
     max_file_mb: int
+    chunk_tokens: int
+    chunk_overlap_tokens: int
 
 
 class Retention(_Frozen):

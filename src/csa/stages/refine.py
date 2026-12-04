@@ -4,9 +4,11 @@ challenge is answered from the records and ends the turn; every other kind reope
 
 from __future__ import annotations
 
+import hashlib
 import inspect
 import json
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
+from pathlib import Path
 from typing import Any
 
 from langchain.agents.middleware import AgentMiddleware, SummarizationMiddleware
@@ -19,7 +21,7 @@ from pydantic import ValidationError
 from csa.config import Settings, model_for
 from csa.context import RunContext
 from csa.deliverables.package import all_records
-from csa.graph.routing import start_stage_for
+from csa.graph.routing import STAGES, start_stage_for
 from csa.graph.state import (
     ConstraintDelta,
     DesignState,
@@ -30,18 +32,23 @@ from csa.graph.state import (
 )
 from csa.grounding.freshness import revalidate
 from csa.hooks.evidence import UNVERIFIED
+from csa.memory.documents import DocumentInsight, DocumentRejected, import_document
 from csa.memory.versions import list_versions
 from csa.requirements.trace import TraceIndex
 from csa.review.stakeholders import HUMAN_KEY
 from csa.runtime.attempts import build_model
 from csa.schemas.base import Frozen
 from csa.schemas.decision import DecisionRecord
+from csa.schemas.manifest import Objection
 from csa.schemas.profile import OrgProfile
 from csa.stages.cost_review import cost_driving_areas
 from csa.stages.intake import latest_human_text
 from csa.standards.conformance import impacted_by_standards
 
 ROLE = "refine"
+CONCERN_START = "review_board"
+IMPORTED = "imported:"
+CONSTRAINT_KINDS = ("constraint", "stakeholder_decision")
 ANSWERED: frozenset[str] = frozenset({"question", "component_challenge"})
 FORK_HINT = (
     "A 'what if' variant is made from a checkpoint so this design stays untouched: run "
@@ -255,11 +262,127 @@ async def _plan(
     return await _start_next_project(state, ctx)
 
 
+def _insight_ask(i: DocumentInsight) -> str:
+    return f'## Constraint from the imported document {i.source}\n{i.text}\nQuote: "{i.quote}"'
+
+
+def _imported_objection(i: DocumentInsight) -> Objection:
+    """A concern from a real stakeholder in an imported document: an objection the arbiter must
+    rebut with evidence but cannot overrule, open until the human decides on it."""
+    digest = hashlib.sha256(f"{i.source}\n{i.quote}".encode()).hexdigest()[:8]
+    where = f", {i.location}" if i.location else ""
+    return Objection(
+        id=f"{IMPORTED}{digest}",
+        raised_by=i.raised_by or f"{IMPORTED}{i.source}",
+        text=f'{i.text} ("{i.quote}", {i.source}{where})',
+        evidence=[],
+        is_human=True,
+    )
+
+
+async def _import_pending(
+    state: DesignState, ctx: RunContext
+) -> tuple[list[DocumentInsight], list[str]]:
+    """Imports the queued files; returns the insights not seen before (by source and quote) and
+    why any file was rejected."""
+    store = get_store()
+    seen = {(i.source, i.quote) for i in state.get("insights") or []}
+    fresh: list[DocumentInsight] = []
+    errors: list[str] = []
+    for raw in state.get("pending_inputs") or []:
+        try:
+            found = await import_document(
+                store,
+                org_id=state["org_id"],
+                project_id=state["project_id"],
+                path=Path(raw),
+                scope="project",
+                ctx=ctx,
+            )
+        except DocumentRejected as err:
+            errors.append(f"Not imported: {err}")
+            continue
+        for i in found:
+            if (i.source, i.quote) not in seen:
+                seen.add((i.source, i.quote))
+                fresh.append(i)
+    return fresh, errors
+
+
+def _earliest(stages: Iterable[str]) -> str:
+    return min(stages, key=STAGES.index)
+
+
+def _merged_areas(areas: Sequence[list[str] | None]) -> list[str] | None:
+    """The areas to re-design for several changes: all of them when any change affects all."""
+    if not areas or any(a is None for a in areas):
+        return None
+    return list(dict.fromkeys(a for each in areas if each for a in each))
+
+
+def _notice(
+    fresh: Sequence[DocumentInsight], notes: Sequence[str], questions: Sequence[str]
+) -> str:
+    lines = [f"Imported {len(fresh)} new insight(s) from the documents."] if fresh else []
+    if questions:
+        lines += ["Open questions from the documents:", *(f"- {q}" for q in questions)]
+    return "\n".join([*lines, *notes])
+
+
+async def _apply_insights(
+    state: DesignState, ctx: RunContext, fresh: list[DocumentInsight], errors: list[str]
+) -> Command[Any]:
+    """Routes imported insights: constraints and decisions become constraint changes, requirement
+    changes reopen framing, concerns become open objections on a board re-review, and open
+    questions are asked in chat. Without a change to apply the turn ends here."""
+    system, work = ctx.prompts.get(ROLE).text, state
+    notes, stages, areas = list(errors), list[str](), list[list[str] | None]()
+    for i in (i for i in fresh if i.kind in CONSTRAINT_KINDS):
+        got = await _constraint_change(work, ctx, system, _insight_ask(i))
+        if isinstance(got, str):
+            notes.append(got)
+            continue
+        work = {**work, "profile_overrides": got["profile_overrides"]}
+        stages.append(got["start_stage"])
+        areas.append(got["rerun_areas"])
+    for i in (i for i in fresh if i.kind == "requirement_change"):
+        work = {**work, "requirement": _appended(work, "Requirement change", i.text)}
+        stages.append(start_stage_for("requirement_change") or "framing")
+        areas.append(None)
+    concerns = [_imported_objection(i) for i in fresh if i.kind == "stakeholder_concern"]
+    if concerns:
+        stages.append(CONCERN_START)
+        areas.append(None)
+    questions = [i.text for i in fresh if i.kind == "open_question"]
+    recorded: dict[str, Any] = {"insights": fresh, "pending_inputs": []}
+    if not stages:
+        reply = AIMessage(content=_notice(fresh, notes, questions) or "Nothing new to import.")
+        update = {**recorded, "open_questions": questions, "messages": [reply]}
+        return Command(update=update, goto=END)
+    update = {**await _reopen(state, ctx), **recorded}
+    update |= {
+        k: work[k] for k in ("profile_overrides", "requirement") if work.get(k) != state.get(k)
+    }
+    update |= {
+        "rerun_areas": _merged_areas(areas),
+        "start_stage": _earliest(stages),
+        "human_objections": [*update["human_objections"], *concerns],
+        "open_questions": Reset(questions),
+        "stage_notes": Reset([*update["stage_notes"].items, *notes]),
+    }
+    if text := _notice(fresh, notes, questions):
+        update["messages"] = [AIMessage(content=text)]
+    return Command(update=update, goto=update["start_stage"])
+
+
 def _history(state: DesignState) -> Sequence[AnyMessage]:
     return list(state.get("messages") or [])[:-1]
 
 
 async def refine_node(state: DesignState, *, ctx: RunContext) -> Command[Any]:
+    if state.get("pending_inputs"):
+        fresh, errors = await _import_pending(state, ctx)
+        return await _apply_insights(state, ctx, fresh, errors)
     text = latest_human_text(state)
     context, impacted = await _context(state)
     system = ctx.prompts.get(ROLE).text

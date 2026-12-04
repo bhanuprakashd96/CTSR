@@ -227,8 +227,12 @@ def _user(s: Stakeholder, state: DesignState, packs: Sequence[StandardsPack]) ->
         )
     if human := state.get("human_objections"):
         parts.append(
-            "## Open objections from the external stakeholder (cannot be overruled)\n"
-            + "\n".join(f"- {o.id} on {o.record_id or o.target}: {o.text}" for o in human)
+            "## Open objections from the external stakeholder and from stakeholders quoted in "
+            "imported documents (cannot be overruled)\n"
+            + "\n".join(
+                f"- {o.id} ({o.raised_by}) on {o.record_id or o.target or 'the design'}: {o.text}"
+                for o in human
+            )
         )
     if packs:
         parts.append(
