@@ -1,0 +1,354 @@
+from typing import Any
+
+import pytest
+from langchain.agents.middleware import AgentMiddleware
+from langchain_core.messages import AIMessage
+from langchain_core.tools import BaseTool
+from langgraph.store.base import BaseStore
+from pydantic import BaseModel
+
+from csa.config import Settings
+from csa.context import RunContext
+from csa.hooks.audit import AuditMiddleware
+from csa.hooks.cache import ToolCacheMiddleware
+from csa.hooks.evidence import EvidenceStampMiddleware, canonical_url, cited_ok
+from csa.hooks.policy import BudgetMiddleware, ToolPolicyMiddleware
+from csa.hooks.stack import middleware_for
+from csa.hooks.validation import OutputInvalid, OutputValidationMiddleware
+from csa.runtime.budget import BudgetExceeded, CallBudget
+from csa.runtime.runner import LangChainAgentRunner, MalformedModelOutput
+from csa.schemas.decision import Evidence
+from tests.fakes import FakeAgentRunner, ScriptedChatModel, tool_call
+from tests.hooks.conftest import (
+    DONE,
+    PAGE,
+    Calls,
+    Clock,
+    config,
+    run_agent,
+    tool_messages,
+    values,
+)
+
+OFFICIAL = frozenset({"cloud.google.com"})
+STRIP = ["utm_*", "gclid"]
+
+
+def official_tier(url: str) -> str:
+    return "official" if "cloud.google.com" in url else "community"
+
+
+def policy(allowed: set[str]) -> ToolPolicyMiddleware:
+    return ToolPolicyMiddleware("ciso", allowed, OFFICIAL)
+
+
+async def test_critic_cannot_call_write_tool(
+    store: BaseStore, tools: list[BaseTool], calls: Calls
+) -> None:
+    script = [tool_call("write_file", {"path": "/x", "content": "y"}), DONE]
+    messages = await run_agent(
+        store, tools, [AuditMiddleware("ciso"), policy({"fetch_official_page"})], script
+    )
+    [denied] = tool_messages(messages)
+    assert denied.status == "error" and "not permitted for role 'ciso'" in str(denied.text)
+    assert calls.write == 0
+    audit = await values(store, "audit", "default", "t1")
+    ends = [a for a in audit if a["event"] == "tool_end"]
+    assert [(a["tool"], a["status"]) for a in ends] == [("write_file", "error")]
+    assert {a["event"] for a in audit} >= {"agent_start", "agent_end", "tool_start"}
+
+
+async def test_official_fetch_to_blog_host_is_denied(
+    store: BaseStore, tools: list[BaseTool], calls: Calls
+) -> None:
+    script = [
+        tool_call("fetch_official_page", {"url": "https://medium.com/some-post"}, "c1"),
+        tool_call("fetch_official_page", {"url": "https://cloud.google.com/run/docs"}, "c2"),
+        tool_call("fetch_official_page", {"url": "https://docs.cloud.google.com/x"}, "c3"),
+        DONE,
+    ]
+    messages = await run_agent(store, tools, [policy({"fetch_official_page"})], script)
+    blog, official, sub = tool_messages(messages)
+    assert blog.status == "error" and "medium.com" in str(blog.text)
+    assert official.status == "success" and sub.status == "success"
+    assert calls.fetch == 2
+
+
+def test_policy_shows_the_model_only_its_own_tools(tools: list[BaseTool]) -> None:
+    from langchain.agents.middleware.types import ModelRequest
+
+    seen: list[str] = []
+
+    async def handler(req: Any) -> Any:
+        seen.extend(t.name for t in req.tools)
+
+    request = ModelRequest(model=ScriptedChatModel(script=[]), messages=[], tools=tools)
+    import asyncio
+
+    asyncio.run(policy({"fetch_official_page"}).awrap_model_call(request, handler))
+    assert seen == ["fetch_official_page"]
+
+
+async def test_cache_hit_is_recorded_in_evidence_ledger(
+    store: BaseStore, tools: list[BaseTool], clock: Clock
+) -> None:
+    mw: list[AgentMiddleware] = [
+        ToolCacheMiddleware({"docs": 100}, clock),
+        EvidenceStampMiddleware(STRIP, official_tier, clock),
+    ]
+    script = [tool_call("fetch_official_page", {"url": PAGE + "?utm_source=x#frag"}), DONE]
+    await run_agent(store, tools, [policy({"fetch_official_page"}), *mw], script, config("p1"))
+    clock.advance(10)
+    await run_agent(store, tools, [policy({"fetch_official_page"}), *mw], script, config("p2"))
+    [entry] = await values(store, "evidence", "default", "p2")
+    assert entry["url"] == PAGE
+    assert entry["tier"] == "official"
+    assert entry["retrieved_at"].startswith("2026-12-04T12:00:00")
+
+
+async def test_cache_hit_skips_tool_and_keeps_original_retrieved_at(
+    store: BaseStore, tools: list[BaseTool], calls: Calls, clock: Clock
+) -> None:
+    mw: list[AgentMiddleware] = [
+        ToolCacheMiddleware({"docs": 100}, clock),
+        EvidenceStampMiddleware(STRIP, official_tier, clock),
+    ]
+    script = [tool_call("fetch_official_page", {"url": PAGE}), DONE]
+    first = await run_agent(store, tools, mw, script)
+    clock.advance(50)
+    second = await run_agent(store, tools, mw, script)
+    assert calls.fetch == 1
+    [a], [b] = tool_messages(first), tool_messages(second)
+    assert a.text == b.text
+    assert b.additional_kwargs["cache_hit"] is True
+    assert b.additional_kwargs["evidence"] == a.additional_kwargs["evidence"]
+    assert b.additional_kwargs["evidence"][0]["retrieved_at"].startswith("2026-12-04T12:00:00")
+
+
+async def test_cache_expires_by_kind_ttl(
+    store: BaseStore, tools: list[BaseTool], calls: Calls, clock: Clock
+) -> None:
+    mw: list[AgentMiddleware] = [
+        ToolCacheMiddleware({"docs": 100, "price": 5}, clock),
+        EvidenceStampMiddleware(STRIP, official_tier, clock),
+    ]
+    fetch = [tool_call("fetch_official_page", {"url": PAGE}), DONE]
+    price = [tool_call("gcp_price_lookup", {"sku": "a"}), DONE]
+    await run_agent(store, tools, mw, fetch)
+    await run_agent(store, tools, mw, price)
+    clock.advance(50)
+    await run_agent(store, tools, mw, fetch)
+    assert calls.fetch == 1
+    spend_before = await values(store, "cache", "gcp_price_lookup")
+    await run_agent(store, tools, mw, price)
+    refreshed = await values(store, "cache", "gcp_price_lookup")
+    assert refreshed[0]["stored_at"] > spend_before[0]["stored_at"]
+    clock.advance(60)
+    await run_agent(store, tools, mw, fetch)
+    assert calls.fetch == 2
+
+
+async def test_cache_never_wraps_write_tools(
+    store: BaseStore, tools: list[BaseTool], calls: Calls, clock: Clock
+) -> None:
+    script = [tool_call("write_file", {"path": "/x", "content": "y"}), DONE]
+    mw: list[AgentMiddleware] = [ToolCacheMiddleware({"docs": 100}, clock)]
+    await run_agent(store, tools, mw, script)
+    await run_agent(store, tools, mw, script)
+    assert calls.write == 2
+    assert await values(store, "cache", "write_file") == []
+
+
+async def test_cited_ok_false_for_unfetched_url_true_for_ledgered_or_unverified(
+    store: BaseStore, tools: list[BaseTool], clock: Clock
+) -> None:
+    def ev(url: str) -> Evidence:
+        return Evidence.model_validate(
+            {"claim": "c", "source_url": url, "retrieved_at": clock(), "kind": "docs"}
+        )
+
+    mw: list[AgentMiddleware] = [EvidenceStampMiddleware(STRIP, official_tier, clock)]
+    script = [tool_call("fetch_official_page", {"url": PAGE + "?gclid=abc"}), DONE]
+    await run_agent(store, tools, mw, script)
+
+    assert await cited_ok(ev(PAGE), store, "default", "p1") is True
+    assert await cited_ok(ev("https://cloud.google.com/other"), store, "default", "p1") is False
+    assert await cited_ok(ev(PAGE), store, "default", "other-project") is False
+    assert await cited_ok(ev("UNVERIFIED"), store, "default", "other-project") is True
+
+
+async def test_paid_tool_call_is_charged_to_budget(
+    s: Settings, store: BaseStore, tools: list[BaseTool], clock: Clock
+) -> None:
+    budget = CallBudget(s)
+    mw: list[AgentMiddleware] = [
+        BudgetMiddleware(budget, "finops"),
+        ToolCacheMiddleware({"price": 100}, clock),
+    ]
+    script = [tool_call("gcp_price_lookup", {"sku": "a"}), DONE]
+    await run_agent(store, tools, mw, script)
+    await run_agent(store, tools, mw, script)
+    summary = await budget.summary(store, "default", "t1", 1)
+    assert summary["by_role"]["finops"]["calls"] == 4
+    assert summary["usd"] == pytest.approx(0.05)
+
+
+async def test_model_calls_past_the_ceiling_raise(
+    s: Settings, store: BaseStore, tools: list[BaseTool]
+) -> None:
+    tight = s.model_copy(
+        update={
+            "resilience": s.resilience.model_copy(update={"run_model_call_ceiling": 1}),
+        }
+    )
+    script = [tool_call("gcp_price_lookup", {"sku": "a"}), DONE]
+    with pytest.raises(BudgetExceeded):
+        await run_agent(store, tools, [BudgetMiddleware(CallBudget(tight))], script)
+
+
+async def test_model_token_usage_is_priced_and_charged(
+    s: Settings, store: BaseStore, tools: list[BaseTool]
+) -> None:
+    budget = CallBudget(s)
+    usage = {"input_tokens": 1_000_000, "output_tokens": 100_000, "total_tokens": 1_100_000}
+    script = [AIMessage(content="done", usage_metadata=usage)]
+    rates = {"input": 2.0, "output": 10.0}
+    await run_agent(store, tools, [BudgetMiddleware(budget, "ciso", rates)], script)
+    summary = await budget.summary(store, "default", "t1", 1)
+    assert summary["usd"] == pytest.approx(3.0)
+    assert summary["by_role"]["ciso"]["calls"] == 1
+
+
+async def test_model_spend_past_the_limit_raises(
+    s: Settings, store: BaseStore, tools: list[BaseTool]
+) -> None:
+    capped = s.model_copy(
+        update={"resilience": s.resilience.model_copy(update={"run_spend_limit_usd": 1.0})}
+    )
+    usage = {"input_tokens": 1_000_000, "output_tokens": 0, "total_tokens": 1_000_000}
+    script = [AIMessage(content="done", usage_metadata=usage)]
+    mw: list[AgentMiddleware] = [BudgetMiddleware(CallBudget(capped), "ciso", {"input": 2.0})]
+    with pytest.raises(BudgetExceeded):
+        await run_agent(store, tools, mw, script)
+
+
+class Source:
+    def official_hosts(self) -> frozenset[str]:
+        return OFFICIAL
+
+
+def make_ctx(s: Settings, source_maps: Any = None) -> RunContext:
+    return RunContext(
+        settings=s,
+        runner=FakeAgentRunner({}),
+        budget=CallBudget(s),
+        tools={},
+        design_agent_factory=None,
+        library_for=None,
+        skills=None,
+        prompts=None,
+        source_maps=source_maps,
+    )
+
+
+def test_stack_order(s: Settings) -> None:
+    stack = middleware_for("ciso", make_ctx(s, Source()))
+    assert [type(m) for m in stack] == [
+        AuditMiddleware,
+        BudgetMiddleware,
+        ToolPolicyMiddleware,
+        ToolCacheMiddleware,
+        EvidenceStampMiddleware,
+        OutputValidationMiddleware,
+    ]
+
+
+async def test_stack_denies_by_default_and_uses_source_map_hosts(
+    s: Settings, store: BaseStore, tools: list[BaseTool], calls: Calls
+) -> None:
+    ctx = make_ctx(s, {"gcp": Source()})
+    script = [
+        tool_call("write_file", {"path": "/x", "content": "y"}, "c1"),
+        tool_call("fetch_official_page", {"url": "https://medium.com/p"}, "c2"),
+        tool_call("fetch_official_page", {"url": PAGE}, "c3"),
+        DONE,
+    ]
+    messages = await run_agent(store, tools, middleware_for("ciso", ctx), script)
+    statuses = [m.status for m in tool_messages(messages)]
+    assert statuses == ["error", "error", "success"]
+    assert (calls.write, calls.fetch) == (0, 1)
+    [entry] = await values(store, "evidence", "default", "p1")
+    assert entry["url"] == PAGE
+    unknown = await run_agent(
+        store,
+        tools,
+        middleware_for("no_such_role", ctx),
+        [tool_call("fetch_official_page", {"url": PAGE}), DONE],
+    )
+    assert [m.status for m in tool_messages(unknown)] == ["error"]
+
+
+class Out(BaseModel):
+    answer: str
+
+
+def no_forbidden_word(out: BaseModel) -> list[str]:
+    return ["answer contains 'maybe'"] if "maybe" in getattr(out, "answer", "") else []
+
+
+def runner_with_validator(s: Settings, monkeypatch: pytest.MonkeyPatch, model: Any) -> Any:
+    from csa.runtime import attempts
+
+    monkeypatch.setattr(attempts, "init_chat_model", lambda *_, **__: model)
+    return LangChainAgentRunner(s, lambda role: [OutputValidationMiddleware([no_forbidden_word])])
+
+
+async def test_validator_failure_is_revised_once_then_succeeds(
+    s: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    model = ScriptedChatModel(
+        script=[tool_call("Out", {"answer": "maybe"}), tool_call("Out", {"answer": "yes"})]
+    )
+    runner = runner_with_validator(s, monkeypatch, model)
+    assert await runner.run("lead", system="s", user="q", schema=Out) == Out(answer="yes")
+    assert model.requests == 2
+
+
+async def test_second_validator_failure_raises_malformed_output(
+    s: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    model = ScriptedChatModel(
+        script=[tool_call("Out", {"answer": "maybe"}), tool_call("Out", {"answer": "maybe"})]
+    )
+    runner = runner_with_validator(s, monkeypatch, model)
+    with pytest.raises(MalformedModelOutput, match="maybe"):
+        await runner.run("lead", system="s", user="q", schema=Out)
+    assert model.requests == 2
+
+
+def test_output_invalid_carries_every_violation() -> None:
+    err = OutputInvalid(["a", "b"])
+    assert err.violations == ["a", "b"] and "a; b" in str(err)
+
+
+def test_canonical_url_lowercases_host_drops_fragment_and_tracking_params() -> None:
+    url = "https://Cloud.Google.com/run?utm_source=x&keep=1&gclid=z#top"
+    assert canonical_url(url, STRIP) == "https://cloud.google.com/run?keep=1"
+    assert canonical_url("https://cloud.google.com", STRIP) == "https://cloud.google.com/"
+
+
+async def test_vendor_host_is_allowed_and_ledgered_as_vendor(
+    s: Settings, store: BaseStore, tools: list[BaseTool], calls: Calls
+) -> None:
+    ctx = make_ctx(s, Source())
+    vendor_page = "https://docs.grafana.com/intro"
+    script = [
+        tool_call("fetch_official_page", {"url": vendor_page}, "c1"),
+        tool_call("fetch_official_page", {"url": "https://medium.com/p"}, "c2"),
+        DONE,
+    ]
+    mw = middleware_for("ciso", ctx, vendor_hosts=frozenset({"grafana.com"}))
+    messages = await run_agent(store, tools, mw, script)
+    assert [m.status for m in tool_messages(messages)] == ["success", "error"]
+    [entry] = await values(store, "evidence", "default", "p1")
+    assert (entry["url"], entry["tier"]) == (vendor_page, "vendor")

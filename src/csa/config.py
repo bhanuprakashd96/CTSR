@@ -14,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, SecretStr, ValidationError
 
 ENV_PREFIX = "CSA__"
 DEFAULT_CONFIG_PATH = Path("config/csa.yaml")
+TOOL_POLICY_FILE = "tool_policy.yaml"
 TIERS = ("reasoning", "fast")
 REQUIRED_PARAMS = (
     "models.reasoning",
@@ -75,6 +76,7 @@ class Resilience(_Frozen):
     tool_timeout_s: float
     run_model_call_ceiling: int
     run_spend_limit_usd: float | None
+    model_usd_per_mtok: dict[str, float]
 
 
 class Cache(_Frozen):
@@ -172,6 +174,17 @@ def _read_yaml(path: Path) -> dict[str, Any]:
     return data
 
 
+def _with_default_tool_policy(data: dict[str, Any], config_path: Path) -> dict[str, Any]:
+    """Merge `tool_policy.yaml` (beside the config file) under `hooks.tool_policy`; roles set
+    in the config file win. Without the file no role has any tool (deny by default)."""
+    policy_path = config_path.with_name(TOOL_POLICY_FILE)
+    if not policy_path.is_file():
+        return data
+    hooks = dict(data.get("hooks") or {})
+    hooks["tool_policy"] = {**_read_yaml(policy_path), **(hooks.get("tool_policy") or {})}
+    return {**data, "hooks": hooks}
+
+
 def _apply_env_overrides(data: dict[str, Any], env: Mapping[str, str]) -> dict[str, Any]:
     out: dict[str, Any] = json.loads(json.dumps(data))
     for name, raw in env.items():
@@ -219,7 +232,9 @@ def load_settings(
 ) -> Settings:
     """Load YAML, apply CSA__ env overrides, attach env secrets; raise ConfigError naming
     every missing secret and unset required parameter."""
-    data = _apply_env_overrides(_read_yaml(config_path), env)
+    data = _apply_env_overrides(
+        _with_default_tool_policy(_read_yaml(config_path), config_path), env
+    )
     secrets = _secrets_from_env(env)
 
     problems = [f"missing secret: {n}" for n in REQUIRED_SECRETS if not env.get(n)]
