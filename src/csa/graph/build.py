@@ -50,6 +50,7 @@ from csa.stages.gates import (
     budget_gate_node,
     compliance_gate_node,
     decomposition_gate_node,
+    requirement_placement_node,
     review_gate,
 )
 from csa.stages.ideation import ideation_node
@@ -71,6 +72,7 @@ class Bound(Protocol):
 NODES: dict[str, Node] = {
     "intake": intake_node,
     "refine": refine_node,
+    "requirement_placement": requirement_placement_node,
     "framing": framing_node,
     "ask_missing_facts": ask_missing_facts_node,
     "decomposition_gate": decomposition_gate_node,
@@ -113,8 +115,24 @@ ROUTES: dict[str, Callable[[DesignState], str]] = {
 }
 # Where each node may go (for the drawn graph); every node may also end in the composer.
 DESTINATIONS: dict[str, tuple[str, ...]] = {
-    "intake": ("refine", "framing"),
-    "refine": ("framing", "ideation", "feasibility", "gcp_design", END),
+    "intake": ("refine", "requirement_placement", "framing"),
+    "refine": (
+        "requirement_placement",
+        "framing",
+        "ideation",
+        "feasibility",
+        "gcp_design",
+        "review_board",
+        END,
+    ),
+    "requirement_placement": (
+        "framing",
+        "ideation",
+        "feasibility",
+        "gcp_design",
+        "review_board",
+        END,
+    ),
     "framing": (
         "ask_missing_facts",
         "decomposition_gate",
@@ -133,7 +151,7 @@ DESTINATIONS: dict[str, tuple[str, ...]] = {
     "gcp_design": ("cost_review", "compliance_gate"),
     "cost_review": ("budget_gate", "review_gate_cost_review"),
     "review_gate_cost_review": ("review_board",),
-    "budget_gate": ("review_board", "gcp_design", "framing"),
+    "budget_gate": ("review_board", "gcp_design", "requirement_placement"),
     "review_board": ("gcp_design", "external_rebut", "external_review"),
     "external_rebut": ("external_review",),
     "external_review": ("planning", "external_rebut", "external_review", "gcp_design"),

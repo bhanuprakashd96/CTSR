@@ -5,6 +5,7 @@ from typing import Any
 
 import pytest
 from langgraph.store.memory import InMemoryStore
+from langgraph.types import Command
 
 from csa.graph.state import ConstraintDelta
 from csa.memory.documents import ExtractedInsight, Extraction
@@ -20,7 +21,7 @@ from tests.graph.conftest import (
     put_profile,
     turn,
 )
-from tests.graph.test_refine import Graph, state_of, updates_of
+from tests.graph.test_refine import EXTENDS_FIRST, Graph, state_of, updates_of
 
 SOP_TEXT = (
     "Cloud spend for this programme must not exceed 1000 USD a month.\n"
@@ -198,9 +199,11 @@ async def test_requirement_change_reopens_framing_with_the_new_requirement(
         document_extractor=[
             Extraction(insights=[insight("requirement_change", REQUIREMENT_LINE)])
         ],
+        requirements_analyst=[EXTENDS_FIRST],
     )  # fmt: skip
 
     ran = await executed(graph, doc_turn(sop))
+    ran += await executed(graph, Command(resume={"decision": "accept"}))
 
     assert ran[:3] == ["intake", "refine", "framing"]
     assert (await state_of(graph))["requirement"].endswith(

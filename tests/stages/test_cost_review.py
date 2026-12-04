@@ -12,6 +12,8 @@ from langgraph.types import Command
 
 from csa.config import Settings
 from csa.graph.state import DesignState
+from csa.requirements.intake import IntakeAssessment, RelatedRequirement
+from csa.requirements.registry import RequirementRegistry
 from csa.schemas.decision import CoverageArea
 from csa.schemas.design import CloudDesign, CostEstimate, PillarFinding
 from csa.schemas.profile import OrgProfile
@@ -25,7 +27,7 @@ from csa.stages.cost_review import (
     cost_driving_areas,
     cost_review_node,
 )
-from csa.stages.gates import budget_gate_node
+from csa.stages.gates import budget_gate_node, requirement_placement_node
 from tests.fakes import FakeAgentRunner
 from tests.grounding.conftest import RUN_PAGE, evidence
 from tests.stages.conftest import BRIEF, MakeGroundedCtx, cfg, pause, stage_record
@@ -318,6 +320,7 @@ def gate_graph(
     graph = StateGraph(DesignState)
     graph.add_node("cost_review", partial(cost_review_node, ctx=ctx))
     graph.add_node("budget_gate", partial(budget_gate_node, ctx=ctx))
+    graph.add_node("requirement_placement", partial(requirement_placement_node, ctx=ctx))
     graph.add_node("review_board", review_board)
     graph.add_node("framing", framing)
     graph.add_node("gcp_design", gcp_design)
@@ -350,6 +353,7 @@ def paused_gate(make_grounded_ctx: MakeGroundedCtx, store: InMemoryStore) -> Cal
         script: dict[str, list[Any]] = {
             "finops": [cost_out(), CHEAPEST, *(extra_script or {}).get("finops", [])],
             "solution_architect": [pillars(), pillars()],
+            "requirements_analyst": (extra_script or {}).get("requirements_analyst", []),
         }
         graph, runner = gate_graph(make_grounded_ctx, script, store)
         first = await graph.ainvoke(gate_input(), cfg())
@@ -401,14 +405,28 @@ async def test_new_budget_reruns_design_for_the_cost_driving_areas(
     assert done["stage_notes"][-1] == "reached:gcp_design"
 
 
-async def test_reduce_scope_goes_to_framing_with_the_amended_requirement(
-    paused_gate: Callable[..., Any],
+async def test_reduce_scope_is_placed_by_intake_then_goes_to_framing(
+    paused_gate: Callable[..., Any], store: InMemoryStore
 ) -> None:
-    graph, _ = await paused_gate()
+    await RequirementRegistry("default").register(
+        store, "Show an analytics dashboard", "functional", "p1", "chat", idem_key="k"
+    )
+    cut = IntakeAssessment(
+        related=[
+            RelatedRequirement(requirement_id="REQ-001", relationship="conflicts", reason="cut")
+        ],
+        placement="existing_project",
+    )
+    graph, _ = await paused_gate({"requirements_analyst": [cut]})
     text = "drop the analytics dashboard"
-    done = await graph.ainvoke(
+    placing = await graph.ainvoke(
         Command(resume={"action": "reduce_scope", "text": f"  {text} "}), cfg()
     )
+    value = pause(placing)
+    assert value["type"] == "requirement_placement"
+    assert value["conflicts"][0]["existing"] == "Show an analytics dashboard"
+
+    done = await graph.ainvoke(Command(resume={"decision": "accept"}), cfg())
 
     assert done["budget_decision"] == {"action": "reduce_scope", "text": text}
     assert done["requirement"] == f"Build it\n\nScope reduction: {text}"

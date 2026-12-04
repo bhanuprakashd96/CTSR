@@ -27,6 +27,7 @@ from csa.stages.gates import (
     ask_missing_facts_node,
     compliance_gate_node,
     decomposition_gate_node,
+    requirement_placement_node,
     review_gate,
 )
 from csa.stages.intake import intake_node
@@ -172,6 +173,7 @@ def build_graph(
         "decomposition_gate": decomposition_gate_node,
         "compliance_gate": compliance_gate_node,
         "register_requirements": register_requirements_node,
+        "requirement_placement": requirement_placement_node,
     }
     for name, fn in real.items():
         graph.add_node(name, partial(fn, ctx=ctx))

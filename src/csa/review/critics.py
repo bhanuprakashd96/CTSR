@@ -16,6 +16,7 @@ from csa.graph.state import DesignState, effective_profile
 from csa.grounding.checks import evidence_defects, model_surface_defects
 from csa.grounding.source_map import SourceMap
 from csa.program.model import Interface, Program, SharedDecision
+from csa.requirements.registry import RequirementRegistry
 from csa.requirements.trace import TraceIndex
 from csa.schemas.decision import CoverageArea, DecisionRecord, Evidence
 from csa.schemas.design import CloudDesign
@@ -280,19 +281,37 @@ async def failure_mode_critic(state: DesignState, ctx: RunContext) -> list[Objec
 
 
 async def traceability_critic(state: DesignState, ctx: RunContext) -> list[Objection]:
-    """Every record, component and failure mode links to a live requirement."""
+    """Every record, component and failure mode links to a live requirement. Requirement status
+    is the registry's, so an element left serving only withdrawn requirements is flagged for
+    removal with the withdrawal that orphaned it."""
     design = state["design"]
     records = {r.id for r in design.records}
-    orphans = TraceIndex(design, state.get("requirements") or []).orphans()
-    return [
-        make_objection(
-            "traceability_critic",
-            f"{o}: serves no live requirement",
-            record_id=o if o in records else None,
-            target=None if o in records else o,
+    known = {r.id: r for r in state.get("requirements") or []}
+    registry = RequirementRegistry(state["org_id"])
+    known |= {r.id: r for r in await registry.list(get_store(), project_id=state["project_id"])}
+    index = TraceIndex(design, known.values())
+    out = []
+    for o in index.orphans():
+        withdrawn = [rid for rid in _served(index, o) if rid in known and not known[rid].is_live]
+        text = f"{o}: serves no live requirement"
+        if withdrawn:
+            text += f" (withdrawn: {', '.join(withdrawn)}); flagged for removal"
+        out.append(
+            make_objection(
+                "traceability_critic",
+                text,
+                record_id=o if o in records else None,
+                target=None if o in records else o,
+            )
         )
-        for o in orphans
-    ]
+    return out
+
+
+def _served(index: TraceIndex, element_id: str) -> list[str]:
+    try:
+        return index.why(element_id)
+    except KeyError:
+        return []
 
 
 async def standards_critic(state: DesignState, ctx: RunContext) -> list[Objection]:

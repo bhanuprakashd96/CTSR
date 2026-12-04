@@ -6,6 +6,7 @@ from langgraph.types import Command
 
 from csa.context import RunContext
 from csa.memory.store import NS
+from csa.requirements.intake import IntakeAssessment
 from csa.schemas.profile import OrgProfile
 from csa.stages.intake import PROFILE_KEY
 from tests.fakes import FakeAgentRunner
@@ -51,7 +52,10 @@ async def test_oversized_requirement_routes_to_decomposition_gate(
 async def test_decomposition_approve_keeps_proposal_and_reject_continues_as_one(
     make_ctx: MakeCtx, store: InMemoryStore
 ) -> None:
-    runner = FakeAgentRunner({"framing": [framed(scope_over=SPLIT)] * 2})
+    # Thread b's first run is compared with thread a's requirements: unrelated, so no pause.
+    runner = FakeAgentRunner(
+        {"framing": [framed(scope_over=SPLIT)] * 2, "requirements_analyst": [IntakeAssessment()]}
+    )
     graph = build_graph(make_ctx(runner), store)
 
     await graph.ainvoke(human("Big"), cfg("a"))
@@ -243,7 +247,9 @@ async def test_compliance_gate_rejects_incomplete_decisions(
 async def test_review_gate_pauses_only_when_stage_listed(
     make_ctx: MakeCtx, store: InMemoryStore
 ) -> None:
-    runner = FakeAgentRunner({"framing": [framed()] * 2})
+    runner = FakeAgentRunner(
+        {"framing": [framed()] * 2, "requirements_analyst": [IntakeAssessment()]}
+    )
     graph = build_graph(make_ctx(runner), store, gate_stages=("framing",))
 
     passed = await graph.ainvoke(human("Build it"), cfg("a"))

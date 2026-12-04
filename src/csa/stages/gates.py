@@ -3,22 +3,35 @@ it, and validates the resume payload: an invalid one re-interrupts with the vali
 
 from __future__ import annotations
 
+import uuid
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from typing import Any, Literal, TypeVar
 
-from langgraph.config import get_store
+from langchain_core.messages import AIMessage
+from langgraph.config import get_config, get_store
+from langgraph.graph import END
 from langgraph.types import Command, interrupt
 from pydantic import ValidationError, field_validator, model_validator
 
 from csa.context import RunContext
 from csa.graph.state import DesignState, effective_profile
 from csa.program.service import projects_from_proposal
+from csa.requirements.intake import (
+    IntakeResult,
+    PlacementDecision,
+    apply_intake,
+    classify_intake,
+    program_id_for,
+)
+from csa.requirements.registry import RequirementRegistry
+from csa.requirements.trace import TraceIndex
 from csa.schemas.base import Frozen
 from csa.schemas.design import AcceptedRisk, ExceptionApproval
 from csa.stages.cost_review import cost_driving_areas, expected_monthly_usd
 
 M = TypeVar("M", bound=Frozen)
+PLACEMENT = "requirement_placement"
 
 
 def _describe(error: ValidationError) -> str:
@@ -264,14 +277,139 @@ async def budget_gate_node(state: DesignState, *, ctx: RunContext) -> Command[An
             },
             goto="gcp_design",
         )
+    result = await classify_intake(
+        reply.text or "",
+        RequirementRegistry(state["org_id"]),
+        ctx,
+        store=get_store(),
+        project_id=state["project_id"],
+    )
     return Command(
         update={
             "budget_decision": {"action": "reduce_scope", "text": reply.text},
-            "requirement": f"{state['requirement']}\n\nScope reduction: {reply.text}",
+            "intake_result": result,
             "approved_decomposition": None,
+            "rerun_areas": None,
+            "start_stage": None,
         },
-        goto="framing",
+        goto=PLACEMENT,
     )
+
+
+def _placement_payload(result: IntakeResult) -> dict[str, Any]:
+    return {
+        "type": "requirement_placement",
+        "requirement": result.requirement_text,
+        "placement": result.placement,
+        "target_project_id": result.target_project_id,
+        "target_program_id": result.target_program_id,
+        "rationale": result.rationale,
+        "related": [r.model_dump() for r in result.related],
+        "conflicts": [
+            {
+                "requirement_id": r.requirement_id,
+                "existing": r.text,
+                "new": result.requirement_text,
+                "reason": r.reason,
+            }
+            for r in result.conflicts
+        ],
+        "options": ["accept", "edit", "reject"],
+    }
+
+
+def _final(
+    result: IntakeResult, decision: PlacementDecision, here: str, new_id: str
+) -> IntakeResult:
+    """The placement to apply: the human's edit over the proposal, with every target filled in.
+    A new project or program member is this run's project (`new_id` is `here` on a first run)."""
+    edited = decision.decision == "edit"
+    placement = decision.placement if edited and decision.placement else result.placement
+    if placement == "existing_project":
+        target = decision.target_project_id or result.target_project_id or here
+    else:
+        target = new_id
+    final = result.model_copy(
+        update={
+            "placement": placement,
+            "target_project_id": target,
+            "target_program_id": decision.target_program_id or result.target_program_id,
+        }
+    )
+    if placement == "program_member":
+        return final.model_copy(update={"target_program_id": program_id_for(final, target)})
+    return final.model_copy(update={"target_program_id": None})
+
+
+def _rerun_areas(state: DesignState, changed: list[str]) -> list[str] | None:
+    """Areas the change reaches by its trace, merged with those of changes already queued this
+    turn; None means every area."""
+    design, mine = state.get("design"), None
+    if design is not None and changed:
+        impacted, _ = TraceIndex(design, state.get("requirements") or []).impact(changed)
+        mine = [a.value for a in impacted] or None
+    if not state.get("start_stage"):
+        return mine
+    queued = state.get("rerun_areas")
+    return None if queued is None or mine is None else list(dict.fromkeys([*queued, *mine]))
+
+
+def _ended(state: DesignState, text: str, update: dict[str, Any] | None = None) -> Command[Any]:
+    """Replies, then runs any change already queued this turn, else ends the turn."""
+    start = state.get("start_stage")
+    update = {**(update or {}), "messages": [AIMessage(content=text)]}
+    return Command(update=update, goto=start or END)
+
+
+async def requirement_placement_node(state: DesignState, *, ctx: RunContext) -> Command[Any]:
+    """Confirms where a new or changed requirement belongs, applies it, and routes the run. A
+    change to an existing design, or a requirement related to existing ones, pauses for the
+    human; a conflict always shows both texts. On a first run the placement only decides where
+    the run's project sits (framing registers its requirements); a rejected first placement is
+    designed as an independent project, and a rejected change is dropped."""
+    result: IntakeResult = state["intake_result"]
+    is_change = bool(state.get("requirements") or state.get("design"))
+    here = state["project_id"]
+    if is_change or result.related:
+        decision = ask(_placement_payload(result), PlacementDecision)
+    else:
+        decision = PlacementDecision(decision="accept")
+    if decision.decision == "reject":
+        if is_change:
+            return _ended(state, "The change was not applied; the existing requirements stand.")
+        return Command(update={"intake_result": result}, goto="framing")
+    run_key = f"{get_config()['configurable']['thread_id']}:{state.get('run_seq', 0)}:intake"
+    new_id = str(uuid.uuid5(uuid.NAMESPACE_URL, run_key)) if is_change else here
+    final = _final(result, decision, here, new_id)
+    target = final.target_project_id
+    changed = await apply_intake(
+        final, decision, RequirementRegistry(state["org_id"]), ctx.programs,
+        store=get_store(), idem_key=run_key, register=is_change or target != here,
+    )  # fmt: skip
+    update: dict[str, Any] = {"intake_result": final}
+    if final.target_program_id:
+        update["program_id"] = final.target_program_id
+    if target != here and final.placement == "existing_project":
+        return _ended(state, f"Placed in project {target}; refine that project to design it.")
+    if target != here:
+        update |= {
+            "project_id": target, "requirement": final.requirement_text, "design": None,
+            "requirements": [], "rerun_areas": None, "start_stage": "framing",
+        }  # fmt: skip
+        return Command(update=update, goto="framing")
+    if not is_change:
+        return Command(update=update, goto="framing")
+    if not changed:
+        ids = ", ".join(r.requirement_id for r in final.related)
+        return _ended(state, f"Already covered by {ids}; nothing to change.", update)
+    scope_cut = (state.get("budget_decision") or {}).get("action") == "reduce_scope"
+    label = "Scope reduction" if scope_cut else "Requirement change"
+    update |= {
+        "requirement": f"{state.get('requirement', '')}\n\n{label}: {final.requirement_text}",
+        "rerun_areas": _rerun_areas(state, changed),
+        "start_stage": "framing",
+    }
+    return Command(update=update, goto="framing")
 
 
 def review_gate(stage: str) -> Callable[..., Awaitable[dict[str, Any]]]:

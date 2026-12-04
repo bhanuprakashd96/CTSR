@@ -1,5 +1,6 @@
 """Intake: the first node of every turn. Owns identity, project id and run sequence, and decides
-whether the turn is a first run (framing) or a refinement of an existing package."""
+whether the turn is a first run or a refinement of an existing package. A first run in an org
+that already has other projects' requirements is classified and placed before framing."""
 
 from __future__ import annotations
 
@@ -13,6 +14,8 @@ from langgraph.types import Command
 from csa.context import RunContext
 from csa.graph.state import DesignState
 from csa.memory.store import NS
+from csa.requirements.intake import classify_intake
+from csa.requirements.registry import RequirementRegistry
 from csa.schemas.profile import OrgProfile
 
 PROFILE_KEY = "current"
@@ -45,5 +48,12 @@ async def intake_node(state: DesignState, *, ctx: RunContext) -> Command[Any]:
     }
     if state.get("package_path"):
         return Command(update=update, goto="refine")
-    update |= {"requirement": latest_human_text(state), "clarification_round": 0}
-    return Command(update=update, goto="framing")
+    text = latest_human_text(state)
+    update |= {"requirement": text, "clarification_round": 0}
+    registry = RequirementRegistry(org_id)
+    store, project_id = get_store(), update["project_id"]
+    if not any(r.is_live and r.project_id != project_id for r in await registry.list(store)):
+        return Command(update=update, goto="framing")
+    result = await classify_intake(text, registry, ctx, store=store, project_id=project_id)
+    update |= {"intake_result": result, "requirements": []}
+    return Command(update=update, goto="requirement_placement")

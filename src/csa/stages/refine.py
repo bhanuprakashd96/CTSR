@@ -34,6 +34,8 @@ from csa.grounding.freshness import revalidate
 from csa.hooks.evidence import UNVERIFIED
 from csa.memory.documents import DocumentInsight, DocumentRejected, import_document
 from csa.memory.versions import list_versions
+from csa.requirements.intake import IntakeResult, classify_intake
+from csa.requirements.registry import RequirementRegistry
 from csa.requirements.trace import TraceIndex
 from csa.review.stakeholders import HUMAN_KEY
 from csa.runtime.attempts import build_model
@@ -42,6 +44,7 @@ from csa.schemas.decision import DecisionRecord
 from csa.schemas.manifest import Objection
 from csa.schemas.profile import OrgProfile
 from csa.stages.cost_review import cost_driving_areas
+from csa.stages.gates import PLACEMENT
 from csa.stages.intake import latest_human_text
 from csa.standards.conformance import impacted_by_standards
 
@@ -197,17 +200,19 @@ def _component_override(state: DesignState, out: RefineOutput, text: str) -> dic
     }
 
 
-def _requirement_change(state: DesignState, out: RefineOutput, text: str) -> dict[str, Any]:
-    areas = None
-    if (design := state.get("design")) and out.requirement_ids:
-        impacted, _ = TraceIndex(design, state.get("requirements") or []).impact(
-            out.requirement_ids
-        )
-        areas = [a.value for a in impacted] or None
+async def _classified(state: DesignState, ctx: RunContext, text: str) -> IntakeResult:
+    registry = RequirementRegistry(state["org_id"])
+    return await classify_intake(
+        text, registry, ctx, store=get_store(), project_id=state["project_id"]
+    )
+
+
+async def _requirement_change(state: DesignState, ctx: RunContext, text: str) -> dict[str, Any]:
+    """Classified and placed by intake; the placement decides the rerun."""
     return {
-        "requirement": _appended(state, "Requirement change", text),
-        "rerun_areas": areas,
-        "start_stage": start_stage_for("requirement_change"),
+        "intake_result": await _classified(state, ctx, text),
+        "rerun_areas": None,
+        "start_stage": None,
     }
 
 
@@ -256,7 +261,7 @@ async def _plan(
     if out.kind == "component_override":
         return _component_override(state, out, text)
     if out.kind == "requirement_change":
-        return _requirement_change(state, out, text)
+        return await _requirement_change(state, ctx, text)
     if out.kind == "continue_after_buy":
         return _continue_after_buy(state)
     return await _start_next_project(state, ctx)
@@ -333,8 +338,9 @@ async def _apply_insights(
     state: DesignState, ctx: RunContext, fresh: list[DocumentInsight], errors: list[str]
 ) -> Command[Any]:
     """Routes imported insights: constraints and decisions become constraint changes, requirement
-    changes reopen framing, concerns become open objections on a board re-review, and open
-    questions are asked in chat. Without a change to apply the turn ends here."""
+    changes are classified and placed by intake, concerns become open objections on a board
+    re-review, and open questions are asked in chat. Without a change to apply the turn ends
+    here."""
     system, work = ctx.prompts.get(ROLE).text, state
     notes, stages, areas = list(errors), list[str](), list[list[str] | None]()
     for i in (i for i in fresh if i.kind in CONSTRAINT_KINDS):
@@ -345,33 +351,32 @@ async def _apply_insights(
         work = {**work, "profile_overrides": got["profile_overrides"]}
         stages.append(got["start_stage"])
         areas.append(got["rerun_areas"])
-    for i in (i for i in fresh if i.kind == "requirement_change"):
-        work = {**work, "requirement": _appended(work, "Requirement change", i.text)}
-        stages.append(start_stage_for("requirement_change") or "framing")
-        areas.append(None)
+    changes = [i.text for i in fresh if i.kind == "requirement_change"]
     concerns = [_imported_objection(i) for i in fresh if i.kind == "stakeholder_concern"]
     if concerns:
         stages.append(CONCERN_START)
         areas.append(None)
     questions = [i.text for i in fresh if i.kind == "open_question"]
     recorded: dict[str, Any] = {"insights": fresh, "pending_inputs": []}
-    if not stages:
+    if not stages and not changes:
         reply = AIMessage(content=_notice(fresh, notes, questions) or "Nothing new to import.")
         update = {**recorded, "open_questions": questions, "messages": [reply]}
         return Command(update=update, goto=END)
     update = {**await _reopen(state, ctx), **recorded}
+    if work.get("profile_overrides") != state.get("profile_overrides"):
+        update["profile_overrides"] = work["profile_overrides"]
     update |= {
-        k: work[k] for k in ("profile_overrides", "requirement") if work.get(k) != state.get(k)
-    }
-    update |= {
-        "rerun_areas": _merged_areas(areas),
-        "start_stage": _earliest(stages),
+        "rerun_areas": _merged_areas(areas) if stages else None,
+        "start_stage": _earliest(stages) if stages else None,
         "human_objections": [*update["human_objections"], *concerns],
         "open_questions": Reset(questions),
         "stage_notes": Reset([*update["stage_notes"].items, *notes]),
     }
     if text := _notice(fresh, notes, questions):
         update["messages"] = [AIMessage(content=text)]
+    if changes:
+        update["intake_result"] = await _classified(state, ctx, "\n".join(changes))
+        return Command(update=update, goto=PLACEMENT)
     return Command(update=update, goto=update["start_stage"])
 
 
@@ -402,4 +407,5 @@ async def refine_node(state: DesignState, *, ctx: RunContext) -> Command[Any]:
     update = {**await _reopen(state, ctx), **plan}
     if impacted:
         update["stage_notes"] = Reset([*update["stage_notes"].items, *impacted])
-    return Command(update=update, goto=update["start_stage"])
+    goto = PLACEMENT if "intake_result" in plan else plan["start_stage"]
+    return Command(update=update, goto=goto)

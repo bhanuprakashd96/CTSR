@@ -12,6 +12,7 @@ from csa.graph.state import ConstraintDelta
 from csa.memory.versions import list_versions
 from csa.program.model import ProgramProject
 from csa.program.service import ProgramService
+from csa.requirements.intake import IntakeAssessment, RelatedRequirement
 from csa.schemas.design import AcceptedRisk, ExceptionApproval
 from csa.schemas.manifest import Objection
 from csa.stages.refine import FORK_HINT, RefineOutput, refine_middleware
@@ -36,6 +37,10 @@ from tests.grounding.conftest import NOW, RUN_PAGE, evidence
 from tests.stages.conftest import framed
 
 Graph = Callable[..., Any]
+EXTENDS_FIRST = IntakeAssessment(
+    related=[RelatedRequirement(requirement_id="REQ-001", relationship="extends", reason="r")],
+    placement="existing_project",
+)
 RERUN_FROM_DESIGN = [
     "intake", "refine", "gcp_design", "cost_review", "review_board", "external_review",
     "planning", "composer",
@@ -293,7 +298,7 @@ async def test_every_rerun_kind_takes_common_reset_path_and_increments_run_seq(
     stubs.design_records = lambda: [run_record(evidence=[stale]), sql_record()]
     tools = FakeTools()
     graph = graph_for(
-        SchemaRunner({"refine": kind_script(kind)}),
+        SchemaRunner({"refine": kind_script(kind), "requirements_analyst": [EXTENDS_FIRST]}),
         tools=tools,
         programs=await program_with_next(store),
     )
@@ -303,6 +308,8 @@ async def test_every_rerun_kind_takes_common_reset_path_and_increments_run_seq(
     await graph.aupdate_state(cfg(), {"human_objections": [imported]})
 
     reset = await updates_of(graph, turn("change it"), "refine")
+    if kind == "requirement_change":
+        await executed(graph, Command(resume={"decision": "accept"}))
 
     assert reset["status"] == "draft" and reset["signoffs"] == [] and reset["error"] is None
     assert reset["board_settled"] is False and reset["debate_round"] == 0
@@ -327,11 +334,16 @@ async def test_start_next_project_without_a_planned_project_says_so(
 async def test_requirement_change_reruns_framing_then_design_for_impacted_areas(
     graph_for: Graph, stubs: Stubs
 ) -> None:
-    change = RefineOutput(kind="requirement_change", requirement_ids=["R-1"])
-    graph = graph_for(SchemaRunner({"refine": [change]}))
+    stubs.design_records = lambda: [
+        run_record(requirement_ids=["REQ-001"]),
+        sql_record(requirement_ids=["REQ-001"]),
+    ]
+    change = RefineOutput(kind="requirement_change")
+    graph = graph_for(SchemaRunner({"refine": [change], "requirements_analyst": [EXTENDS_FIRST]}))
     await executed(graph, first_turn())
 
     ran = await executed(graph, turn("Answers must also cover payroll."))
+    ran += await executed(graph, Command(resume={"decision": "accept"}))
 
     assert ran[:3] == ["intake", "refine", "framing"] and ran[-1] == "composer"
     assert stubs.design_calls[-1]["areas"] == ["compute_model", "operational_db"]
