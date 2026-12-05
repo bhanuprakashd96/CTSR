@@ -186,3 +186,15 @@ async def test_revalidate_flags_an_unreadable_catalog(
     )  # fmt: skip
     _, flags = await revalidate(design(rec), make_tools(), s, clock=lambda: NOW)
     assert flags == ["r1: model lifecycle could not be read from the catalog"]
+
+
+async def test_revalidate_does_not_flag_a_missing_catalog_on_azure(
+    make_tools: MakeTools, s: Settings
+) -> None:
+    rec = record(
+        layer="models", chosen="gpt-4.1", provider="azure", model_surface="azure_foundry",
+        evidence=[],
+    )  # fmt: skip
+    azure = design(rec).model_copy(update={"cloud": "azure"})
+    _, flags = await revalidate(azure, make_tools(), s, clock=lambda: NOW)
+    assert flags == []

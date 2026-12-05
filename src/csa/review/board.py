@@ -17,6 +17,7 @@ from langgraph.types import Command
 from csa.context import RunContext
 from csa.graph.state import DesignState, Reset
 from csa.requirements.trace import TraceIndex
+from csa.review.critics import catalog_notes
 from csa.review.stakeholders import (
     DEVILS_ADVOCATE,
     RACI,
@@ -324,6 +325,7 @@ async def review_board_node(state: DesignState, *, ctx: RunContext) -> Command[A
     reviewed: DesignState = {**state, "assessments": assessments}
     for critic in ctx.critics:
         raised += await _run_critic(critic, reviewed, ctx)
+    notes = [*notes, *await catalog_notes(reviewed, ctx)]
     agent = list({o.id: o for o in raised}.values())
     human = list(state.get("human_objections") or [])
     rulings = await arbiter_rule(agent, state, ctx)

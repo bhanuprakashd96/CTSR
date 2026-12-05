@@ -33,6 +33,10 @@ from csa.standards.model import StandardsPack
 OVERVIEW = "overview"
 Critic = Callable[[DesignState, RunContext], Awaitable[list[Objection]]]
 Severity = Literal["must", "should"]
+CATALOG_SKIPPED_NOTE = (
+    "catalog check skipped: Azure has no model catalog API; "
+    "models are checked against the Foundry pages"
+)
 
 
 def make_objection(
@@ -151,7 +155,10 @@ def _catalog_defects(
 def model_defects(
     records: Iterable[DecisionRecord], catalog: Sequence[Any] | None, cloud: Cloud
 ) -> list[str]:
-    """Lifecycle defects of every chosen model; catalog membership only for the cloud's own."""
+    """Lifecycle defects of every chosen model; catalog membership only for the cloud's own. A
+    cloud without a model catalog API has nothing to check against."""
+    if not profile_for(cloud).has_model_catalog_api:
+        return []
     out: list[str] = []
     for r in records:
         if catalog is None:
@@ -185,6 +192,15 @@ async def catalog_critic(state: DesignState, ctx: RunContext) -> list[Objection]
     defects = _catalog_defects(billed, await tools.service_names() if billed else set(), cloud)
     defects += model_defects(models, await tools.catalog_models() if models else [], cloud)
     return [make_objection("catalog_critic", d, record_id=d.split(":", 1)[0]) for d in defects]
+
+
+async def catalog_notes(state: DesignState, ctx: RunContext) -> list[str]:
+    """A stage note when the design has models but its cloud has no model catalog to check them."""
+    cloud = design_cloud(state)
+    has_models = any(r.layer == CoverageArea.models for r in _active(state["design"]))
+    if profile_for(cloud).has_model_catalog_api or not has_models:
+        return []
+    return [CATALOG_SKIPPED_NOTE]
 
 
 async def profile_critic(state: DesignState, ctx: RunContext) -> list[Objection]:

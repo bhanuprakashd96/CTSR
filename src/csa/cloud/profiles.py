@@ -37,6 +37,7 @@ class CloudProfile(Frozen):
     price_catalog: str
     model_catalog: str
     model_page_entry: str | None = None
+    has_model_catalog_api: bool = True
     model_id_rule: str = ""
     catalog_id_rule: str = ""
     unfiltered_model_cap: int = MAX_CATALOG_MODELS
@@ -98,6 +99,7 @@ PROFILES: Mapping[Cloud, CloudProfile] = {
         price_catalog="retail price list",
         model_catalog="Foundry model catalog",
         model_page_entry="foundry_models",
+        has_model_catalog_api=False,
         model_id_rule=(
             "For a model decision, put the exact Foundry model name from the Foundry models page "
             "in `chosen` (for example `gpt-4o`), not a marketing name."

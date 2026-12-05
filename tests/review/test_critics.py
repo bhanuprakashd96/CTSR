@@ -8,8 +8,10 @@ from langgraph.store.memory import InMemoryStore
 from csa.context import RunContext
 from csa.grounding.gcp_models import PublisherModel
 from csa.review.critics import (
+    CATALOG_SKIPPED_NOTE,
     CRITICS,
     catalog_critic,
+    catalog_notes,
     coverage_critic,
     diagram_critic,
     failure_mode_critic,
@@ -201,6 +203,60 @@ async def test_aws_model_not_in_bedrock_catalog_is_flagged(
     unreadable = aws_ctx(make_ctx, source_maps, FakeCatalogTools(None, None))
     got = await run_critic(catalog_critic, unreadable, store, design=records, cloud="aws")
     assert texts(got)[0] == "s1: the AWS price list could not be read to confirm 'Amazon S3'"
+
+
+FOUNDRY_PAGE = "https://learn.microsoft.com/en-us/azure/foundry/foundry-models/concepts/models-sold-directly-by-azure"
+
+
+async def test_azure_models_skip_catalog_check_with_note(
+    make_ctx: MakeCtx, store: InMemoryStore, source_maps: dict[str, Any]
+) -> None:
+    ctx = make_ctx(
+        source_maps=source_maps, tools={"azure": FakeCatalogTools({"azure functions"}, None)}
+    )
+    d = design(
+        rec("s1", catalog_ids=["Azure Functions"], provider="azure"),
+        rec("s2", catalog_ids=["Azure Funky"], provider="azure"),
+        rec("m1", "models", chosen="gpt-4.1", provider="azure", model_surface="azure_foundry"),
+    ).model_copy(update={"cloud": "azure"})
+    got = await run_critic(catalog_critic, ctx, store, design=d, cloud="azure")
+    assert texts(got) == ["s2: catalog id 'Azure Funky' is not in the Azure retail price list"]
+    notes = await in_graph(store, lambda st: catalog_notes(st, ctx), design=d, cloud="azure")
+    assert notes == [CATALOG_SKIPPED_NOTE]
+    assert CATALOG_SKIPPED_NOTE == (
+        "catalog check skipped: Azure has no model catalog API; "
+        "models are checked against the Foundry pages"
+    )
+    no_models = design(rec("s1", catalog_ids=["Azure Functions"], provider="azure"))
+    none = await in_graph(store, lambda st: catalog_notes(st, ctx), design=no_models, cloud="azure")
+    assert none == []
+
+
+async def test_catalog_notes_are_empty_where_the_cloud_has_a_catalog(
+    make_ctx: MakeCtx, store: InMemoryStore
+) -> None:
+    ctx = make_ctx(tools={"gcp": FakeCatalogTools(set(), [])})
+    d = design(rec("m1", "models", chosen="gemini-2.5-pro", model_surface="vertex_ai"))
+    assert await in_graph(store, lambda st: catalog_notes(st, ctx), design=d) == []
+
+
+async def test_research_completeness_critic_needs_the_foundry_page_on_azure(
+    make_ctx: MakeCtx, store: InMemoryStore, source_maps: dict[str, Any]
+) -> None:
+    ctx = make_ctx(source_maps=source_maps)
+
+    def model(url: str) -> Any:
+        ev = [evidence(RUN_PAGE), evidence(LAUNCH, "launch_stage"),
+              evidence(url, "model", surface="azure_foundry")]  # fmt: skip
+        return rec("m1", "models", chosen="gpt-4.1", provider="azure",
+                   model_surface="azure_foundry", evidence=ev)  # fmt: skip
+
+    bad = design(model(MODEL_PAGE))
+    got = await run_critic(research_completeness_critic, ctx, store, design=bad, cloud="azure")
+    assert texts(got) == ["m1: models record must cite the Azure model page (foundry_models)"]
+    good = design(model(FOUNDRY_PAGE))
+    assert await run_critic(research_completeness_critic, ctx, store, design=good,
+                            cloud="azure") == []  # fmt: skip
 
 
 async def test_aws_critic_uses_the_aws_tools_not_gcp(

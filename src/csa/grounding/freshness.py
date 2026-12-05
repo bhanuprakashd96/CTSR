@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import re
 
+from csa.cloud.profiles import profile_for
 from csa.config import Settings
 from csa.grounding.fetch import FetchedPage
 from csa.grounding.tools import GroundingTools, judge_claim
@@ -105,7 +106,7 @@ async def revalidate(
         records.append(refreshed)
         flags += found
     models = [r for r in records if r.layer == CoverageArea.models and not r.not_needed]
-    if models:
+    if models and profile_for(design.cloud).has_model_catalog_api:
         catalog = await tools.catalog_models()
         for record in models:
             if catalog is None:

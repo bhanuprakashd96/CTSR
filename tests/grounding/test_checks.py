@@ -305,3 +305,24 @@ def test_aws_model_surface_must_be_a_bedrock_surface(source_maps: dict[str, Sour
     ]
     skipped = record(layer="models", not_needed=True, evidence=[])
     assert model_surface_defects(skipped, source_maps["aws"], "aws") == []
+
+
+FOUNDRY_PAGE = "https://learn.microsoft.com/en-us/azure/foundry/foundry-models/concepts/models-sold-directly-by-azure"
+
+
+def azure_model_record(*urls: str, surface: str = "azure_foundry") -> Any:
+    ev = [evidence(u, "model", surface="azure_foundry") for u in urls]
+    return record(
+        layer="models", chosen="gpt-4.1", provider="azure", model_surface=surface, evidence=ev
+    )
+
+
+def test_azure_models_record_needs_the_foundry_page(source_maps: dict[str, SourceMap]) -> None:
+    azure = source_maps["azure"]
+    assert model_surface_defects(azure_model_record(FOUNDRY_PAGE), azure, "azure") == []
+    wrong = model_surface_defects(azure_model_record(BEDROCK_PAGE), azure, "azure")
+    assert wrong == ["r1: models record must cite the Azure model page (foundry_models)"]
+    bad_surface = azure_model_record(FOUNDRY_PAGE, surface="bedrock")
+    assert model_surface_defects(bad_surface, azure, "azure") == [
+        "r1: model surface bedrock is not an Azure model surface (azure_foundry)"
+    ]
