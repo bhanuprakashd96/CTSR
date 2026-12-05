@@ -208,6 +208,35 @@ async def test_native_aws_names_count_as_native(
     assert await defects(rec, source_maps["aws"], s, store) == []
 
 
+@pytest.mark.parametrize(
+    ("third_party_name", "native"),
+    [
+        ("Datadog on Azure", False),
+        ("Azure Datastax", False),
+        ("Veeam Backup", False),
+        ("Azure Cosmos DB", True),
+        ("Azure Cache for Redis", True),
+        ("Azure AI Search", True),
+        ("Key Vault", True),
+    ],
+)
+async def test_azure_native_alternatives_match_whole_tokens(
+    source_maps: dict[str, SourceMap],
+    s: Settings,
+    store: InMemoryStore,
+    third_party_name: str,
+    native: bool,
+) -> None:
+    await ledger(store, RUN_PAGE, LAUNCH)
+    rec = record(
+        provider="third_party", vendor="v", chosen="X", evidence=full_evidence(),
+        alternatives=[Alternative(name=third_party_name, why_rejected="a"),
+                      Alternative(name="Weaviate", why_rejected="b")],
+    )  # fmt: skip
+    expected = [] if native else ["r1: third-party pick 'X' lacks the Azure alternative"]
+    assert await defects(rec, source_maps["azure"], s, store) == expected
+
+
 def model_record(chosen: str, surfaces: list[str], surface: str = "vertex_ai") -> Any:
     ev = [evidence(MODEL_PAGE, "model", surface=x) for x in surfaces]
     return record(layer="models", chosen=chosen, model_surface=surface, evidence=ev)

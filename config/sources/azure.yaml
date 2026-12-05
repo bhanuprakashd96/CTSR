@@ -1,6 +1,11 @@
-# Azure source roots. Stage 1 records and link-checks them; the per-area map is seeded in Stage 2.
+# Azure source map. Official sources are consulted first; every area lists the pages, tools and
+# query templates a specialist must use. Placeholders: {product} (the Learn docs slug, resolved by
+# entries_for), {pricing_slug} (the azure.microsoft.com pricing-details slug) {package} {owner_repo}
+# (resolved by the agent; link-checked with link_samples). Pages on learn.microsoft.com and
+# azure.microsoft.com redirect to an /en-us/ URL, so model pages are pinned with it: cited URLs
+# are matched on the page's path prefix.
 cloud: azure
-version: "2026-12-04"
+version: "2026-12-05"
 
 roots:
   - learn.microsoft.com
@@ -15,5 +20,281 @@ entry_points:
   retail_prices_api: https://prices.azure.com/api/retail/prices
   foundry_models: https://learn.microsoft.com/azure/ai-foundry/
   updates: https://azure.microsoft.com/updates/
+  service_limits: https://learn.microsoft.com/azure/azure-resource-manager/management/azure-subscription-service-limits
+  locations: https://azure.microsoft.com/explore/global-infrastructure/products-by-region/
+  reliability: https://learn.microsoft.com/azure/reliability/overview
+  security: https://learn.microsoft.com/azure/security/fundamentals/
+  compliance: https://learn.microsoft.com/azure/compliance/
 
-areas: {}
+link_samples:
+  product: azure-functions
+  pricing_slug: functions
+  package: langchain
+  owner_repo: langchain-ai/langchain
+
+native_markers: [microsoft, foundry, "azure ai", "azure openai", "azure functions", "azure sql",
+  "azure cosmos db", "cosmos db", "azure database", "azure cache", "azure kubernetes", "aks",
+  "azure container", "container apps", "app service", "virtual machines", "azure monitor",
+  "application insights", "log analytics", "azure devops", "azure backup", "azure data",
+  "azure storage", "blob storage", "azure files", "managed disks", "event hubs", "service bus",
+  "event grid", "logic apps", "key vault", "entra", "azure ad", "front door", "application gateway",
+  "api management", "azure firewall", "azure ddos", "azure cdn", "azure policy", "azure synapse",
+  "synapse", "purview", "defender", "sentinel", "azure search", "azure vnet",
+  "virtual network", "azure sdk", "azure site recovery", "azure resource manager", "azure batch",
+  "stream analytics", "data lake", "azure signalr", "web pubsub", "azure communication",
+  "azure maps", "azure advisor", "azure automation", "azure arc", "azure vmware"]
+
+x-entries:
+  docs: &docs
+    name: product_docs
+    url_pattern: https://learn.microsoft.com/azure/{product}/
+    holds: capabilities, concepts, how-to guides, limitations
+    tool: docs_mcp
+    when: [always]
+    queries: ["{product} overview", "{product} limitations"]
+    evidence_kind: docs
+    max_age_days: 30
+  quotas: &quotas
+    name: service_limits
+    url_pattern: https://learn.microsoft.com/azure/azure-resource-manager/management/azure-subscription-service-limits
+    holds: default quotas, hard limits, adjustable limits per Azure service
+    tool: fetch
+    when: [scale_sensitive]
+    queries: ["{product} service limits quotas"]
+    evidence_kind: quota
+    max_age_days: 30
+  pricing: &pricing
+    name: product_pricing
+    url_pattern: https://azure.microsoft.com/pricing/details/{pricing_slug}/
+    holds: pricing dimensions, free grants, reservations and savings plans
+    tool: fetch
+    when: [billable]
+    queries: ["{product} pricing"]
+    evidence_kind: price
+    max_age_days: 7
+  price_list: &price_list
+    name: retail_prices_api
+    url_pattern: https://prices.azure.com/api/retail/prices
+    holds: public list-price meters per service and region
+    tool: pricing_api
+    when: [billable]
+    queries: ["{product}"]
+    evidence_kind: price
+    max_age_days: 7
+  sla: &sla
+    name: reliability_sla
+    url_pattern: https://learn.microsoft.com/azure/well-architected/reliability/metrics
+    holds: how SLAs, SLOs and composite availability are defined and calculated
+    tool: docs_mcp
+    when: [availability_claim]
+    queries: ["{product} SLA uptime", "{product} availability zones"]
+    evidence_kind: sla
+    max_age_days: 30
+  rn_product: &rn_product
+    name: product_updates
+    url_pattern: https://azure.microsoft.com/updates/
+    holds: launches, retirements and breaking changes announced per service
+    tool: fetch
+    when: [always]
+    queries: ["{product} update retirement"]
+    evidence_kind: release_notes
+    max_age_days: 7
+  rn_global: &rn_global
+    name: global_updates
+    url_pattern: https://azure.microsoft.com/updates/
+    holds: cross-service launches and retirements
+    tool: fetch
+    when: [always]
+    queries: ["Azure updates"]
+    evidence_kind: release_notes
+    max_age_days: 7
+  launch: &launch
+    name: launch_status
+    url_pattern: https://azure.microsoft.com/support/legal/preview-supplemental-terms/
+    holds: which services and features are in preview (preview terms apply) versus generally available
+    tool: fetch
+    when: [always]
+    queries: ["{product} preview generally available"]
+    evidence_kind: launch_stage
+    max_age_days: 30
+  loc_product: &loc_product
+    name: products_by_region
+    url_pattern: https://azure.microsoft.com/explore/global-infrastructure/products-by-region/
+    holds: regions where each service is available
+    tool: fetch
+    when: [residency]
+    queries: ["{product} regional availability"]
+    evidence_kind: region
+    max_age_days: 30
+  loc_global: &loc_global
+    name: global_regions
+    url_pattern: https://learn.microsoft.com/azure/reliability/regions-list
+    holds: Azure regions, paired regions and availability zone support
+    tool: fetch
+    when: [residency]
+    queries: ["Azure regions and availability zones"]
+    evidence_kind: region
+    max_age_days: 30
+  arch: &arch
+    name: architecture_center
+    url_pattern: https://learn.microsoft.com/azure/architecture/
+    holds: reference architectures and design guides
+    tool: docs_mcp
+    when: [always]
+    queries: ["{product} reference architecture"]
+    evidence_kind: docs
+    max_age_days: 30
+  framework: &framework
+    name: well_architected
+    url_pattern: https://learn.microsoft.com/azure/well-architected/
+    holds: Well-Architected pillars and workload guidance
+    tool: docs_mcp
+    when: [always]
+    queries: ["Well-Architected {product}"]
+    evidence_kind: docs
+    max_age_days: 30
+  bulletins: &bulletins
+    name: security_guidance
+    url_pattern: https://learn.microsoft.com/azure/security/fundamentals/
+    holds: Azure security baselines, advisories and hardening guidance
+    tool: docs_mcp
+    when: [security_sensitive]
+    queries: ["{product} security baseline"]
+    evidence_kind: docs
+    max_age_days: 7
+  compliance: &compliance
+    name: compliance_offerings
+    url_pattern: https://learn.microsoft.com/azure/compliance/
+    holds: certifications and compliance programs per service
+    tool: fetch
+    when: [compliance]
+    queries: ["{product} compliance certifications"]
+    evidence_kind: docs
+    max_age_days: 30
+  oss_pypi: &oss_pypi
+    name: pypi_project
+    url_pattern: https://pypi.org/project/{package}/
+    holds: latest release, release date, licence
+    tool: oss
+    when: [open_source_pick]
+    queries: ["{package}"]
+    evidence_kind: oss
+    max_age_days: 30
+  oss_github: &oss_github
+    name: github_project
+    url_pattern: https://github.com/{owner_repo}
+    holds: last commit, stars, open issues, licence
+    tool: oss
+    when: [open_source_pick]
+    queries: ["{owner_repo}"]
+    evidence_kind: oss
+    max_age_days: 30
+
+areas:
+  scale_capacity: [*docs, *quotas, *framework]
+  latency: [*docs, *framework]
+  availability_slo: [*docs, *sla, *rn_product, *framework]
+  cost: [*pricing, *price_list, *framework]
+  resource_hierarchy: [*docs, *arch, *framework]
+  org_policies: [*docs, *arch, *bulletins]
+  environments: [*docs, *arch, *framework]
+  tagging_cost_governance: [*docs, *price_list, *framework]
+  authentication: [*docs, *quotas, *bulletins, *launch]
+  authorization: [*docs, *quotas, *bulletins]
+  access_control: [*docs, *bulletins, *framework]
+  secrets: [*docs, *quotas, *pricing, *bulletins]
+  api_gateway: [*docs, *quotas, *pricing, *sla, *launch, *rn_product]
+  rate_limiting: [*docs, *quotas, *rn_product]
+  waf_ddos: [*docs, *quotas, *pricing, *bulletins]
+  cdn: [*docs, *quotas, *pricing, *sla, *loc_product]
+  compute_model: [*docs, *quotas, *pricing, *sla, *launch, *loc_product, *rn_product]
+  networking: [*docs, *quotas, *pricing, *sla, *loc_product]
+  regions_residency: [*loc_global, *loc_product, *compliance, *docs]
+  models:
+    - name: foundry_models
+      url_pattern: https://learn.microsoft.com/en-us/azure/foundry/foundry-models/concepts/models-sold-directly-by-azure
+      holds: models sold directly by Azure, regions, deployment types and lifecycle
+      tool: fetch
+      when: [always]
+      queries: ["Foundry Models sold directly by Azure"]
+      evidence_kind: model
+      max_age_days: 7
+      surface: azure_foundry
+    - name: foundry_partner_models
+      url_pattern: https://learn.microsoft.com/en-us/azure/foundry/foundry-models/concepts/models-from-partners
+      holds: partner and community models in the Foundry catalog
+      tool: fetch
+      when: [always]
+      queries: ["Foundry Models from partners and community"]
+      evidence_kind: model
+      max_age_days: 7
+      surface: azure_foundry
+    - name: foundry_model_retirements
+      url_pattern: https://learn.microsoft.com/en-us/azure/foundry/openai/concepts/model-retirements
+      holds: model versions, deprecation and retirement dates
+      tool: fetch
+      when: [always]
+      queries: ["Azure OpenAI model retirements"]
+      evidence_kind: model
+      max_age_days: 7
+      surface: azure_foundry
+    - name: foundry_quotas
+      url_pattern: https://learn.microsoft.com/en-us/azure/foundry/openai/quotas-limits
+      holds: tokens-per-minute and request quotas per model and deployment type
+      tool: fetch
+      when: [always]
+      queries: ["Azure OpenAI quotas and limits"]
+      evidence_kind: model
+      max_age_days: 7
+      surface: azure_foundry
+    - name: foundry_pricing
+      url_pattern: https://azure.microsoft.com/pricing/details/azure-openai/
+      holds: per-token and provisioned-throughput pricing
+      tool: fetch
+      when: [always]
+      queries: ["Azure OpenAI pricing"]
+      evidence_kind: model
+      max_age_days: 7
+      surface: azure_foundry
+  agent_framework: [*docs, *oss_pypi, *oss_github, *arch]
+  tool_mcp_layer: [*docs, *oss_pypi, *oss_github]
+  skill_registry: [*docs, *oss_github]
+  prompt_model_versioning: [*docs, *quotas, *pricing]
+  ai_evaluation: [*docs, *pricing, *oss_pypi]
+  guardrails: [*docs, *pricing, *quotas, *launch]
+  operational_db: [*docs, *quotas, *pricing, *sla, *loc_product, *launch]
+  analytical_db: [*docs, *quotas, *pricing, *sla, *loc_product, *launch]
+  vector_db: [*docs, *quotas, *pricing, *launch, *oss_pypi, *oss_github]
+  caching: [*docs, *quotas, *pricing, *sla, *oss_github]
+  etl_elt: [*docs, *quotas, *pricing, *launch, *oss_pypi]
+  storage: [*docs, *quotas, *pricing, *sla, *loc_product]
+  data_catalog_lineage: [*docs, *pricing, *launch]
+  backup_retention: [*docs, *quotas, *pricing, *sla]
+  messaging_eventing: [*docs, *quotas, *pricing, *sla, *oss_github]
+  api_integration: [*docs, *quotas, *pricing]
+  workflow_orchestration: [*docs, *quotas, *pricing, *oss_github]
+  encryption: [*docs, *compliance, *bulletins]
+  dlp: [*docs, *quotas, *pricing]
+  audit_logging: [*docs, *quotas, *pricing, *compliance]
+  compliance_mapping: [*compliance, *docs, *bulletins]
+  ci_cd: [*docs, *quotas, *pricing, *oss_github]
+  versioning: [*docs, *rn_global]
+  release_strategy: [*docs, *framework, *rn_product]
+  rollback: [*docs, *framework]
+  monitoring: [*docs, *quotas, *pricing, *oss_pypi]
+  observability: [*docs, *quotas, *pricing, *oss_github]
+  alerting: [*docs, *quotas, *pricing]
+  incident_management: [*docs, *arch, *framework]
+  runbooks: [*docs, *framework]
+  disaster_recovery: [*docs, *sla, *loc_product, *framework]
+  testing_strategy: [*docs, *framework, *oss_pypi]
+  evaluation: [*docs, *framework, *oss_pypi]
+  output_delivery: [*docs, *quotas, *pricing]
+  timeouts_retries: [*docs, *quotas, *framework]
+  circuit_breaking: [*docs, *framework, *oss_github]
+  idempotency_dedup: [*docs, *framework]
+  backpressure_queueing: [*docs, *quotas, *framework]
+  graceful_degradation: [*docs, *framework]
+  quotas_limits: [*quotas, *docs, *rn_product]
+  data_consistency: [*docs, *sla, *framework]
+  multizone_failover: [*docs, *sla, *loc_product, *framework]

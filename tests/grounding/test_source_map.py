@@ -110,7 +110,7 @@ def test_aws_and_azure_maps_have_roots_and_entry_points(
         assert all(is_official(u, smap) for u in smap.entry_points.values())
 
 
-@pytest.mark.parametrize("cloud", ["gcp", "aws"])
+@pytest.mark.parametrize("cloud", ["gcp", "aws", "azure"])
 def test_every_cloud_maps_every_coverage_area(
     source_maps: dict[str, SourceMap], cloud: str
 ) -> None:
@@ -130,6 +130,20 @@ def test_aws_map_pins_the_bedrock_page_and_official_tools(
     assert {e.tool for e in aws.entries_for("models")} >= {"model_catalog"}
     assert aws.google_model_families == []
     assert not any("{" in t for t in aws.link_targets())
+
+
+def test_azure_map_pins_the_foundry_page_and_official_tools(
+    source_maps: dict[str, SourceMap],
+) -> None:
+    azure = source_maps["azure"]
+    (foundry,) = [e for e in azure.entries_for("models") if e.name == "foundry_models"]
+    assert foundry.url_pattern.startswith("https://learn.microsoft.com/en-us/azure/foundry/")
+    assert (foundry.tool, foundry.evidence_kind) == ("fetch", "model")
+    assert {e.tool for e in azure.entries_for("cost")} >= {"pricing_api"}
+    assert {e.tool for e in azure.entries_for("compute_model")} >= {"docs_mcp"}
+    assert "model_catalog" not in {e.tool for e in azure.entries_for("models")}
+    assert azure.google_model_families == []
+    assert not any("{" in t for t in azure.link_targets())
 
 
 def test_entry_point_off_the_roots_is_rejected(tmp_path: Path) -> None:
