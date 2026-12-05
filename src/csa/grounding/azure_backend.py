@@ -120,9 +120,9 @@ class AzureBackend:
 
     async def _has_service(self, name: str) -> bool:
         if name not in self._known_services:
-            response = await self._client.get(
-                PRICES_URL, params={"$filter": f"serviceName eq {_odata_literal(name)}", "$top": 1}
-            )
+            # serviceName eq is case-sensitive and the API ignores $top
+            odata = f"tolower(serviceName) eq {_odata_literal(name.lower())}"
+            response = await self._client.get(PRICES_URL, params={"$filter": odata})
             response.raise_for_status()
             self._known_services[name] = bool(response.json().get("Items"))
         return self._known_services[name]

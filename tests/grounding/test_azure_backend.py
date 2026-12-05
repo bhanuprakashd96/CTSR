@@ -161,8 +161,7 @@ async def test_azure_service_names_confirms_each_wanted_id_with_a_filtered_query
 ) -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         flt = parse_qs(urlsplit(str(request.url)).query).get("$filter", [""])[0]
-        assert "$top=1" in str(request.url) or "%24top=1" in str(request.url)
-        found = flt == "serviceName eq 'Azure Cosmos DB'"
+        found = flt == "tolower(serviceName) eq 'azure cosmos db'"
         return httpx.Response(200, json={"Items": [item("a", service="Azure Cosmos DB")] * found})
 
     tools, seen = box(s, handler)
@@ -171,12 +170,14 @@ async def test_azure_service_names_confirms_each_wanted_id_with_a_filtered_query
     assert len(seen) == 2
     assert await tools.service_names(wanted) == {"Azure Cosmos DB"}
     assert len(seen) == 2
+    assert await tools.service_names(["azure cosmos db"]) == {"azure cosmos db"}
 
 
 async def test_azure_service_names_escape_quotes_and_fail_to_none(s: Settings) -> None:
     tools, seen = box(s, lambda r: httpx.Response(200, json={"Items": []}))
     assert await tools.service_names(["Bob's"]) == set()
-    assert parse_qs(urlsplit(str(seen[0].url)).query)["$filter"] == ["serviceName eq 'Bob''s'"]
+    sent = parse_qs(urlsplit(str(seen[0].url)).query)["$filter"]
+    assert sent == ["tolower(serviceName) eq 'bob''s'"]
     failing, _ = box(s, lambda r: httpx.Response(500))
     assert await failing.service_names(["Functions"]) is None
 
