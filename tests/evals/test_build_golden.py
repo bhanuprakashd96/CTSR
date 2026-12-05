@@ -23,6 +23,7 @@ from evals import build_golden as bg
 from tests.fakes import FakeAgentRunner
 
 PAGE = "https://cloud.google.com/architecture/{}"
+AWS_PAGE = "https://aws.amazon.com/architecture/{}"
 
 
 class Tools:
@@ -30,8 +31,11 @@ class Tools:
         return []
 
 
-def case(name: str, complexity: str = "moderate", url: str = "ignored") -> GoldenCase:
+def case(
+    name: str, complexity: str = "moderate", url: str = "ignored", cloud: str = "gcp"
+) -> GoldenCase:
     return GoldenCase(
+        cloud=cloud,  # type: ignore[arg-type]
         requirement=f"Requirement {name}",
         complexity=complexity,  # type: ignore[arg-type]
         reference_url=url,
@@ -41,7 +45,9 @@ def case(name: str, complexity: str = "moderate", url: str = "ignored") -> Golde
 
 
 def ctx_for(s: Settings, runner: FakeAgentRunner) -> Any:
-    return build_context(s, runner=runner, prompts=PromptRegistry(), tools={"gcp": Tools()})
+    return build_context(
+        s, runner=runner, prompts=PromptRegistry(), tools={"gcp": Tools(), "aws": Tools()}
+    )
 
 
 @pytest.mark.parametrize(
@@ -58,7 +64,28 @@ def ctx_for(s: Settings, runner: FakeAgentRunner) -> Any:
 def test_architecture_url_keeps_only_architecture_center_pages(
     url: str, expected: str | None
 ) -> None:
-    assert architecture_url(url) == expected
+    assert architecture_url(url, "gcp") == expected
+
+
+@pytest.mark.parametrize(
+    ("cloud", "url", "expected"),
+    [
+        ("aws", AWS_PAGE.format("x?a=1"), AWS_PAGE.format("x")),
+        ("aws", PAGE.format("x"), None),
+        ("aws", "https://aws.amazon.com/architecture", None),
+        (
+            "azure",
+            "https://learn.microsoft.com/azure/architecture/x/",
+            "https://learn.microsoft.com/azure/architecture/x",
+        ),
+        ("azure", "https://learn.microsoft.com/azure/architecture", None),
+        ("gcp", AWS_PAGE.format("x"), None),
+    ],
+)
+def test_architecture_url_accepts_each_cloud_center(
+    cloud: str, url: str, expected: str | None
+) -> None:
+    assert architecture_url(url, cloud) == expected  # type: ignore[arg-type]
 
 
 async def test_build_golden_derives_one_case_per_distinct_architecture_page(s: Settings) -> None:
@@ -81,11 +108,29 @@ async def test_build_golden_derives_one_case_per_distinct_architecture_page(s: S
             ]
         }
     )
-    cases = await build_golden(ctx_for(s, runner), 3)
+    cases = await build_golden(ctx_for(s, runner), "gcp", 3)
     assert [c.reference_url for c in cases] == [PAGE.format(x) for x in "acd"]
     assert [c.complexity for c in cases] == ["simple", "complex", "moderate"]
     roles = {call[0] for call in runner.calls}
     assert roles == {"eval_builder"} and PAGE.format("b") in runner.calls[2][2]
+
+
+async def test_build_golden_for_aws_reads_aws_pages_and_labels_cases(s: Settings) -> None:
+    runner = FakeAgentRunner(
+        {
+            "eval_builder": [
+                Candidates(urls=[AWS_PAGE.format("a"), PAGE.format("b"), AWS_PAGE.format("c")]),
+                case("a", "simple"),
+                case("c", "complex"),
+            ]
+        }
+    )
+    cases = await build_golden(ctx_for(s, runner), "aws", 2)
+    assert [(c.cloud, c.reference_url) for c in cases] == [
+        ("aws", AWS_PAGE.format("a")),
+        ("aws", AWS_PAGE.format("c")),
+    ]
+    assert "AWS" in runner.calls[0][1] and "aws.amazon.com" in runner.calls[0][2]
 
 
 async def test_build_golden_requires_a_simple_and_a_complex_case(s: Settings) -> None:
@@ -101,14 +146,14 @@ async def test_build_golden_requires_a_simple_and_a_complex_case(s: Settings) ->
     with pytest.raises(
         GoldenSetIncomplete, match=r"missing complexity classes: \['simple', 'complex'\]"
     ):
-        await build_golden(ctx_for(s, runner), 2)
+        await build_golden(ctx_for(s, runner), "gcp", 2)
 
 
 async def test_build_golden_fails_when_the_agent_finds_too_few_pages(s: Settings) -> None:
     script = [Candidates(urls=[PAGE.format("a")]), case("a", "simple")]
     runner = FakeAgentRunner({"eval_builder": script})
     with pytest.raises(GoldenSetIncomplete, match="built 1 of 2"):
-        await build_golden(ctx_for(s, runner), 2)
+        await build_golden(ctx_for(s, runner), "gcp", 2)
 
 
 def test_golden_set_round_trips_through_json(tmp_path: Path) -> None:

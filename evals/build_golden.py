@@ -1,10 +1,10 @@
-"""Builds the golden set from the Google Cloud Architecture Center (spec section 15).
+"""Builds the golden set from each cloud's architecture center (spec section 15).
 
 An eval-builder agent (role `eval_builder`, docs MCP and official-page tools) picks reference
 architectures, reverse-derives the business requirement each one solves and keeps the published
 design as the reference answer. Run live with `CSA_LIVE=1`:
 
-    uv run python -m evals.build_golden --count 15
+    uv run python -m evals.build_golden --count 15 [--cloud gcp|aws]
 """
 
 from __future__ import annotations
@@ -15,14 +15,14 @@ import json
 import os
 import sys
 import uuid
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, TypedDict
 from urllib.parse import urlsplit
 
 from langgraph.graph import END, START, StateGraph
 
-from csa.cloud.profiles import tools_for
+from csa.cloud.profiles import PROFILES, cloud_section, tools_for
 from csa.config import load_settings
 from csa.context import RunContext
 from csa.graph.build import production_context
@@ -30,10 +30,19 @@ from csa.memory.store import make_store
 from csa.runtime.runner import MalformedModelOutput
 from csa.schemas.base import Frozen
 from csa.schemas.brief import ComplexityClass
+from csa.schemas.cloud import Cloud
 
 ROLE = "eval_builder"
-ARCHITECTURE_HOST = "cloud.google.com"
-ARCHITECTURE_PATH = "/architecture/"
+ARCHITECTURE_HOSTS: Mapping[Cloud, str] = {
+    "gcp": "cloud.google.com",
+    "aws": "aws.amazon.com",
+    "azure": "learn.microsoft.com",
+}
+ARCHITECTURE_PATHS: Mapping[Cloud, str] = {
+    "gcp": "/architecture/",
+    "aws": "/architecture/",
+    "azure": "/azure/architecture/",
+}
 DEFAULT_COUNT = 15
 DEFAULT_OUT = Path(__file__).parent / "golden.json"
 CANDIDATE_OVERSAMPLE = 2
@@ -41,6 +50,7 @@ MIX_REQUIRED: tuple[ComplexityClass, ...] = ("simple", "complex")
 
 
 class GoldenCase(Frozen):
+    cloud: Cloud
     requirement: str
     complexity: ComplexityClass
     reference_url: str
@@ -56,18 +66,20 @@ class GoldenSetIncomplete(Exception):
     """The agent could not produce the requested number of cases or the required complexity mix."""
 
 
-def architecture_url(url: str) -> str | None:
-    """The page URL without query or fragment when it is an Architecture Center page, else None."""
+def architecture_url(url: str, cloud: Cloud) -> str | None:
+    """The page URL without query or fragment when it is a page of the cloud's architecture
+    center, else None."""
+    host, prefix = ARCHITECTURE_HOSTS[cloud], ARCHITECTURE_PATHS[cloud]
     parts = urlsplit(url.strip())
     path = parts.path.rstrip("/") + "/"
-    on_site = parts.scheme == "https" and parts.hostname == ARCHITECTURE_HOST
-    if not on_site or not path.startswith(ARCHITECTURE_PATH) or path == ARCHITECTURE_PATH:
+    on_site = parts.scheme == "https" and parts.hostname == host
+    if not on_site or not path.startswith(prefix) or path == prefix:
         return None
-    return f"https://{ARCHITECTURE_HOST}{path.rstrip('/')}"
+    return f"https://{host}{path.rstrip('/')}"
 
 
-def _candidate_urls(found: Candidates) -> list[str]:
-    urls = (architecture_url(u) for u in found.urls)
+def _candidate_urls(found: Candidates, cloud: Cloud) -> list[str]:
+    urls = (architecture_url(u, cloud) for u in found.urls)
     return list(dict.fromkeys(u for u in urls if u))
 
 
@@ -81,21 +93,27 @@ def check_mix(cases: Sequence[GoldenCase], count: int) -> None:
         )
 
 
-async def build_golden(ctx: RunContext, count: int = DEFAULT_COUNT) -> list[GoldenCase]:
-    """Pick candidate pages, then derive one case from each until `count` are built. A page the
-    agent cannot turn into a valid case is skipped, and the next candidate takes its place."""
-    system = ctx.prompts.get(ROLE).text
-    tools = tools_for(ctx, "gcp").as_langchain_tools(ROLE)
+async def build_golden(
+    ctx: RunContext, cloud: Cloud, count: int = DEFAULT_COUNT
+) -> list[GoldenCase]:
+    """Pick candidate pages of the cloud's architecture center, then derive one case from each
+    until `count` are built. A page the agent cannot turn into a valid case is skipped, and the
+    next candidate takes its place."""
+    system = f"{ctx.prompts.get(ROLE).text}\n\n{cloud_section(cloud)}"
+    tools = tools_for(ctx, cloud).as_langchain_tools(ROLE)
     wanted = count * CANDIDATE_OVERSAMPLE
     found = await ctx.runner.run(
         ROLE,
         system=system,
-        user=f"List {wanted} distinct reference architecture pages, small to large.",
+        user=(
+            f"List {wanted} distinct reference architecture pages under "
+            f"https://{ARCHITECTURE_HOSTS[cloud]}{ARCHITECTURE_PATHS[cloud]}, small to large."
+        ),
         schema=Candidates,
         tools=tools,
     )
     cases: list[GoldenCase] = []
-    for url in _candidate_urls(found):
+    for url in _candidate_urls(found, cloud):
         if len(cases) == count:
             break
         try:
@@ -108,7 +126,7 @@ async def build_golden(ctx: RunContext, count: int = DEFAULT_COUNT) -> list[Gold
             )
         except MalformedModelOutput:
             continue
-        cases.append(case.model_copy(update={"reference_url": url}))
+        cases.append(case.model_copy(update={"reference_url": url, "cloud": cloud}))
     check_mix(cases, count)
     return cases
 
@@ -150,12 +168,16 @@ def write_golden(cases: Sequence[GoldenCase], path: Path) -> None:
     path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
 
 
-async def _main(count: int, out: Path) -> int:
+async def _main(count: int, out: Path, clouds: Sequence[Cloud]) -> int:
     if os.environ.get("CSA_LIVE") != "1":
         print("SKIPPED: building the golden set calls live models; set CSA_LIVE=1 with model keys")
         return 0
     ctx = await production_context(load_settings())
-    cases = await run_in_graph(ctx, lambda: build_golden(ctx, count))
+
+    async def build_all() -> list[GoldenCase]:
+        return [c for cloud in clouds for c in await build_golden(ctx, cloud, count)]
+
+    cases = await run_in_graph(ctx, build_all)
     write_golden(cases, out)
     print(f"wrote {len(cases)} cases to {out}")
     return 0
@@ -165,8 +187,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Build the golden evaluation set")
     parser.add_argument("--count", type=int, default=DEFAULT_COUNT)
     parser.add_argument("--out", type=Path, default=DEFAULT_OUT)
+    parser.add_argument("--cloud", choices=sorted(PROFILES), help="default: every cloud")
     args = parser.parse_args(argv)
-    return asyncio.run(_main(args.count, args.out))
+    clouds = [args.cloud] if args.cloud else list(PROFILES)
+    return asyncio.run(_main(args.count, args.out, clouds))
 
 
 if __name__ == "__main__":

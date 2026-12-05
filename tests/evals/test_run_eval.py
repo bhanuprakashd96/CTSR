@@ -30,6 +30,7 @@ GCP = SourceMap.load(REPO_ROOT / "config" / "sources" / "gcp.yaml")
 
 def golden(name: str = "a", services: tuple[str, ...] = ("pick compute_model",)) -> GoldenCase:
     return GoldenCase(
+        cloud="gcp",
         requirement=f"Requirement {name}",
         complexity="simple",
         reference_url=f"https://cloud.google.com/architecture/{name}",

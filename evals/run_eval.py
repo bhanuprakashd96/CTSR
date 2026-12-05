@@ -26,7 +26,7 @@ from langchain_core.messages import HumanMessage
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command
 
-from csa.cloud.profiles import tools_for
+from csa.cloud.profiles import profile_for, source_map_for, tools_for
 from csa.config import load_settings, load_thresholds
 from csa.context import RunContext
 from csa.graph.build import build_graph, production_context
@@ -284,17 +284,20 @@ async def run_case_live(
         await store.aput(NS.profile(settings.org_id), PROFILE_KEY, profile.model_dump(mode="json"))
     graph = build_graph(ctx, checkpointer=InMemorySaver(), store=store)
     config = {"configurable": {"thread_id": f"eval-{uuid.uuid4().hex[:8]}", "user_id": "eval"}}
-    first = {"messages": [HumanMessage(case.requirement)], "external_review": False}
+    named = f"{case.requirement}\n\nDesign this on {profile_for(case.cloud).display_name}."
+    first = {"messages": [HumanMessage(named)], "external_review": False}
     try:
         await _answer_pauses(graph, config, await graph.ainvoke(first, config))
     except UnresolvedPause as err:
-        return CaseOutcome(design=None, source_map=ctx.source_maps["gcp"], error=str(err))
+        return CaseOutcome(design=None, source_map=source_map_for(ctx, case.cloud), error=str(err))
     state = (await graph.aget_state(config)).values
     design: CloudDesign | None = state.get("design")
     if design is None:
         error = state.get("error") or "no design was produced"
-        return CaseOutcome(design=None, source_map=ctx.source_maps["gcp"], error=str(error))
-    return await _collect(ctx, graph, config, store, state, design, profile)
+        return CaseOutcome(
+            design=None, source_map=source_map_for(ctx, case.cloud), error=str(error)
+        )
+    return await _collect(ctx, case, graph, config, store, state, design, profile)
 
 
 async def _library(ctx: RunContext, store: Any, profile: OrgProfile) -> list[StandardsPack]:
@@ -304,6 +307,7 @@ async def _library(ctx: RunContext, store: Any, profile: OrgProfile) -> list[Sta
 
 async def _collect(
     ctx: RunContext,
+    case: GoldenCase,
     graph: Any,
     config: dict[str, Any],
     store: Any,
@@ -324,7 +328,7 @@ async def _collect(
         )
     return CaseOutcome(
         design=design,
-        source_map=ctx.source_maps["gcp"],
+        source_map=source_map_for(ctx, case.cloud),
         profile=profile,
         requirements=requirements,
         complexity=complexity,
@@ -334,7 +338,7 @@ async def _collect(
         assessments=state.get("assessments") or [],
         exceptions=state.get("exceptions") or [],
         accepted_risks=state.get("accepted_risks") or [],
-        model_catalog=await tools_for(ctx, "gcp").catalog_models(),
+        model_catalog=await tools_for(ctx, case.cloud).catalog_models(),
         answer_consistency=consistency,
     )
 

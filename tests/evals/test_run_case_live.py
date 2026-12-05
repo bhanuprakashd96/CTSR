@@ -7,13 +7,26 @@ import pytest
 from evals.build_golden import GoldenCase
 from evals.run_eval import UnresolvedPause, run_case_live
 from langgraph.store.memory import InMemoryStore
+from langgraph.types import Command
 
+from csa.graph import build
+from csa.grounding.source_map import SourceMap
 from csa.schemas.decision import Alternative
+from csa.schemas.design import CloudDesign
 from csa.schemas.profile import OrgProfile
 from csa.stages.refine import RefineOutput
 from evals import run_eval
 from tests.conftest import REPO_ROOT
-from tests.graph.conftest import RUN, SQL, MakeCtx, SchemaRunner, Stubs, run_record, sql_record
+from tests.graph.conftest import (
+    RUN,
+    SQL,
+    FakeTools,
+    MakeCtx,
+    SchemaRunner,
+    Stubs,
+    run_record,
+    sql_record,
+)
 from tests.stages.conftest import framed
 
 ALTERNATIVES = [
@@ -24,6 +37,7 @@ ALTERNATIVES = [
 
 def golden() -> GoldenCase:
     return GoldenCase(
+        cloud="gcp",
         requirement="Build an HR question bot",
         complexity="simple",
         reference_url="https://cloud.google.com/architecture/a",
@@ -58,6 +72,32 @@ async def test_run_case_live_collects_the_outcome_of_a_graph_run(
     assert outcome.complexity == "moderate" and outcome.expected_monthly_usd == 1000.0
     assert outcome.right_sizing_limits == {"max_services": 15, "max_monthly_usd": 15000}
     assert outcome.answer_consistency == 1.0
+
+
+async def test_case_runs_on_its_cloud(
+    make_ctx: MakeCtx, stubs: Stubs, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def aws_design(state: Any, *, ctx: Any) -> Command[Any]:
+        design = CloudDesign(cloud=state["cloud"], records=stubs.design_records())
+        return Command(goto="cost_review", update={"design": design})
+
+    monkeypatch.setitem(build.NODES, "cloud_design", aws_design)
+    case = golden().model_copy(update={"cloud": "aws"})
+    framing = framed(brief_over={"named_clouds": ["aws"]})
+    runner = SchemaRunner({"framing": [framing], "refine": [answer(RUN)] * 6})
+    aws_map = SourceMap.load(REPO_ROOT / "config" / "sources" / "aws.yaml")
+    ctx = make_ctx(
+        runner,
+        tools={"gcp": FakeTools(), "aws": FakeTools()},
+        source_maps={
+            "gcp": SourceMap.load(REPO_ROOT / "config" / "sources" / "gcp.yaml"),
+            "aws": aws_map,
+        },
+    )
+    outcome = await run_case_live(ctx, case, None)
+    assert outcome.design is not None and outcome.design.cloud == "aws"
+    assert outcome.source_map is aws_map
+    assert any("AWS" in user for user in runner.users[:2])
 
 
 async def test_run_case_live_answers_missing_facts_and_runs_on(
