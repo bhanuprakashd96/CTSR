@@ -121,11 +121,13 @@ class DocsMap:
 
     # ---- L0, directory
 
-    async def ensure_directory(self, site: str, *, budget_s: float | None = None) -> bool:
+    async def ensure_directory(
+        self, site: str, *, budget_s: float | None = None, refresh: bool = False
+    ) -> bool:
         at = self._store.directory_at(site)
         now = self._clock()
         ttl = timedelta(hours=self._config.directory_ttl_hours)
-        if at is not None and now - at < ttl:
+        if not refresh and at is not None and now - at < ttl:
             return True
         failed = self._directory_failed.get(site)
         if failed is not None and (now - failed).total_seconds() < DIRECTORY_RETRY_S:

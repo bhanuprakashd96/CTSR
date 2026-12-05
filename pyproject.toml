@@ -23,6 +23,7 @@ dependencies = [
 
 [project.scripts]
 csa = "csa.cli:main"
+sitemapper = "sitemapper.cli:main"
 
 [project.optional-dependencies]
 render = ["playwright>=1.48"]
