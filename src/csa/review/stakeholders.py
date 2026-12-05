@@ -9,7 +9,7 @@ from dataclasses import dataclass
 
 from langchain_core.tools import BaseTool
 
-from csa.cloud.profiles import tools_for
+from csa.cloud.profiles import role_skill_paths, tools_for
 from csa.context import RunContext
 from csa.graph.state import DesignState, design_cloud, effective_profile
 from csa.review.critics import library_of, make_objection
@@ -56,7 +56,7 @@ AGENT_STAKEHOLDERS: tuple[Stakeholder, ...] = (
        ("approach", "final_design")),
     _s("solution_architect", "Solution architect (lead)",
        "Owns the end-to-end design, integrates the specialists' work and answers objections.",
-       ("final_design",), packs=("google-well-architected", "twelve-factor")),
+       ("final_design",), packs=("twelve-factor",)),
     _s("arbiter", "Architecture Review Board chair (arbiter)",
        "Runs the debate, rules on disputes and records dissent.", ("disputed_decisions",)),
     _s("ciso", "CISO / security architect",
@@ -185,11 +185,11 @@ class StakeholderOutput(Frozen):
 def role_tools(ctx: RunContext, state: DesignState, role: str) -> list[BaseTool]:
     box = tools_for(ctx, design_cloud(state)) if ctx.tools else None
     tools: list[BaseTool] = list(box.as_langchain_tools(role)) if box else []
-    paths = ctx.skills.skills_for(role)
+    paths = role_skill_paths(ctx, role, design_cloud(state))
     return [*tools, load_skill_tool(paths)] if paths else tools
 
 
-def _system(ctx: RunContext, s: Stakeholder) -> str:
+def _system(ctx: RunContext, state: DesignState, s: Stakeholder) -> str:
     role = (
         f"## Your seat\nYou are the {s.title}.\nResponsibilities: {s.responsibilities}\n"
         f"You sign off: {', '.join(s.signs_off) or 'nothing'}."
@@ -197,7 +197,7 @@ def _system(ctx: RunContext, s: Stakeholder) -> str:
     sections = [
         ctx.prompts.get(PROMPT).text,
         role,
-        skills_prompt_section(ctx.skills.skills_for(s.key)),
+        skills_prompt_section(role_skill_paths(ctx, s.key, design_cloud(state))),
     ]
     return "\n\n".join(x for x in sections if x)
 
@@ -256,7 +256,7 @@ async def stakeholder_review(
     assessments, kept only for the packs it owns."""
     owned = [p for p in await library_of(ctx, state) if s.owns(p)]
     out: StakeholderOutput = await ctx.runner.run(
-        s.key, system=_system(ctx, s), user=_user(s, state, owned),
+        s.key, system=_system(ctx, state, s), user=_user(s, state, owned),
         schema=StakeholderOutput, tools=role_tools(ctx, state, s.key),
     )  # fmt: skip
     owned_ids = {p.id for p in owned}

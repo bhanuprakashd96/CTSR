@@ -1,0 +1,75 @@
+id: aws-well-architected
+name: AWS Well-Architected Framework
+version: current
+pack_build: seed
+scope: global
+owner_role: solution_architect
+stages:
+- framing
+- ideation
+- feasibility
+- cloud_design
+- cost_review
+- review_board
+controls:
+- id: awaf:ops-1
+  title: Perform operations as code, learn from failure and make frequent small reversible changes
+  summary: Run the workload from code, watch it with observability, and improve operations from every event and release.
+  applies_to:
+  - monitoring
+  - alerting
+  - incident_management
+  - ci_cd
+  - rollback
+  source_url: https://docs.aws.amazon.com/wellarchitected/latest/operational-excellence-pillar/welcome.html
+  severity: should
+- id: awaf:sec-1
+  title: Protect data and systems with strong identity, traceability and defense in depth
+  summary: Apply least privilege, enable traceability, secure every layer, and protect data in transit and at rest.
+  applies_to:
+  - authentication
+  - authorization
+  - access_control
+  - compliance_mapping
+  source_url: https://docs.aws.amazon.com/wellarchitected/latest/security-pillar/welcome.html
+  severity: should
+- id: awaf:rel-1
+  title: Recover from failure automatically and scale horizontally to meet demand
+  summary: Design workload foundations, change management and failure management so the workload meets its reliability targets.
+  applies_to:
+  - availability_slo
+  - multizone_failover
+  - disaster_recovery
+  - backup_retention
+  - scale_capacity
+  source_url: https://docs.aws.amazon.com/wellarchitected/latest/reliability-pillar/welcome.html
+  severity: should
+- id: awaf:perf-1
+  title: Use the right compute, storage and database resources and keep them under review
+  summary: Select resource types and sizes from measured needs, take advantage of elasticity and experiment with new options.
+  applies_to:
+  - compute_model
+  - scale_capacity
+  - latency
+  - caching
+  source_url: https://docs.aws.amazon.com/wellarchitected/latest/performance-efficiency-pillar/welcome.html
+  severity: should
+- id: awaf:cost-1
+  title: Implement cloud financial management and pay only for what the workload consumes
+  summary: Match supply to demand, choose pricing models that fit the usage pattern, and measure spend against workload value.
+  applies_to:
+  - cost
+  - tagging_cost_governance
+  source_url: https://docs.aws.amazon.com/wellarchitected/latest/cost-optimization-pillar/welcome.html
+  severity: should
+- id: awaf:sus-1
+  title: Minimize the environmental impact of the workload
+  summary: Understand the impact, set sustainability goals, maximize utilization and use managed services that share resources efficiently.
+  applies_to:
+  - compute_model
+  - scale_capacity
+  source_url: https://docs.aws.amazon.com/wellarchitected/latest/sustainability-pillar/sustainability-pillar.html
+  severity: should
+sources: []
+overrides: []
+regime: null

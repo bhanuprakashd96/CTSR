@@ -10,7 +10,7 @@ from typing import Any, Literal
 
 from langgraph.config import get_store
 
-from csa.cloud.profiles import profile_for, source_map_for
+from csa.cloud.profiles import library_for_cloud, profile_for, source_map_for
 from csa.config import load_thresholds
 from csa.context import RunContext
 from csa.graph.state import DesignState, design_cloud, effective_profile
@@ -63,7 +63,8 @@ def _active(design: CloudDesign) -> list[DecisionRecord]:
 
 async def library_of(ctx: RunContext, state: DesignState) -> list[StandardsPack]:
     loaded = ctx.library_for(get_store(), effective_profile(state), state["org_id"])
-    return list(await loaded if inspect.isawaitable(loaded) else loaded)
+    packs = list(await loaded if inspect.isawaitable(loaded) else loaded)
+    return library_for_cloud(packs, design_cloud(state))
 
 
 def coverage_defects(design: CloudDesign) -> list[tuple[str, str]]:

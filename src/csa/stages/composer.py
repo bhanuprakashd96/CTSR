@@ -12,6 +12,7 @@ from typing import Any, Literal
 from langchain_core.messages import AIMessage, HumanMessage
 from langgraph.config import get_config, get_store
 
+from csa.cloud.profiles import library_for_cloud, role_skill_paths
 from csa.config import config_hash
 from csa.context import RunContext
 from csa.deliverables.export import export_package
@@ -56,7 +57,8 @@ def design_status(state: DesignState) -> Status:
 async def _library_versions(ctx: RunContext, state: DesignState) -> dict[str, str]:
     profile = effective_profile(state) if "profile" in state else OrgProfile()
     loaded = ctx.library_for(get_store(), profile, state["org_id"])
-    return pack_versions(await loaded if inspect.isawaitable(loaded) else loaded)
+    packs = await loaded if inspect.isawaitable(loaded) else loaded
+    return pack_versions(library_for_cloud(packs, design_cloud(state)))
 
 
 def _package_versions() -> dict[str, str]:
@@ -73,10 +75,11 @@ async def build_manifest(ctx: RunContext, state: DesignState) -> RunManifest:
     """What produced this version: models, prompt, skill and standards-pack versions, the
     source-map versions, the config hash and the package versions."""
     settings = ctx.settings
+    cloud = design_cloud(state)
     skills = {
         p.name: ctx.skills.hash(p.name)
         for role in settings.roles
-        for p in ctx.skills.skills_for(role)
+        for p in role_skill_paths(ctx, role, cloud)
     }
     return RunManifest(
         models={

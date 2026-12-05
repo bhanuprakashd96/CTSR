@@ -4,6 +4,7 @@ from collections.abc import Callable
 from functools import partial
 from typing import Any
 
+import httpx
 import pytest
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END, START, StateGraph
@@ -11,12 +12,18 @@ from langgraph.store.memory import InMemoryStore
 from langgraph.types import Command
 
 from csa.config import Settings
+from csa.context import build_context
 from csa.graph.state import DesignState
+from csa.grounding.aws_backend import AwsBackend
+from csa.grounding.source_map import SourceMap
+from csa.grounding.tools import GroundingTools
+from csa.prompts import PromptRegistry
 from csa.requirements.intake import IntakeAssessment, RelatedRequirement
 from csa.requirements.registry import RequirementRegistry
 from csa.schemas.decision import CoverageArea
 from csa.schemas.design import AcceptedRisk, CloudDesign, CostEstimate, PillarFinding
 from csa.schemas.profile import OrgProfile
+from csa.skills.registry import SkillRegistry
 from csa.stages.cost_review import (
     PILLARS,
     CheapestOption,
@@ -28,8 +35,9 @@ from csa.stages.cost_review import (
     cost_review_node,
 )
 from csa.stages.gates import budget_gate_node, requirement_placement_node
+from tests.conftest import REPO_ROOT
 from tests.fakes import FakeAgentRunner
-from tests.grounding.conftest import RUN_PAGE, evidence
+from tests.grounding.conftest import RUN_PAGE, VENDORS, evidence
 from tests.stages.conftest import BRIEF, MakeGroundedCtx, cfg, pause, stage_record
 
 TIERS = ("low", "expected", "peak")
@@ -507,3 +515,32 @@ async def test_invalid_resume_pauses_again_with_the_error(
 
 def test_settings_fixture_has_the_cost_tiers(s: Settings) -> None:
     assert s.cost.tiers == TIERS
+
+
+async def test_finops_prices_with_the_run_cloud_tool(
+    s: Settings, http: httpx.AsyncClient, run_node: Callable[..., Any]
+) -> None:
+    runner = FakeAgentRunner({"finops": [cost_out()], "solution_architect": [pillars()]})
+    aws_map = SourceMap.load(REPO_ROOT / "config" / "sources" / "aws.yaml")
+    box = GroundingTools(
+        s,
+        cloud="aws",
+        backend=AwsBackend(docs_tools=[], pricing=None, bedrock=None),
+        source_maps={"aws": aws_map},
+        vendors=VENDORS,
+        client=http,
+    )
+    ctx = build_context(
+        s,
+        runner=runner,
+        tools={"aws": box},
+        skills=SkillRegistry(s),
+        prompts=PromptRegistry(),
+        source_maps={"aws": aws_map},
+        library_for=lambda *_: [],
+    )
+    await run_node(cost_review_node, ctx, design=design(), cloud="aws")
+    _, system, _, _, tools = runner.calls[0]
+    assert "aws_price_lookup" in tools and "gcp_price_lookup" not in tools
+    assert "aws-cost-estimation" in system and "gcp-cost-estimation" not in system
+    assert 'provider="aws"' in system

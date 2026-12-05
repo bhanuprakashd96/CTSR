@@ -121,3 +121,37 @@ async def test_devils_advocate_argues_with_its_own_role(
     )
     assert [o.raised_by for o in objections] == ["devils_advocate"] and assessments == []
     assert "strongest rejected alternative" in runner.calls[0][1]
+
+
+def pack_of(pack_id: str, control_id: str) -> StandardsPack:
+    return StandardsPack(
+        id=pack_id, name=pack_id, version="current", pack_build="seed", scope="global",
+        owner_role="solution_architect", stages=[], sources=[],
+        controls=[Control(id=control_id, title="t", summary="s", applies_to=[],
+                          source_url="https://docs.aws.amazon.com/x")],
+    )  # fmt: skip
+
+
+async def test_solution_architect_reviews_against_the_cloud_framework(
+    make_ctx: MakeCtx, store: InMemoryStore
+) -> None:
+    waf = [
+        pack_of("google-well-architected", "gwaf:rel-1"),
+        pack_of("aws-well-architected", "awaf:rel-1"),
+    ]
+    output = StakeholderOutput(
+        assessments=[
+            ControlAssessment(pack_id=p.id, control_id=p.controls[0].id, status="met",
+                              linked_ids=["r1"])
+            for p in waf
+        ]
+    )  # fmt: skip
+    runner = ReviewRunner({"solution_architect": [output]})
+    ctx = make_ctx(runner, library_for=lambda *_: waf)
+    _, assessments = await in_graph(
+        store, lambda st: stakeholder_review(stakeholder("solution_architect"), st, ctx),
+        cloud="aws",
+    )  # fmt: skip
+    assert [a.pack_id for a in assessments] == ["aws-well-architected"]
+    assert "aws-well-architected/awaf:rel-1" in runner.calls[0][2]
+    assert "google-well-architected" not in runner.calls[0][2]

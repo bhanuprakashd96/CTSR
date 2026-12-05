@@ -74,10 +74,16 @@ packs:
     name: AWS Well-Architected Framework
     version: "current"
     owner_role: solution_architect
-    stages: [framing, ideation, feasibility, review_board]
+    stages: [framing, ideation, feasibility, cloud_design, cost_review, review_board]
     hosts: [docs.aws.amazon.com]
     sources:
       - {url: "https://docs.aws.amazon.com/wellarchitected/latest/framework/welcome.html", media_type: text/html}
+      - {url: "https://docs.aws.amazon.com/wellarchitected/latest/operational-excellence-pillar/welcome.html", media_type: text/html}
+      - {url: "https://docs.aws.amazon.com/wellarchitected/latest/security-pillar/welcome.html", media_type: text/html}
+      - {url: "https://docs.aws.amazon.com/wellarchitected/latest/reliability-pillar/welcome.html", media_type: text/html}
+      - {url: "https://docs.aws.amazon.com/wellarchitected/latest/performance-efficiency-pillar/welcome.html", media_type: text/html}
+      - {url: "https://docs.aws.amazon.com/wellarchitected/latest/cost-optimization-pillar/welcome.html", media_type: text/html}
+      - {url: "https://docs.aws.amazon.com/wellarchitected/latest/sustainability-pillar/sustainability-pillar.html", media_type: text/html}
   - id: azure-well-architected
     name: Azure Well-Architected Framework
     version: "current"

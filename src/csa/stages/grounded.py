@@ -11,7 +11,13 @@ from langchain_core.tools import BaseTool
 from langgraph.config import get_store
 from pydantic import BaseModel
 
-from csa.cloud.profiles import source_map_for, tools_for
+from csa.cloud.profiles import (
+    cloud_section,
+    library_for_cloud,
+    role_skill_paths,
+    source_map_for,
+    tools_for,
+)
 from csa.context import RunContext
 from csa.graph.state import DesignState, design_cloud, effective_profile
 from csa.grounding.checks import evidence_defects
@@ -33,21 +39,26 @@ T = TypeVar("T", bound=BaseModel)
 
 async def _library(ctx: RunContext, state: DesignState, profile: OrgProfile) -> list[StandardsPack]:
     loaded = ctx.library_for(get_store(), profile, state["org_id"])
-    return list(await loaded if inspect.isawaitable(loaded) else loaded)
+    packs = list(await loaded if inspect.isawaitable(loaded) else loaded)
+    return library_for_cloud(packs, design_cloud(state))
 
 
 def _tools(ctx: RunContext, state: DesignState, role: str) -> list[BaseTool]:
     tools: list[BaseTool] = list(tools_for(ctx, design_cloud(state)).as_langchain_tools(role))
-    paths = ctx.skills.skills_for(role)
+    paths = role_skill_paths(ctx, role, design_cloud(state))
     return [*tools, load_skill_tool(paths)] if paths else tools
 
 
-def _system(ctx: RunContext, role: str, library: Sequence[StandardsPack]) -> str:
+def _system(
+    ctx: RunContext, state: DesignState, role: str, library: Sequence[StandardsPack]
+) -> str:
+    cloud = design_cloud(state)
     sections = [
         ctx.prompts.get(role).text,
+        cloud_section(cloud),
         ctx.prompts.get(GROUNDING_RULES_PROMPT).text,
         guardrails_for(library, stage=role, areas=()),
-        skills_prompt_section(ctx.skills.skills_for(role)),
+        skills_prompt_section(role_skill_paths(ctx, role, cloud)),
     ]
     return "\n\n".join(s for s in sections if s)
 
@@ -82,7 +93,7 @@ async def run_grounded(
     stage notes."""
     profile = effective_profile(state)
     library = await _library(ctx, state, profile)
-    system, tools, store = _system(ctx, role, library), _tools(ctx, state, role), get_store()
+    system, tools, store = _system(ctx, state, role, library), _tools(ctx, state, role), get_store()
     exceptions = state.get("exceptions", [])
 
     async def defects(out: T) -> list[str]:

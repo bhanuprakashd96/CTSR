@@ -3,15 +3,20 @@ cloud's grounding tools and source map from the run context."""
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
 from csa.schemas.base import Frozen
 from csa.schemas.cloud import Cloud
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from csa.context import RunContext
     from csa.grounding.source_map import SourceMap
+    from csa.standards.model import StandardsPack
+
+COST_ROLE = "finops"
 
 
 class CloudProfile(Frozen):
@@ -22,6 +27,7 @@ class CloudProfile(Frozen):
     price_tool: str
     model_tool: str
     framework_pack: str
+    cost_skill: str
     framework_name: str
     model_surfaces: tuple[str, ...]
     price_catalog: str
@@ -39,6 +45,7 @@ PROFILES: Mapping[Cloud, CloudProfile] = {
         price_tool="gcp_price_lookup",
         model_tool="gcp_model_catalog",
         framework_pack="google-well-architected",
+        cost_skill="gcp-cost-estimation",
         framework_name="Google Cloud Well-Architected Framework",
         model_surfaces=("vertex_ai", "gemini_api"),
         price_catalog="billing catalog",
@@ -52,6 +59,7 @@ PROFILES: Mapping[Cloud, CloudProfile] = {
         price_tool="aws_price_lookup",
         model_tool="aws_model_catalog",
         framework_pack="aws-well-architected",
+        cost_skill="aws-cost-estimation",
         framework_name="AWS Well-Architected Framework",
         model_surfaces=("bedrock",),
         price_catalog="price list",
@@ -80,6 +88,21 @@ def tools_for(ctx: RunContext, cloud: Cloud) -> Any:
 def source_map_for(ctx: RunContext, cloud: Cloud) -> SourceMap:
     maps = ctx.source_maps
     return maps[cloud] if isinstance(maps, Mapping) else maps  # type: ignore[no-any-return]
+
+
+def library_for_cloud(library: Sequence[StandardsPack], cloud: Cloud) -> list[StandardsPack]:
+    """The library without the other clouds' framework packs, so a run is reviewed against its
+    own cloud's framework only."""
+    other = {p.framework_pack for c, p in PROFILES.items() if c != cloud}
+    return [p for p in library if p.id not in other]
+
+
+def role_skill_paths(ctx: RunContext, role: str, cloud: Cloud) -> list[Path]:
+    """The role's assigned skills, plus the cloud's cost skill for the FinOps role."""
+    paths = list(ctx.skills.skills_for(role))
+    if role == COST_ROLE:
+        paths.append(ctx.skills.path(profile_for(cloud).cost_skill))
+    return paths
 
 
 def cloud_section(cloud: Cloud) -> str:

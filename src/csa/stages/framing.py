@@ -11,6 +11,7 @@ from langgraph.config import get_config, get_store
 from langgraph.store.base import BaseStore
 from langgraph.types import Command
 
+from csa.cloud.profiles import library_for_cloud
 from csa.context import RunContext
 from csa.graph.routing import cloud_note, select_cloud
 from csa.graph.state import DesignState, design_cloud, effective_profile
@@ -19,9 +20,11 @@ from csa.requirements.model import RequirementKind
 from csa.requirements.registry import RequirementRegistry
 from csa.schemas.base import Frozen
 from csa.schemas.brief import Assumption, RequirementBrief, ScopeAssessment
+from csa.schemas.cloud import Cloud
 from csa.schemas.profile import OrgProfile
 from csa.skills.registry import load_skill_tool, skills_prompt_section
 from csa.standards.guardrails import guardrails_for, violation_rule
+from csa.standards.model import StandardsPack
 
 ROLE = "framing"
 OPTIONAL_TOOLS = ("search_documents", "search_standards")
@@ -35,9 +38,11 @@ class FramingOutput(Frozen):
     compliance_conflicts: list[str] = []
 
 
-async def _library(ctx: RunContext, store: BaseStore, profile: OrgProfile, org_id: str) -> Any:
+async def _library(
+    ctx: RunContext, store: BaseStore, profile: OrgProfile, org_id: str, cloud: Cloud
+) -> list[StandardsPack]:
     packs = ctx.library_for(store, profile, org_id)
-    return await packs if inspect.isawaitable(packs) else packs
+    return library_for_cloud(await packs if inspect.isawaitable(packs) else packs, cloud)
 
 
 async def _past_designs(store: BaseStore, ctx: RunContext, org_id: str, text: str) -> list[str]:
@@ -96,7 +101,7 @@ async def framing_node(state: DesignState, *, ctx: RunContext) -> Command[Any]:
     org_id = state["org_id"]
     profile = effective_profile(state)
     requirement = state["requirement"]
-    library = await _library(ctx, store, profile, org_id)
+    library = await _library(ctx, store, profile, org_id, design_cloud(state))
     skill_paths = ctx.skills.skills_for(ROLE)
     system = "\n\n".join(
         part

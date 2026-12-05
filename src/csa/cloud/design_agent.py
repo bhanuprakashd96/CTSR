@@ -15,7 +15,7 @@ from langgraph.store.base import BaseStore
 from langgraph.types import Command
 
 from csa.cloud.collector import CollectResult, collect, seed_files
-from csa.cloud.profiles import profile_for, source_map_for, tools_for
+from csa.cloud.profiles import library_for_cloud, profile_for, source_map_for, tools_for
 from csa.cloud.specialists import (
     SPECIALIST_SKILLS,
     STAGE,
@@ -238,9 +238,11 @@ def _task_message(state: DesignState, areas: Sequence[CoverageArea] | None, seed
     return "\n\n".join(parts)
 
 
-async def _library(ctx: RunContext, store: BaseStore, profile: OrgProfile, org: str) -> Any:
+async def _library(
+    ctx: RunContext, store: BaseStore, profile: OrgProfile, org: str, cloud: Cloud
+) -> list[StandardsPack]:
     library = ctx.library_for(store, profile, org)
-    return await library if inspect.isawaitable(library) else library
+    return library_for_cloud(await library if inspect.isawaitable(library) else library, cloud)
 
 
 async def cloud_design_node(state: DesignState, *, ctx: RunContext) -> Command[str]:
@@ -250,7 +252,7 @@ async def cloud_design_node(state: DesignState, *, ctx: RunContext) -> Command[s
     cloud = design_cloud(state)
     profile = effective_profile(state)
     store = get_store()
-    library = await _library(ctx, store, profile, state["org_id"])
+    library = await _library(ctx, store, profile, state["org_id"], cloud)
     areas = _areas(state.get("rerun_areas"))
     previous = state.get("design")
     exceptions = state.get("exceptions") or []
