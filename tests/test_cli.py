@@ -55,7 +55,7 @@ def test_parse_sets_reads_yaml_values() -> None:
         cli.parse_sets(["no-equals"])
 
 
-@pytest.mark.parametrize("cloud", ["gcp", "aws"])
+@pytest.mark.parametrize("cloud", ["gcp", "aws", "azure"])
 @pytest.mark.parametrize(("bad", "code"), [(False, 0), (True, 1)])
 def test_sources_check_reports_broken_links(
     s: Settings,

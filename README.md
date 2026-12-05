@@ -1,7 +1,7 @@
 # CSA: cloud solution architect agents
 
 A LangGraph + LangChain v1 + Deep Agents multi-agent chatbot that turns business requirements into
-defended, evidence-grounded cloud designs on **GCP or AWS** (Azure is coming next). This is a local,
+defended, evidence-grounded cloud designs on **GCP, AWS or Azure**. This is a local,
 single-user POC: security (auth, multi-org isolation, SSRF guards, PII masking, prompt-injection
 defence) is deferred, so do not expose it to a network.
 
@@ -29,10 +29,11 @@ cp .env.example .env         # secrets and the required model ids; see below
    optionally `AWS_REGION` or `AWS_DEFAULT_REGION` (the Bedrock region; `AWS_REGION` wins, default `us-east-1`). The identity needs
    `pricing:GetProducts`, `pricing:DescribeServices` and `bedrock:ListFoundationModels`. Without
    credentials those lookups report `UNVERIFIED` and the run still completes. GCP needs no AWS
-   setup; Azure designs are not built yet.
+   setup. **Azure designs need no keys**: docs come from the Microsoft Learn MCP server and prices
+   from the public Azure Retail Prices API.
    **Cloud selection.** One cloud is designed per run: the one the requirement names; if it names
-   several, the first one named (with a note); if it names none, GCP (with a note). A requirement
-   that names only Azure gets a GCP design with the note that Azure designs arrive in a later step.
+   several, the first one named (with a note); if it names none, GCP (with a note). This holds for
+   GCP, AWS and Azure alike.
 2. **Postgres + pgvector (optional).** With `CSA_POSTGRES_URI` set, threads (checkpoints) and the
    semantic store persist in Postgres; without it both are in memory and vanish on restart.
    Locally:
@@ -152,7 +153,7 @@ anchor where one fits, then link-check:
 uv run csa sources check [--cloud gcp|aws|azure]    # non-zero exit if any link is broken
 ```
 
-The Azure file ships roots only and is link-checked but not used yet. Research
+Research
 order for every fact is the official source, then `config/vendors.yaml` domains for third-party
 picks, then community sources; a decision-critical fact backed only by community evidence is marked
 `community_unverified`, and the official source wins on a conflict.
@@ -251,8 +252,8 @@ uv run pytest -m "not live and not integration" --cov=csa --cov-fail-under=80
 
 ## Stage-1 limits
 
-- **GCP and AWS only.** A requirement that names only Azure, or no cloud, gets a GCP design and a
-  visible note at framing. The Azure source map is roots only.
+- **One cloud per run.** A requirement that names several clouds gets the first one named, and one
+  that names none gets GCP, each with a visible note at framing (three-cloud mode is Stage 3).
 - **Single user, local.** `org_id` comes from config and `user_id` from
   `config["configurable"]`; there is no authentication, authorization, multi-org isolation, SSRF
   guard, PII masking or prompt-injection scanning.
