@@ -1,0 +1,67 @@
+id: azure-well-architected
+name: Azure Well-Architected Framework
+version: current
+pack_build: seed
+scope: global
+owner_role: solution_architect
+stages:
+- framing
+- ideation
+- feasibility
+- cloud_design
+- cost_review
+- review_board
+controls:
+- id: azwaf:rel-1
+  title: Build a resilient workload that meets its reliability targets and recovers from failure
+  summary: Define reliability targets, design for redundancy and self-preservation, and test failure and recovery so the workload keeps its commitments.
+  applies_to:
+  - availability_slo
+  - multizone_failover
+  - disaster_recovery
+  - backup_retention
+  - scale_capacity
+  source_url: https://learn.microsoft.com/en-us/azure/well-architected/reliability/
+  severity: should
+- id: azwaf:sec-1
+  title: Protect data and systems with defense in depth and assume breach
+  summary: Apply least privilege and zero trust, segment the network, encrypt data in transit and at rest, and monitor for threats.
+  applies_to:
+  - authentication
+  - authorization
+  - access_control
+  - compliance_mapping
+  source_url: https://learn.microsoft.com/en-us/azure/well-architected/security/
+  severity: should
+- id: azwaf:cost-1
+  title: Optimize cost by matching spend to the value the workload delivers
+  summary: Set a cost model and budgets, choose pricing options that fit the usage pattern, and continuously right-size and remove waste.
+  applies_to:
+  - cost
+  - tagging_cost_governance
+  source_url: https://learn.microsoft.com/en-us/azure/well-architected/cost-optimization/
+  severity: should
+- id: azwaf:ops-1
+  title: Operate through automation, observability and safe deployment practices
+  summary: Automate build, release and recovery, instrument the workload, and improve operations from every incident and change.
+  applies_to:
+  - monitoring
+  - alerting
+  - incident_management
+  - ci_cd
+  - rollback
+  source_url: https://learn.microsoft.com/en-us/azure/well-architected/operational-excellence/
+  severity: should
+- id: azwaf:perf-1
+  title: Meet demand efficiently with right-sized resources and measured performance
+  summary: Set performance targets, select resources from measured needs, scale to demand and keep performance under review.
+  applies_to:
+  - compute_model
+  - scale_capacity
+  - latency
+  - caching
+  source_url: https://learn.microsoft.com/en-us/azure/well-architected/performance-efficiency/
+  severity: should
+sources: []
+overrides: []
+regime: null

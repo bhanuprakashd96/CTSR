@@ -19,6 +19,8 @@ LIBRARY = (
     "fmea",
     "slo-error-budgets",
     "gcp-cost-estimation",
+    "aws-cost-estimation",
+    "azure-cost-estimation",
     "tco-model",
     "pmbok-planning",
     "meeting-minutes",

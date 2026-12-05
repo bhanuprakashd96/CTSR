@@ -11,21 +11,37 @@ from csa.standards.model import StandardsPack, load_pack
 from tests.conftest import REPO_ROOT
 from tests.standards.conftest import control, pack
 
-AWS_PILLARS = ("ops", "sec", "rel", "perf", "cost", "sus")
+PILLARS = {
+    "aws-well-architected": (
+        "awaf",
+        "docs.aws.amazon.com",
+        ("ops", "sec", "rel", "perf", "cost", "sus"),
+    ),
+    "azure-well-architected": (
+        "azwaf",
+        "learn.microsoft.com",
+        ("rel", "sec", "cost", "ops", "perf"),
+    ),
+}
 
 
-def test_new_packs_load_and_cite_official_hosts(s: Settings) -> None:
-    aws = load_pack(REPO_ROOT / "standards" / "aws-well-architected.yaml")
-    assert (aws.id, aws.owner_role, aws.scope, aws.pack_build) == (
-        "aws-well-architected",
+@pytest.mark.parametrize("pack_id", PILLARS)
+def test_new_packs_load_and_cite_official_hosts(s: Settings, pack_id: str) -> None:
+    prefix, host, pillars = PILLARS[pack_id]
+    pack = load_pack(REPO_ROOT / "standards" / f"{pack_id}.yaml")
+    assert (pack.id, pack.owner_role, pack.scope, pack.pack_build) == (
+        pack_id,
         "solution_architect",
         "global",
         "seed",
     )
-    assert [c.id for c in aws.controls] == [f"awaf:{p}-1" for p in AWS_PILLARS]
-    assert all(urlsplit(c.source_url).hostname == "docs.aws.amazon.com" for c in aws.controls)
-    assert len({c.source_url for c in aws.controls}) == len(AWS_PILLARS)
-    assert "aws-well-architected" in s.standards.enabled
+    assert [c.id for c in pack.controls] == [f"{prefix}:{p}-1" for p in pillars]
+    assert all(urlsplit(c.source_url).hostname == host for c in pack.controls)
+    assert len({c.source_url for c in pack.controls}) == len(pillars)
+    assert pack_id in s.standards.enabled
+
+
+FRAMEWORKS = ("google-well-architected", "aws-well-architected", "azure-well-architected")
 
 
 def packs(*ids: str) -> list[StandardsPack]:
@@ -36,14 +52,15 @@ def packs(*ids: str) -> list[StandardsPack]:
     ("cloud", "kept"),
     [
         ("aws", ["aws-well-architected", "twelve-factor"]),
+        ("azure", ["azure-well-architected", "twelve-factor"]),
         ("gcp", ["google-well-architected", "twelve-factor"]),
     ],
 )
 def test_library_keeps_only_the_run_clouds_framework_pack(cloud: Cloud, kept: list[str]) -> None:
-    library = packs("google-well-architected", "aws-well-architected", "twelve-factor")
+    library = packs(*FRAMEWORKS, "twelve-factor")
     assert [p.id for p in library_for_cloud(library, cloud)] == kept
 
 
 def test_cloud_agnostic_library_drops_every_framework_pack() -> None:
-    library = packs("google-well-architected", "aws-well-architected", "twelve-factor")
+    library = packs(*FRAMEWORKS, "twelve-factor")
     assert [p.id for p in cloud_agnostic_library(library)] == ["twelve-factor"]

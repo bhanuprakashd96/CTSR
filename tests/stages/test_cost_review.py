@@ -15,11 +15,13 @@ from csa.config import Settings
 from csa.context import build_context
 from csa.graph.state import DesignState
 from csa.grounding.aws_backend import AwsBackend
+from csa.grounding.azure_backend import AzureBackend
 from csa.grounding.source_map import SourceMap
 from csa.grounding.tools import GroundingTools
 from csa.prompts import PromptRegistry
 from csa.requirements.intake import IntakeAssessment, RelatedRequirement
 from csa.requirements.registry import RequirementRegistry
+from csa.schemas.cloud import Cloud
 from csa.schemas.decision import CoverageArea
 from csa.schemas.design import AcceptedRisk, CloudDesign, CostEstimate, PillarFinding
 from csa.schemas.profile import OrgProfile
@@ -517,30 +519,37 @@ def test_settings_fixture_has_the_cost_tiers(s: Settings) -> None:
     assert s.cost.tiers == TIERS
 
 
+@pytest.mark.parametrize(("cloud", "other"), [("aws", "azure"), ("azure", "aws")])
 async def test_finops_prices_with_the_run_cloud_tool(
-    s: Settings, http: httpx.AsyncClient, run_node: Callable[..., Any]
+    s: Settings, http: httpx.AsyncClient, run_node: Callable[..., Any], cloud: Cloud, other: str
 ) -> None:
     runner = FakeAgentRunner({"finops": [cost_out()], "solution_architect": [pillars()]})
-    aws_map = SourceMap.load(REPO_ROOT / "config" / "sources" / "aws.yaml")
+    cloud_map = SourceMap.load(REPO_ROOT / "config" / "sources" / f"{cloud}.yaml")
+    backend = (
+        AwsBackend(docs_tools=[], pricing=None, bedrock=None)
+        if cloud == "aws"
+        else AzureBackend(http)
+    )
     box = GroundingTools(
         s,
-        cloud="aws",
-        backend=AwsBackend(docs_tools=[], pricing=None, bedrock=None),
-        source_maps={"aws": aws_map},
+        cloud=cloud,
+        backend=backend,
+        source_maps={cloud: cloud_map},
         vendors=VENDORS,
         client=http,
     )
     ctx = build_context(
         s,
         runner=runner,
-        tools={"aws": box},
+        tools={cloud: box},
         skills=SkillRegistry(s),
         prompts=PromptRegistry(),
-        source_maps={"aws": aws_map},
+        source_maps={cloud: cloud_map},
         library_for=lambda *_: [],
     )
-    await run_node(cost_review_node, ctx, design=design(), cloud="aws")
+    await run_node(cost_review_node, ctx, design=design(), cloud=cloud)
     _, system, _, _, tools = runner.calls[0]
-    assert "aws_price_lookup" in tools and "gcp_price_lookup" not in tools
-    assert "aws-cost-estimation" in system and "gcp-cost-estimation" not in system
-    assert 'provider="aws"' in system
+    assert f"{cloud}_price_lookup" in tools
+    assert f"{other}_price_lookup" not in tools and "gcp_price_lookup" not in tools
+    assert f"{cloud}-cost-estimation" in system and "gcp-cost-estimation" not in system
+    assert f'provider="{cloud}"' in system

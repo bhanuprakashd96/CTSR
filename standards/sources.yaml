@@ -88,10 +88,15 @@ packs:
     name: Azure Well-Architected Framework
     version: "current"
     owner_role: solution_architect
-    stages: [framing, ideation, feasibility, review_board]
+    stages: [framing, ideation, feasibility, cloud_design, cost_review, review_board]
     hosts: [learn.microsoft.com]
     sources:
       - {url: "https://learn.microsoft.com/en-us/azure/well-architected/", media_type: text/html}
+      - {url: "https://learn.microsoft.com/en-us/azure/well-architected/reliability/", media_type: text/html}
+      - {url: "https://learn.microsoft.com/en-us/azure/well-architected/security/", media_type: text/html}
+      - {url: "https://learn.microsoft.com/en-us/azure/well-architected/cost-optimization/", media_type: text/html}
+      - {url: "https://learn.microsoft.com/en-us/azure/well-architected/operational-excellence/", media_type: text/html}
+      - {url: "https://learn.microsoft.com/en-us/azure/well-architected/performance-efficiency/", media_type: text/html}
   - id: aws-cloud-adoption-framework
     name: AWS Cloud Adoption Framework
     version: "current"

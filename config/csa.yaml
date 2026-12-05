@@ -109,7 +109,7 @@ skills:
 
 standards:
   packs_dir: standards/
-  enabled: [google-well-architected, aws-well-architected, twelve-factor, owasp-top10, nist-csf-2]  # compliance packs
+  enabled: [google-well-architected, aws-well-architected, azure-well-architected, twelve-factor, owasp-top10, nist-csf-2]  # compliance packs
   # (gdpr, hipaa, pci-dss, soc2) switch on from the org profile's `compliance` list instead
   enterprise_packs_dir: standards/enterprise/
 

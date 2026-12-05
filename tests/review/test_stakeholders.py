@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import pytest
 from langgraph.store.memory import InMemoryStore
 
 from csa.review.stakeholders import (
@@ -13,6 +14,7 @@ from csa.review.stakeholders import (
     stakeholder,
     stakeholder_review,
 )
+from csa.schemas.cloud import Cloud
 from csa.schemas.design import CostEstimate
 from csa.schemas.profile import OrgProfile
 from csa.standards.conformance import ControlAssessment
@@ -132,12 +134,20 @@ def pack_of(pack_id: str, control_id: str) -> StandardsPack:
     )  # fmt: skip
 
 
+@pytest.mark.parametrize(
+    ("cloud", "pack_id", "control_id"),
+    [
+        ("aws", "aws-well-architected", "awaf:rel-1"),
+        ("azure", "azure-well-architected", "azwaf:rel-1"),
+    ],
+)
 async def test_solution_architect_reviews_against_the_cloud_framework(
-    make_ctx: MakeCtx, store: InMemoryStore
+    make_ctx: MakeCtx, store: InMemoryStore, cloud: Cloud, pack_id: str, control_id: str
 ) -> None:
     waf = [
         pack_of("google-well-architected", "gwaf:rel-1"),
         pack_of("aws-well-architected", "awaf:rel-1"),
+        pack_of("azure-well-architected", "azwaf:rel-1"),
     ]
     output = StakeholderOutput(
         assessments=[
@@ -150,8 +160,11 @@ async def test_solution_architect_reviews_against_the_cloud_framework(
     ctx = make_ctx(runner, library_for=lambda *_: waf)
     _, assessments = await in_graph(
         store, lambda st: stakeholder_review(stakeholder("solution_architect"), st, ctx),
-        cloud="aws",
+        cloud=cloud,
     )  # fmt: skip
-    assert [a.pack_id for a in assessments] == ["aws-well-architected"]
-    assert "aws-well-architected/awaf:rel-1" in runner.calls[0][2]
-    assert "google-well-architected" not in runner.calls[0][2]
+    assert [a.pack_id for a in assessments] == [pack_id]
+    assert f"{pack_id}/{control_id}" in runner.calls[0][2]
+    assert all(
+        other not in runner.calls[0][2]
+        for other in ("google-well-architected", *(p.id for p in waf if p.id != pack_id))
+    )
