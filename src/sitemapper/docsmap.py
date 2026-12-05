@@ -486,7 +486,9 @@ class DocsMap:
             outcome = await self._probe_guide(found.root, url, remaining)
             if outcome is not None:
                 return outcome
-        return await self._head(url)
+        if remaining() <= 0:
+            return "unknown"
+        return await self._head(url, remaining())
 
     async def _probe_guide(
         self, root: str, url: str, remaining: Callable[[], float]
@@ -502,8 +504,11 @@ class DocsMap:
                 return "mapped"
         return None
 
-    async def _head(self, url: str) -> Reality:
-        response = await self._fetcher.head(url)
+    async def _head(self, url: str, budget_s: float) -> Reality:
+        try:
+            response = await asyncio.wait_for(self._fetcher.head(url), budget_s)
+        except TimeoutError:
+            return "unknown"
         if response is None:
             return "unknown"
         if 200 <= response.status < 300:

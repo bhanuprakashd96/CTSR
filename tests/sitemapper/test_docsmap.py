@@ -661,6 +661,20 @@ async def test_is_real_overrun_is_unknown(make: Make) -> None:
     assert await env.dm.is_real(LAMBDA + "welcome.html") == "unknown"
 
 
+async def test_is_real_l2_overrun_is_unknown_without_head(make: Make) -> None:
+    env = aws_env(make, LAMBDA, config=MapConfig(load_budget_s=0.3))
+    env.serve(LAMBDA + "toc-contents.json", aws_toc(*LAMBDA_PAGES))
+    gate = asyncio.Event()
+
+    async def hang(_: httpx.Request) -> httpx.Response:
+        await gate.wait()
+        return httpx.Response(200)
+
+    env.world.routes[LAMBDA + "sitemap.xml"] = hang
+    assert await env.dm.is_real(LAMBDA + "ghost.html") == "unknown"
+    assert not [u for u in env.urls() if u.endswith("ghost.html")]
+
+
 async def test_ensure_pages_fetches_l2_once_per_ttl(make: Make) -> None:
     env = aws_env(make, LAMBDA)
     env.serve(LAMBDA + "toc-contents.json", aws_toc(*LAMBDA_PAGES))
