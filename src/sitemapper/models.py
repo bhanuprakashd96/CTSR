@@ -74,6 +74,7 @@ class Node(_Frozen):
 class SitemapEntry(_Frozen):
     loc: str
     lastmod: datetime | None
+    lastmod_raw: str | None = None
 
 
 class GuideHit(_Frozen):
