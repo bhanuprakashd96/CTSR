@@ -21,6 +21,17 @@ from diagrams.aws.network import APIGateway as AwsApiGateway
 from diagrams.aws.security import IAM, WAF, SecretsManager
 from diagrams.aws.security import KMS as AwsKMS
 from diagrams.aws.storage import S3
+from diagrams.azure.aimachinelearning import MachineLearning
+from diagrams.azure.analytics import EventHubs
+from diagrams.azure.compute import AKS, VM, ContainerApps, FunctionApps
+from diagrams.azure.database import BlobStorage, CacheForRedis, CosmosDb, SQLDatabases
+from diagrams.azure.devops import Devops
+from diagrams.azure.identity import ActiveDirectory
+from diagrams.azure.integration import APIManagement, ServiceBus
+from diagrams.azure.ml import AzureOpenAI
+from diagrams.azure.monitor import Monitor
+from diagrams.azure.network import ApplicationGateway, FrontDoors, LoadBalancers
+from diagrams.azure.security import KeyVaults
 from diagrams.gcp.analytics import BigQuery, Dataflow, PubSub
 from diagrams.gcp.api import APIGateway
 from diagrams.gcp.compute import GKE, ComputeEngine, Functions, Run
@@ -60,11 +71,23 @@ AWS_ICONS: tuple[tuple[str, type], ...] = (
     ("kms", AwsKMS), ("secret", SecretsManager), ("cloudwatch", Cloudwatch),
     ("codebuild", Codebuild),
 )  # fmt: skip
+AZURE_ICONS: tuple[tuple[str, type], ...] = (
+    ("functions", FunctionApps), ("container apps", ContainerApps), ("aks", AKS),
+    ("kubernetes", AKS), ("virtual machine", VM), ("vm", VM), ("blob", BlobStorage),
+    ("storage", BlobStorage), ("sql", SQLDatabases), ("cosmos", CosmosDb),
+    ("redis", CacheForRedis), ("api management", APIManagement), ("front door", FrontDoors),
+    ("application gateway", ApplicationGateway), ("load balanc", LoadBalancers),
+    ("service bus", ServiceBus), ("event hub", EventHubs), ("openai", AzureOpenAI),
+    ("foundry", AzureOpenAI), ("machine learning", MachineLearning), ("entra", ActiveDirectory),
+    ("active directory", ActiveDirectory), ("key vault", KeyVaults), ("monitor", Monitor),
+    ("devops", Devops),
+)  # fmt: skip
 # First keyword found at a word start in a node label picks the icon; unmatched nodes get the
-# cloud's generic compute icon. Clouds without a table render with GCP's.
+# cloud's generic compute icon. Unknown clouds render with GCP's.
 ICON_TABLES: dict[Cloud, tuple[tuple[tuple[str, type], ...], type]] = {
     "gcp": (GCP_ICONS, ComputeEngine),
     "aws": (AWS_ICONS, EC2),
+    "azure": (AZURE_ICONS, VM),
 }
 
 

@@ -91,3 +91,24 @@ def test_aws_view_uses_aws_icons(tmp_path: Path) -> None:
     assert "resources/aws/compute/lambda.png" in svg
     assert "resources/aws/storage/simple-storage-service-s3.png" in svg
     assert "resources/gcp" not in svg
+
+
+@pytest.mark.skipif(shutil.which("dot") is None, reason="graphviz not installed")
+def test_azure_view_uses_azure_icons(tmp_path: Path) -> None:
+    view = DiagramView(
+        id="az",
+        title="Azure",
+        kind="overview",
+        nodes=[
+            DiagramNode(id="fn", label="Azure Functions", record_ids=[]),
+            DiagramNode(id="db", label="Cosmos DB", record_ids=[]),
+        ],
+        edges=[DiagramEdge(src="fn", dst="db", label="writes")],
+    )
+
+    render_views([view], tmp_path, cloud="azure")
+
+    svg = (tmp_path / "az.svg").read_text()
+    assert "resources/azure/compute/function-apps.png" in svg
+    assert "resources/azure/database/cosmos-db.png" in svg
+    assert "resources/gcp" not in svg
