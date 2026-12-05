@@ -73,7 +73,12 @@ def _breadcrumb_names(blocks: list[str]) -> list[str]:
             data: Any = json.loads(block)
         except ValueError:
             continue
-        nodes = data if isinstance(data, list) else data.get("@graph", [data])
+        if isinstance(data, list):
+            nodes = data
+        elif isinstance(data, dict):
+            nodes = data.get("@graph", [data])
+        else:
+            continue
         for node in nodes:
             if isinstance(node, dict) and node.get("@type") == "BreadcrumbList":
                 items = node.get("itemListElement") or []
@@ -90,10 +95,14 @@ def _absolute_links(hrefs: list[str], base_url: str) -> tuple[str, ...]:
     seen: dict[str, None] = {}
     for href in hrefs:
         href = href.strip()
-        if href.startswith("#") or urlsplit(href).scheme.lower() in _SKIPPED_SCHEMES:
+        try:
+            if href.startswith("#") or urlsplit(href).scheme.lower() in _SKIPPED_SCHEMES:
+                continue
+            url = urldefrag(urljoin(base_url, href))[0]
+            is_web = urlsplit(url).scheme in ("http", "https")
+        except ValueError:
             continue
-        url = urldefrag(urljoin(base_url, href))[0]
-        if urlsplit(url).scheme in ("http", "https"):
+        if is_web:
             seen.setdefault(url)
     return tuple(seen)
 

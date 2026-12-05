@@ -64,3 +64,17 @@ def test_relative_links_become_absolute_and_junk_dropped() -> None:
 def test_empty_html_gives_empty_fields() -> None:
     page = parse_html("", BASE)
     assert (page.title, page.description, page.canonical, page.toc_rel) == ("", "", None, None)
+
+
+def test_malformed_href_is_skipped_not_raised() -> None:
+    html = '<a href="http://[foo">bad</a><a href="/ok">ok</a>'
+    page = parse_html(html, "https://example.com/")
+    assert page.links == ("https://example.com/ok",)
+
+
+def test_non_object_jsonld_is_skipped() -> None:
+    html = (
+        '<title>Fallback | Site</title><script type="application/ld+json">"str"</script>'
+        '<script type="application/ld+json">5</script>'
+    )
+    assert parse_html(html, "https://example.com/").title == "Fallback"
