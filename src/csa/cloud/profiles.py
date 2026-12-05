@@ -6,6 +6,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
+from csa.grounding.backend import MAX_CATALOG_MODELS
 from csa.schemas.base import Frozen
 from csa.schemas.cloud import Cloud
 
@@ -17,6 +18,8 @@ if TYPE_CHECKING:
     from csa.standards.model import StandardsPack
 
 COST_ROLE = "finops"
+AWS_UNFILTERED_MODEL_CAP = 25
+AWS_MODEL_PAGE_CHARS = 4000
 
 
 class CloudProfile(Frozen):
@@ -34,6 +37,9 @@ class CloudProfile(Frozen):
     model_catalog: str
     model_page_entry: str | None = None
     model_id_rule: str = ""
+    catalog_id_rule: str = ""
+    unfiltered_model_cap: int = MAX_CATALOG_MODELS
+    model_page_chars: int | None = None
 
 
 PROFILES: Mapping[Cloud, CloudProfile] = {
@@ -70,6 +76,12 @@ PROFILES: Mapping[Cloud, CloudProfile] = {
             "`chosen` (for example `anthropic.claude-3-5-sonnet-20241022-v2:0`), not a display "
             "name."
         ),
+        catalog_id_rule=(
+            "Put each billed service's AWS Price List name in `catalog_ids` (`Amazon S3`, "
+            "`AWS Lambda`, `Amazon EC2`), not a SKU or a feature."
+        ),
+        unfiltered_model_cap=AWS_UNFILTERED_MODEL_CAP,
+        model_page_chars=AWS_MODEL_PAGE_CHARS,
     ),
 }
 
@@ -97,6 +109,13 @@ def library_for_cloud(library: Sequence[StandardsPack], cloud: Cloud) -> list[St
     return [p for p in library if p.id not in other]
 
 
+def cloud_agnostic_library(library: Sequence[StandardsPack]) -> list[StandardsPack]:
+    """The library without any cloud's framework pack, for stages that run before the cloud is
+    known."""
+    frameworks = {p.framework_pack for p in PROFILES.values()}
+    return [p for p in library if p.id not in frameworks]
+
+
 def role_skill_paths(ctx: RunContext, role: str, cloud: Cloud) -> list[Path]:
     """The role's assigned skills, plus the cloud's cost skill for the FinOps role."""
     paths = list(ctx.skills.skills_for(role))
@@ -112,4 +131,4 @@ def cloud_section(cloud: Cloud) -> str:
         f'provider="{p.cloud}". Use {p.docs_tool}, {p.price_tool} and {p.model_tool}. '
         f"Model surfaces: {', '.join(p.model_surfaces)}. Review against the {p.framework_name}."
     )
-    return f"{section} {p.model_id_rule}" if p.model_id_rule else section
+    return " ".join(part for part in (section, p.model_id_rule, p.catalog_id_rule) if part)

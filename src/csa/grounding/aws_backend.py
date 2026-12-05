@@ -8,12 +8,14 @@ from __future__ import annotations
 import asyncio
 import json
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any
 
+from botocore.config import Config
 from langchain_core.tools import BaseTool
 
 from csa.grounding.backend import PublisherModel, status_json
+from csa.grounding.source_map import SourceMap
 from csa.schemas.cloud import Cloud
 
 SEARCH_TOOL_MARKER = "search_documentation"
@@ -29,6 +31,26 @@ KEY_PRICE_ATTRIBUTES = (
 )  # fmt: skip
 BEDROCK_MODELS_URL = "https://docs.aws.amazon.com/bedrock/latest/userguide/models-supported.html"
 QUERY_ARGUMENTS = ("search_phrase", "query")
+DEFAULT_TOOL_TIMEOUT_S = 30.0
+CLIENT_TIMEOUT_SHARE = 0.5  # one boto3 call must end well inside the whole-tool timeout
+PRICING_SUFFIX = "_pricing"
+
+
+def client_config(tool_timeout_s: float) -> Config:
+    """No botocore retries: `with_fallback` is the only retry layer."""
+    seconds = tool_timeout_s * CLIENT_TIMEOUT_SHARE
+    return Config(retries={"max_attempts": 1}, connect_timeout=seconds, read_timeout=seconds)
+
+
+def price_pages(source_map: SourceMap) -> dict[str, str]:
+    """Official pricing pages the source map names outright, by service key (`bedrock`). Pages
+    that need a guessed `{product}` slug are left out."""
+    entries = (e for group in source_map.areas.values() for e in group)
+    return {
+        e.name.removesuffix(PRICING_SUFFIX): e.url_pattern
+        for e in entries
+        if e.name.endswith(PRICING_SUFFIX) and "{" not in e.url_pattern
+    }
 
 
 def _normalised(name: str) -> str:
@@ -98,10 +120,21 @@ class AwsBackend:
     models_fallback_entry: str = "bedrock_models"
     catalog_source_url: str | None = BEDROCK_MODELS_URL
 
-    def __init__(self, *, docs_tools: Sequence[BaseTool] = (), pricing: Any, bedrock: Any) -> None:
+    def __init__(
+        self,
+        *,
+        docs_tools: Sequence[BaseTool] = (),
+        pricing: Any,
+        bedrock: Any,
+        timeout_s: float = DEFAULT_TOOL_TIMEOUT_S,
+        price_page_urls: Mapping[str, str] | None = None,
+    ) -> None:
         self._docs_search = next((t for t in docs_tools if SEARCH_TOOL_MARKER in t.name), None)
         self._pricing = pricing
         self._bedrock = bedrock
+        self._timeout_s = timeout_s
+        self._price_pages = price_page_urls or {}
+        self._codes: list[str] | None = None
 
     async def search_docs(self, query: str) -> str | None:
         tool = self._docs_search
@@ -114,6 +147,11 @@ class AwsBackend:
         return compact_docs_hits(_result_text(await tool.ainvoke(arguments)))
 
     async def _service_codes(self) -> list[str]:
+        if self._codes is None:
+            self._codes = await self._describe_services()
+        return self._codes
+
+    async def _describe_services(self) -> list[str]:
         codes: list[str] = []
         token = ""
         while True:
@@ -126,6 +164,12 @@ class AwsBackend:
                 return codes
 
     async def price_lookup(
+        self, service: str, region: str | None, query: str | None, limit: int
+    ) -> str:
+        async with asyncio.timeout(self._timeout_s):
+            return await self._price_lookup(service, region, query, limit)
+
+    async def _price_lookup(
         self, service: str, region: str | None, query: str | None, limit: int
     ) -> str:
         wanted = _normalised(service)
@@ -161,7 +205,7 @@ class AwsBackend:
         return json.dumps(
             {
                 "service": code,
-                "source_url": f"https://aws.amazon.com/{wanted}/pricing/",
+                **({"source_url": page} if (page := self._price_pages.get(wanted)) else {}),
                 "region": region,
                 "total_matches": len(items),
                 "truncated": bool(token),
@@ -170,7 +214,8 @@ class AwsBackend:
         )
 
     async def catalog_models(self, model: str | None) -> list[PublisherModel] | None:
-        response = await asyncio.to_thread(self._bedrock.list_foundation_models)
+        async with asyncio.timeout(self._timeout_s):
+            response = await asyncio.to_thread(self._bedrock.list_foundation_models)
         models = [
             PublisherModel(
                 model_id=m["modelId"],
@@ -187,4 +232,8 @@ class AwsBackend:
         return [m for m in models if model.lower() in m.model_id.lower()] if model else models
 
     async def service_names(self) -> set[str] | None:
-        return {c.lower() for c in await self._service_codes()}
+        """Price List service codes, each also without its `AWS`/`Amazon` prefix, so `AmazonS3`
+        confirms `Amazon S3`, `S3` and `AmazonS3`."""
+        async with asyncio.timeout(self._timeout_s):
+            codes = await self._service_codes()
+        return {c.lower() for c in codes} | {_normalised(c) for c in codes}

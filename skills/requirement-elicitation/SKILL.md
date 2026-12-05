@@ -16,8 +16,7 @@ description: Turn a business request into a Requirement Brief with measurable no
    - **Critical**: no safe assumption exists (a regulatory regime, a hard budget ceiling, whether
      personal data is involved). Ask the architect, one question per fact, with the options you see.
    - **Non-critical**: state a conservative assumption with the reason and what would change it.
-6. Note any cloud named in the request. Stage 1 designs for GCP only; if AWS, Azure or no cloud is
-   named, say so visibly and continue with GCP.
+6. Note every cloud named in the request (GCP, AWS, Azure). Name none you were not given.
 
 ## Rules
 - Never invent a number the requester did not give; label derived numbers as assumptions with the

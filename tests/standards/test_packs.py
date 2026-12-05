@@ -4,7 +4,7 @@ from urllib.parse import urlsplit
 
 import pytest
 
-from csa.cloud.profiles import library_for_cloud
+from csa.cloud.profiles import cloud_agnostic_library, library_for_cloud
 from csa.config import Settings
 from csa.schemas.cloud import Cloud
 from csa.standards.model import StandardsPack, load_pack
@@ -42,3 +42,8 @@ def packs(*ids: str) -> list[StandardsPack]:
 def test_library_keeps_only_the_run_clouds_framework_pack(cloud: Cloud, kept: list[str]) -> None:
     library = packs("google-well-architected", "aws-well-architected", "twelve-factor")
     assert [p.id for p in library_for_cloud(library, cloud)] == kept
+
+
+def test_cloud_agnostic_library_drops_every_framework_pack() -> None:
+    library = packs("google-well-architected", "aws-well-architected", "twelve-factor")
+    assert [p.id for p in cloud_agnostic_library(library)] == ["twelve-factor"]

@@ -42,3 +42,8 @@ def test_cloud_section_names_provider_and_tools() -> None:
 def test_aws_cloud_section_tells_models_to_record_the_bedrock_model_id() -> None:
     assert "Bedrock model id" in cloud_section("aws")
     assert "model id" not in cloud_section("gcp")
+
+
+def test_aws_cloud_section_tells_specialists_what_to_put_in_catalog_ids() -> None:
+    assert "Amazon S3" in cloud_section("aws") and "catalog_ids" in cloud_section("aws")
+    assert "catalog_ids" not in cloud_section("gcp")

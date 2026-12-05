@@ -14,6 +14,7 @@ from csa.cloud.profiles import library_for_cloud, profile_for, source_map_for
 from csa.config import load_thresholds
 from csa.context import RunContext
 from csa.graph.state import DesignState, design_cloud, effective_profile
+from csa.grounding.backend import catalog_key
 from csa.grounding.checks import evidence_defects, model_surface_defects
 from csa.program.model import Interface, Program, SharedDecision
 from csa.requirements.registry import RequirementRegistry
@@ -136,12 +137,13 @@ def _catalog_defects(
 ) -> list[str]:
     profile = profile_for(cloud)
     catalog = f"{profile.display_name} {profile.price_catalog}"
+    known = {catalog_key(s) for s in services} if services is not None else set()
     out: list[str] = []
     for r in records:
         for cid in r.catalog_ids:
             if services is None:
                 out.append(f"{r.id}: the {catalog} could not be read to confirm {cid!r}")
-            elif cid.lower() not in services:
+            elif catalog_key(cid) not in known:
                 out.append(f"{r.id}: catalog id {cid!r} is not in the {catalog}")
     return out
 

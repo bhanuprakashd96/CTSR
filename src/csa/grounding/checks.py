@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, date, datetime
 from typing import cast
 from urllib.parse import urlsplit
@@ -34,9 +35,14 @@ def _community_only_kinds(evidence: list[Evidence]) -> list[EvidenceKind]:
 
 
 def _lacks_native_alternative(record: DecisionRecord, source_map: SourceMap) -> bool:
-    markers = [m.lower() for m in source_map.native_markers]
+    """Markers match whole tokens, so `s3` is not found inside `s3cmd` nor `backup` in a vendor's
+    product name."""
+    markers = [m.strip().lower() for m in source_map.native_markers]
+    pattern = re.compile(
+        "|".join(rf"(?<![a-z0-9]){re.escape(m)}(?![a-z0-9])" for m in markers if m)
+    )
     return bool(markers) and not any(
-        any(m in alt.name.lower() for m in markers) for alt in record.alternatives
+        pattern.search(alt.name.lower()) for alt in record.alternatives
     )
 
 

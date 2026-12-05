@@ -19,9 +19,11 @@ from langgraph.config import get_store
 from csa.cloud.profiles import profile_for
 from csa.config import Settings
 from csa.grounding import fetch as fetching
-from csa.grounding.aws_backend import AwsBackend
+from csa.grounding.aws_backend import AwsBackend, client_config, price_pages
 from csa.grounding.backend import (
     DEFAULT_PRICE_LIMIT,
+    MAX_CATALOG_MODELS,
+    MAX_PRICE_RESULTS,
     CloudBackend,
     PublisherModel,
     status_json,
@@ -56,7 +58,6 @@ STOPWORDS = frozenset(
     {"that", "this", "with", "from", "have", "will", "which", "their", "when", "than", "into",
      "each", "also", "such", "only", "more", "most", "does", "support", "supports", "supported"}
 )  # fmt: skip
-MAX_CATALOG_MODELS = 100
 PRICE_LIST_REGION = "us-east-1"  # the Price List API is served from a few regions only
 DEFAULT_BEDROCK_REGION = "us-east-1"
 
@@ -181,12 +182,16 @@ class GroundingTools:
             aws_docs_tools = await load_aws_docs_tools()
         except Exception:
             log.warning("AWS knowledge MCP unavailable; docs search disabled", exc_info=True)
+        timeout_s = settings.resilience.tool_timeout_s
+        config = client_config(timeout_s)
         backends: dict[Cloud, CloudBackend] = {
             "gcp": GcpBackend(api_key, client, docs_tools=docs_tools),
             "aws": AwsBackend(
                 docs_tools=aws_docs_tools,
-                pricing=boto3.client("pricing", region_name=PRICE_LIST_REGION),
-                bedrock=boto3.client("bedrock", region_name=bedrock_region()),
+                pricing=boto3.client("pricing", region_name=PRICE_LIST_REGION, config=config),
+                bedrock=boto3.client("bedrock", region_name=bedrock_region(), config=config),
+                timeout_s=timeout_s,
+                price_page_urls=price_pages(source_maps["aws"]),
             ),
         }
         return {
@@ -334,11 +339,16 @@ class GroundingTools:
             limit: int = DEFAULT_PRICE_LIMIT,
         ) -> str:
             result = await self._run(
-                lambda: self._backend.price_lookup(service, region, query, limit),
+                lambda: self._backend.price_lookup(
+                    service, region, query, min(max(1, limit), MAX_PRICE_RESULTS)
+                ),
                 f"price of {service}",
                 "price",
             )
             return result.value if result.verified else _failed(result)
+
+        profile = self._profile
+        page_chars = min(max_chars, profile.model_page_chars or max_chars)
 
         async def model_catalog(model: str | None = None) -> str:
             async def catalog() -> str:
@@ -346,7 +356,7 @@ class GroundingTools:
                 shared = self._backend.catalog_source_url
                 entries = [
                     m.model_dump(exclude_none=True, exclude={"source_url"} if shared else set())
-                    for m in models[:MAX_CATALOG_MODELS]
+                    for m in models[: MAX_CATALOG_MODELS if model else profile.unfiltered_model_cap]
                 ]
                 return json.dumps({"source_url": shared, "models": entries} if shared else entries)
 
@@ -356,7 +366,7 @@ class GroundingTools:
                     for e in self._map.entries_for(CoverageArea.models)
                     if e.name == self._backend.models_fallback_entry
                 )
-                return page_json(await self._official_page(url), max_chars)
+                return page_json(await self._official_page(url), page_chars)
 
             result = await self._run(catalog, "model catalog", "model", versions_page)
             return result.value if result.verified else _failed(result)
@@ -447,7 +457,6 @@ class GroundingTools:
             """Search the applicable standards and controls."""
             return "[]"
 
-        profile = self._profile
         search_docs.__doc__ = (
             f"Search {profile.display_name}'s official documentation. Returns title, url and a "
             "short snippet per hit."

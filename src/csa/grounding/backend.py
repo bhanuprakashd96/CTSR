@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import Protocol
 
 from csa.schemas.base import Frozen
@@ -10,6 +11,13 @@ from csa.schemas.cloud import Cloud
 
 RETIRED_MARKERS = ("DEPRECAT", "RETIRE", "LEGACY", "SHUTDOWN")
 DEFAULT_PRICE_LIMIT = 20
+MAX_CATALOG_MODELS = 100
+MAX_PRICE_RESULTS = 50  # ceiling on an agent-supplied price limit: it bounds input tokens
+
+
+def catalog_key(name: str) -> str:
+    """`Amazon S3`, `amazon-s3` and `AmazonS3` compare equal."""
+    return re.sub(r"[^a-z0-9]", "", name.lower())
 
 
 def status_json(status: str, reason: str | None = None) -> str:
@@ -52,4 +60,5 @@ class CloudBackend(Protocol):
         """None: the cloud has no catalog API."""
 
     async def service_names(self) -> set[str] | None:
-        """Lower-cased billable service names; None when the cloud has no such list."""
+        """Billable service names (compared through `catalog_key`); None when the cloud has no
+        such list."""

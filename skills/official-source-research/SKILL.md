@@ -11,10 +11,10 @@ Model memory is never evidence. Every fact you rely on comes from a source retri
 2. **Confirm on the specific official pages.** Open the exact page for each decision-critical fact
    (docs page, pricing page, quotas page, SLA page, launch-stage page). A search snippet is a lead,
    not confirmation.
-3. **Models: read both surfaces.** For a Google model, read the Gemini API / AI Studio page
-   (capabilities, newest releases) and the Vertex AI model page (enterprise availability, regions,
-   quotas, SLA, pricing). Cite both and state which surface the design uses and why; enterprise
-   production normally means Vertex AI. For other providers cite the provider's own model page.
+3. **Models: read every surface.** Your cloud section lists the model surfaces. Read each one's
+   model page (capabilities, availability, regions, quotas, SLA, pricing; on GCP that is both
+   the Gemini API / AI Studio page and the Vertex AI page), cite them all and state which surface
+   the design uses and why. For other providers cite the provider's own model page.
 4. **Check release notes** (product release notes, support bulletins, launch-stages page) for
    deprecation, retirement and preview status. A model or service with a retirement date inside the
    design horizon is flagged.
@@ -28,7 +28,7 @@ Model memory is never evidence. Every fact you rely on comes from a source retri
 ## Evidence kinds per decision type
 | Decision type | Required evidence kinds |
 |---|---|
-| Any GCP service | `docs`, `launch_stage` |
+| Any cloud service | `docs`, `launch_stage` |
 | Billable service | + `price` |
 | Scale-sensitive (throughput, storage, QPS) | + `quota` |
 | Availability claim | + `sla` |

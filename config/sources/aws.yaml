@@ -26,11 +26,11 @@ link_samples:
   package: langchain
   owner_repo: langchain-ai/langchain
 
-native_markers: [aws, amazon, bedrock, lambda, dynamodb, s3, ec2, ecs, eks, fargate, aurora, rds,
+native_markers: [amazon, bedrock, lambda, dynamodb, s3, ec2, ecs, eks, fargate, aurora, rds,
   redshift, kinesis, sqs, sns, eventbridge, step functions, cloudfront, cognito, opensearch,
   athena, glue, api gateway, elasticache, memorydb, sagemaker, msk, documentdb, neptune, kms,
   secrets manager, waf, shield, cloudwatch, x-ray, codepipeline, app runner, lake formation,
-  agentcore, appsync, "iam ", route 53, vpc, efs, ebs, backup, config, cloudtrail]
+  agentcore, appsync, iam, route 53, "aws vpc", efs, ebs, "aws backup", "aws config", cloudtrail]
 
 x-entries:
   docs: &docs

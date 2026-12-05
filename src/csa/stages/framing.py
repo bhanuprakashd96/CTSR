@@ -11,7 +11,7 @@ from langgraph.config import get_config, get_store
 from langgraph.store.base import BaseStore
 from langgraph.types import Command
 
-from csa.cloud.profiles import library_for_cloud
+from csa.cloud.profiles import cloud_agnostic_library, library_for_cloud
 from csa.context import RunContext
 from csa.graph.routing import cloud_note, select_cloud
 from csa.graph.state import DesignState, design_cloud, effective_profile
@@ -39,10 +39,12 @@ class FramingOutput(Frozen):
 
 
 async def _library(
-    ctx: RunContext, store: BaseStore, profile: OrgProfile, org_id: str, cloud: Cloud
+    ctx: RunContext, store: BaseStore, profile: OrgProfile, org_id: str, cloud: Cloud | None
 ) -> list[StandardsPack]:
+    """Until a cloud is set, only cloud-agnostic packs: no cloud's framework applies yet."""
     packs = ctx.library_for(store, profile, org_id)
-    return library_for_cloud(await packs if inspect.isawaitable(packs) else packs, cloud)
+    packs = await packs if inspect.isawaitable(packs) else packs
+    return library_for_cloud(packs, cloud) if cloud else cloud_agnostic_library(packs)
 
 
 async def _past_designs(store: BaseStore, ctx: RunContext, org_id: str, text: str) -> list[str]:
@@ -101,7 +103,7 @@ async def framing_node(state: DesignState, *, ctx: RunContext) -> Command[Any]:
     org_id = state["org_id"]
     profile = effective_profile(state)
     requirement = state["requirement"]
-    library = await _library(ctx, store, profile, org_id, design_cloud(state))
+    library = await _library(ctx, store, profile, org_id, state.get("cloud"))
     skill_paths = ctx.skills.skills_for(ROLE)
     system = "\n\n".join(
         part

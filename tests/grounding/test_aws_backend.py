@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import time
+from types import SimpleNamespace
 from typing import Any
 
 import httpx
@@ -8,14 +10,19 @@ import respx
 from botocore.exceptions import NoCredentialsError
 from langchain_core.tools import BaseTool, StructuredTool
 
+from csa.cloud.profiles import AWS_MODEL_PAGE_CHARS, AWS_UNFILTERED_MODEL_CAP
 from csa.config import Settings
 from csa.grounding.aws_backend import (
     DOCS_RESULT_LIMIT,
     MAX_PRICE_PAGES,
     AwsBackend,
+    client_config,
+    price_pages,
 )
+from csa.grounding.backend import MAX_PRICE_RESULTS
 from csa.grounding.source_map import SourceMap
 from csa.grounding.tools import GroundingTools
+from csa.review.critics import _catalog_defects
 from tests.conftest import REPO_ROOT
 from tests.grounding.conftest import NOW, VENDORS
 
@@ -116,10 +123,13 @@ def box(
     pricing: Any = None,
     bedrock: Any = None,
     docs: list[BaseTool] | None = None,
+    timeout_s: float = 30.0,
+    price_page_urls: dict[str, str] | None = None,
 ) -> GroundingTools:
     backend = AwsBackend(
-        docs_tools=docs or [], pricing=pricing or StubPricing(), bedrock=bedrock or StubBedrock()
-    )
+        docs_tools=docs or [], pricing=pricing or StubPricing(), bedrock=bedrock or StubBedrock(),
+        timeout_s=timeout_s, price_page_urls=price_page_urls,
+    )  # fmt: skip
     maps = {"aws": SourceMap.load(REPO_ROOT / "config" / "sources" / "aws.yaml")}
     return GroundingTools(
         s, cloud="aws", backend=backend, source_maps=maps, vendors=VENDORS, client=client,
@@ -140,7 +150,7 @@ async def test_aws_price_lookup_filters_by_region_and_query(
     assert call["ServiceCode"] == "AWSLambda"
     assert call["Filters"] == [{"Type": "TERM_MATCH", "Field": "regionCode", "Value": "us-east-1"}]
     assert out["region"] == "us-east-1" and out["total_matches"] == 1
-    assert out["source_url"] == "https://aws.amazon.com/lambda/pricing/"
+    assert "source_url" not in out
     [item] = out["products"]
     assert item == {
         "sku": "S2",
@@ -225,10 +235,10 @@ async def test_aws_price_query_hit_after_truncation_still_flags_truncated(
     assert "status" not in out
 
 
-async def test_aws_service_names_are_lowercased_codes(
+async def test_aws_service_names_are_codes_with_and_without_prefix(
     s: Settings, client: httpx.AsyncClient
 ) -> None:
-    assert await box(s, client).service_names() == {"awslambda", "amazonec2"}
+    assert await box(s, client).service_names() == {"awslambda", "amazonec2", "lambda", "ec2"}
 
 
 async def test_aws_tools_without_credentials_are_unverified(
@@ -273,3 +283,119 @@ async def test_aws_docs_search_truncates_unstructured_text(
     tool = search_tool("plain text " * 1000)
     out = await box(s, client, docs=[tool])["search_aws_docs"].ainvoke({"query": "q"})
     assert out.startswith("plain text") and len(out) <= 2000
+
+
+class SlowPricing(StubPricing):
+    def describe_services(self, **_: Any) -> dict[str, Any]:
+        time.sleep(0.5)
+        return super().describe_services()
+
+
+async def test_aws_boto3_calls_time_out_into_unverified(
+    s: Settings, client: httpx.AsyncClient
+) -> None:
+    tools = box(s, client, pricing=SlowPricing(), timeout_s=0.05)
+    out = json.loads(await tools["aws_price_lookup"].ainvoke({"service": "Lambda"}))
+    assert out["status"] == "UNVERIFIED" and "TimeoutError" in out["reason"]
+    assert await tools.service_names() is None
+
+
+async def test_aws_service_codes_are_described_once_per_backend(
+    s: Settings, client: httpx.AsyncClient
+) -> None:
+    class Counting(StubPricing):
+        calls = 0
+
+        def describe_services(self, **kwargs: Any) -> dict[str, Any]:
+            Counting.calls += 1
+            return super().describe_services(**kwargs)
+
+    tools = box(s, client, pricing=Counting())
+    await tools["aws_price_lookup"].ainvoke({"service": "Lambda"})
+    await tools.service_names()
+    assert Counting.calls == 1
+
+
+def test_aws_clients_do_not_retry_and_time_out_inside_the_tool_timeout() -> None:
+    config = client_config(30.0)
+    assert config.retries == {"max_attempts": 1}
+    assert config.connect_timeout == config.read_timeout == 15.0
+
+
+async def test_price_limit_is_clamped_for_every_backend(
+    s: Settings, client: httpx.AsyncClient
+) -> None:
+    pages = [[product(f"S{i}", "F", "u", "1") for i in range(MAX_PRICE_RESULTS + 10)]]
+    out = json.loads(
+        await box(s, client, pricing=StubPricing(pages))["aws_price_lookup"].ainvoke(
+            {"service": "AWSLambda", "limit": 10_000}
+        )
+    )
+    assert len(out["products"]) == MAX_PRICE_RESULTS
+
+
+async def test_unfiltered_aws_model_catalog_is_compact_but_the_critic_list_is_whole(
+    s: Settings, client: httpx.AsyncClient
+) -> None:
+    class Many(StubBedrock):
+        def list_foundation_models(self, **_: Any) -> dict[str, Any]:
+            return {
+                "modelSummaries": [
+                    {
+                        "modelId": f"m{i}",
+                        "providerName": "P",
+                        "modelLifecycle": {"status": "ACTIVE"},
+                    }
+                    for i in range(AWS_UNFILTERED_MODEL_CAP + 10)
+                ]
+            }
+
+    tools = box(s, client, bedrock=Many())
+    listed = json.loads(await tools["aws_model_catalog"].ainvoke({}))
+    assert len(listed["models"]) == AWS_UNFILTERED_MODEL_CAP
+    filtered = json.loads(await tools["aws_model_catalog"].ainvoke({"model": "m"}))
+    assert len(filtered["models"]) == AWS_UNFILTERED_MODEL_CAP + 10
+    assert len(await tools.catalog_models() or []) == AWS_UNFILTERED_MODEL_CAP + 10
+
+
+async def test_bedrock_fallback_page_is_truncated_to_the_small_cap(
+    s: Settings, client: httpx.AsyncClient, router: respx.MockRouter
+) -> None:
+    router.get(BEDROCK_PAGE).respond(200, text="<html><body>" + "model " * 5000 + "</body></html>")
+    tools = box(s, client, bedrock=NoCredentials())
+    page = json.loads(await tools["aws_model_catalog"].ainvoke({}))
+    assert len(page["text"]) == AWS_MODEL_PAGE_CHARS and page["truncated"] is True
+
+
+async def test_aws_price_source_url_comes_from_the_source_map_or_is_omitted(
+    s: Settings, client: httpx.AsyncClient
+) -> None:
+    source_map = SourceMap.load(REPO_ROOT / "config" / "sources" / "aws.yaml")
+    pages = price_pages(source_map)
+    assert pages["bedrock"] == "https://aws.amazon.com/bedrock/pricing/"
+    assert all("{" not in url for url in pages.values())
+
+    class Bedrock(StubPricing):
+        def describe_services(self, **_: Any) -> dict[str, Any]:
+            return {"Services": [{"ServiceCode": "AmazonBedrock"}]}
+
+    tools = box(s, client, pricing=Bedrock(), price_page_urls=pages)
+    out = json.loads(await tools["aws_price_lookup"].ainvoke({"service": "Amazon Bedrock"}))
+    assert out["source_url"] == pages["bedrock"]
+
+
+async def test_aws_catalog_ids_such_as_amazon_s3_pass_the_catalog_critic(
+    s: Settings, client: httpx.AsyncClient
+) -> None:
+    class WithS3(StubPricing):
+        def describe_services(self, **_: Any) -> dict[str, Any]:
+            return {"Services": [{"ServiceCode": c} for c in ("AmazonS3", "AWSLambda")]}
+
+    services = await box(s, client, pricing=WithS3()).service_names()
+    records = [
+        SimpleNamespace(id="r1", catalog_ids=["Amazon S3", "AWS Lambda", "Lambda", "S3"]),
+        SimpleNamespace(id="r2", catalog_ids=["Amazon Funky"]),
+    ]
+    assert _catalog_defects(records, services, "aws") == [  # type: ignore[arg-type]
+        "r2: catalog id 'Amazon Funky' is not in the AWS price list"
+    ]

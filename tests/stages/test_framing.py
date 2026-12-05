@@ -1,5 +1,7 @@
 from collections.abc import Callable
+from typing import Any
 
+import pytest
 from langgraph.store.memory import InMemoryStore
 from langgraph.types import Command
 
@@ -9,6 +11,7 @@ from csa.memory.store import NS
 from csa.requirements.registry import RequirementRegistry
 from csa.schemas.profile import OrgProfile
 from csa.stages.intake import PROFILE_KEY
+from csa.standards.model import StandardsPack
 from tests.fakes import FakeAgentRunner
 from tests.stages.conftest import (
     build_graph,
@@ -18,6 +21,7 @@ from tests.stages.conftest import (
     human,
     pause,
 )
+from tests.standards.conftest import control, pack
 
 MakeCtx = Callable[..., RunContext]
 MISSING = {"missing_critical": ["Is personal data involved?"]}
@@ -193,3 +197,33 @@ async def test_requirements_registered_on_a_new_turn_get_new_ids_only_for_new_te
     registered = await RequirementRegistry("default").list(store)
 
     assert [r.id for r in registered] == ["REQ-001", "REQ-002", "REQ-003"]
+
+
+@pytest.mark.parametrize(
+    ("state", "expected"),
+    [({}, ["twelve-factor"]), ({"cloud": "aws"}, ["aws-well-architected", "twelve-factor"])],
+)
+async def test_framing_gets_only_cloud_agnostic_packs_until_the_cloud_is_set(
+    make_ctx: MakeCtx,
+    store: InMemoryStore,
+    monkeypatch: pytest.MonkeyPatch,
+    state: dict[str, Any],
+    expected: list[str],
+) -> None:
+    seen: list[list[str]] = []
+
+    def spy(library: list[StandardsPack], **_: Any) -> str:
+        seen.append([p.id for p in library])
+        return ""
+
+    monkeypatch.setattr("csa.stages.framing.guardrails_for", spy)
+    library = [
+        pack(i, [control(f"{i}:1")], owner_role="solution_architect")
+        for i in ("google-well-architected", "aws-well-architected", "twelve-factor")
+    ]
+    runner = FakeAgentRunner({"framing": [framed()]})
+    graph = build_graph(make_ctx(runner, library_for=lambda *_: library), store)
+
+    await graph.ainvoke(human("Build it", **state), cfg())
+
+    assert seen == [expected]
