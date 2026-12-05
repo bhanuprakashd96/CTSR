@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import re
 from collections.abc import Awaitable, Callable, Mapping
 from functools import partial
@@ -58,6 +59,13 @@ STOPWORDS = frozenset(
 MAX_CATALOG_MODELS = 100
 PRICE_LIST_REGION = "us-east-1"  # the Price List API is served from a few regions only
 DEFAULT_BEDROCK_REGION = "us-east-1"
+
+
+def bedrock_region() -> str:
+    """`AWS_REGION` wins, then boto3's own region (AWS_DEFAULT_REGION or the profile's)."""
+    return os.environ.get("AWS_REGION") or boto3.Session().region_name or DEFAULT_BEDROCK_REGION
+
+
 Verdict = Literal["confirms", "conflicts", "silent"]
 
 
@@ -178,9 +186,7 @@ class GroundingTools:
             "aws": AwsBackend(
                 docs_tools=aws_docs_tools,
                 pricing=boto3.client("pricing", region_name=PRICE_LIST_REGION),
-                bedrock=boto3.client(
-                    "bedrock", region_name=boto3.Session().region_name or DEFAULT_BEDROCK_REGION
-                ),
+                bedrock=boto3.client("bedrock", region_name=bedrock_region()),
             ),
         }
         return {

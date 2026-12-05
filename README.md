@@ -26,7 +26,7 @@ cp .env.example .env         # secrets and the required model ids; see below
    `CSA__MODELS__EMBEDDING_DIMS` (or the matching keys under `models:` in `config/csa.yaml`).
    **AWS designs** read live prices and the Bedrock model catalog through boto3's default
    credential chain: set `AWS_PROFILE` (or `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY`) and
-   optionally `AWS_REGION` (Bedrock defaults to `us-east-1`). The identity needs
+   optionally `AWS_REGION` or `AWS_DEFAULT_REGION` (the Bedrock region; `AWS_REGION` wins, default `us-east-1`). The identity needs
    `pricing:GetProducts`, `pricing:DescribeServices` and `bedrock:ListFoundationModels`. Without
    credentials those lookups report `UNVERIFIED` and the run still completes. GCP needs no AWS
    setup; Azure designs are not built yet.
