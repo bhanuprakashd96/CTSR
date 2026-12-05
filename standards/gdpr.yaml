@@ -6,7 +6,7 @@ scope: global
 owner_role: compliance_dpo
 stages:
 - framing
-- gcp_design
+- cloud_design
 - review_board
 controls:
 - id: gdpr:art5

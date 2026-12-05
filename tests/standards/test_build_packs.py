@@ -62,7 +62,7 @@ def out_dir(tmp_path: Path) -> Path:
         "packs": [
             {
                 "id": "owasp-test", "name": "OWASP test", "version": "2021",
-                "owner_role": "ciso", "stages": ["gcp_design"], "access": "summary_only",
+                "owner_role": "ciso", "stages": ["cloud_design"], "access": "summary_only",
                 "hosts": ["www.owasp-test.org"],
                 "sources": [{"url": URL, "media_type": "text/html"}],
             }

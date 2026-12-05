@@ -8,7 +8,7 @@ stages:
 - framing
 - ideation
 - feasibility
-- gcp_design
+- cloud_design
 - cost_review
 - review_board
 controls:

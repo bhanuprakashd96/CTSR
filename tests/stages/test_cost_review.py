@@ -34,18 +34,18 @@ from tests.stages.conftest import BRIEF, MakeGroundedCtx, cfg, pause, stage_reco
 
 TIERS = ("low", "expected", "peak")
 CHEAPEST = CheapestOption(description="Cloud Run only, no GKE", expected_monthly_usd=400.0)
-RUN = "gcp_design-run"
-SQL = "gcp_design-sql"
-BQ = "gcp_design-bq"
+RUN = "cloud_design-run"
+SQL = "cloud_design-sql"
+BQ = "cloud_design-bq"
 
 
 def design() -> CloudDesign:
     return CloudDesign(
         cloud="gcp",
         records=[
-            stage_record("gcp_design", id=RUN, layer=CoverageArea.compute_model),
-            stage_record("gcp_design", id=SQL, layer=CoverageArea.operational_db),
-            stage_record("gcp_design", id=BQ, layer=CoverageArea.analytical_db),
+            stage_record("cloud_design", id=RUN, layer=CoverageArea.compute_model),
+            stage_record("cloud_design", id=SQL, layer=CoverageArea.operational_db),
+            stage_record("cloud_design", id=BQ, layer=CoverageArea.analytical_db),
         ],
     )
 
@@ -284,9 +284,9 @@ def test_cost_driving_areas_dedupe_layers_and_ignore_unknown_records() -> None:
     d = CloudDesign(
         cloud="gcp",
         records=[
-            stage_record("gcp_design", id="a", layer=CoverageArea.storage),
-            stage_record("gcp_design", id="b", layer=CoverageArea.storage),
-            stage_record("gcp_design", id="c", layer=CoverageArea.cdn),
+            stage_record("cloud_design", id="a", layer=CoverageArea.storage),
+            stage_record("cloud_design", id="b", layer=CoverageArea.storage),
+            stage_record("cloud_design", id="c", layer=CoverageArea.cdn),
         ],
     )
     cost = estimate({"a": 40.0, "b": 30.0, "c": 30.0, "ghost": 500.0})
@@ -314,8 +314,8 @@ def gate_graph(
     async def framing(state: DesignState) -> dict[str, Any]:
         return {"stage_notes": ["reached:framing"]}
 
-    async def gcp_design(state: DesignState) -> dict[str, Any]:
-        return {"stage_notes": ["reached:gcp_design"]}
+    async def cloud_design(state: DesignState) -> dict[str, Any]:
+        return {"stage_notes": ["reached:cloud_design"]}
 
     graph = StateGraph(DesignState)
     graph.add_node("cost_review", partial(cost_review_node, ctx=ctx))
@@ -323,7 +323,7 @@ def gate_graph(
     graph.add_node("requirement_placement", partial(requirement_placement_node, ctx=ctx))
     graph.add_node("review_board", review_board)
     graph.add_node("framing", framing)
-    graph.add_node("gcp_design", gcp_design)
+    graph.add_node("cloud_design", cloud_design)
     graph.add_edge(START, "cost_review")
     graph.add_conditional_edges(
         "cost_review",
@@ -331,7 +331,7 @@ def gate_graph(
         ["budget_gate", "review_board"],
     )
     graph.add_edge("framing", END)
-    graph.add_edge("gcp_design", END)
+    graph.add_edge("cloud_design", END)
     return graph.compile(checkpointer=InMemorySaver(), store=store), runner
 
 
@@ -413,9 +413,9 @@ async def test_new_budget_reruns_design_for_the_cost_driving_areas(
 
     assert done["profile_overrides"] == {"budget_monthly_usd": 500}
     assert done["budget_decision"] == {"action": "new_budget", "monthly_usd": 500}
-    assert done["start_stage"] == "gcp_design"
+    assert done["start_stage"] == "cloud_design"
     assert done["rerun_areas"] == ["compute_model", "operational_db"]
-    assert done["stage_notes"][-1] == "reached:gcp_design"
+    assert done["stage_notes"][-1] == "reached:cloud_design"
 
 
 async def test_reduce_scope_is_placed_by_intake_then_goes_to_framing(

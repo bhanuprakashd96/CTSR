@@ -18,7 +18,7 @@ decision.
   verify.
 
 ## Decision record fields
-`id`, `stage` ("gcp_design"), `layer` (the coverage area), `question`, `chosen`, `provider`
+`id`, `stage` ("cloud_design"), `layer` (the coverage area), `question`, `chosen`, `provider`
 ("gcp", "third_party", "oss" or "none"), `vendor` (required for third_party/oss), `catalog_ids`
 (billing service names, when the pick is billed), `launch_stage` ("ga", "preview" or "n/a"),
 `model_surface` ("vertex_ai" or "gemini_api", required for a models record), `why`,

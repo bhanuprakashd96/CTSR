@@ -42,7 +42,7 @@ EXTENDS_FIRST = IntakeAssessment(
     placement="existing_project",
 )
 RERUN_FROM_DESIGN = [
-    "intake", "refine", "gcp_design", "cost_review", "review_board", "external_review",
+    "intake", "refine", "cloud_design", "cost_review", "review_board", "external_review",
     "planning", "composer",
 ]  # fmt: skip
 
@@ -232,12 +232,12 @@ async def test_continue_after_buy_runs_feasibility_and_design_and_saves_new_vers
 ) -> None:
     stubs.ideation_choice = BUY
     graph = graph_for(SchemaRunner({"refine": [RefineOutput(kind="continue_after_buy")]}))
-    assert "gcp_design" not in await executed(graph, first_turn())
+    assert "cloud_design" not in await executed(graph, first_turn())
 
     ran = await executed(graph, turn("Design the build option anyway."))
 
     assert ran == [
-        "intake", "refine", "feasibility", "gcp_design", "cost_review", "review_board",
+        "intake", "refine", "feasibility", "cloud_design", "cost_review", "review_board",
         "external_review", "planning", "composer",
     ]  # fmt: skip
     state = await state_of(graph)

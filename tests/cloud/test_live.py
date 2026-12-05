@@ -11,7 +11,7 @@ import pytest
 from langgraph.graph import END, START, StateGraph
 from langgraph.store.memory import InMemoryStore
 
-from csa.cloud.gcp_agent import default_design_agent_factory, gcp_design_node
+from csa.cloud.gcp_agent import cloud_design_node, default_design_agent_factory
 from csa.config import load_settings
 from csa.context import build_context
 from csa.graph.state import DesignState
@@ -48,11 +48,11 @@ async def design_for(requirement: str) -> CloudDesign:
         source_maps=maps,
     )
     g = StateGraph(DesignState)
-    g.add_node("gcp_design", partial(gcp_design_node, ctx=ctx))
+    g.add_node("cloud_design", partial(cloud_design_node, ctx=ctx))
     for after in ("cost_review", "compliance_gate"):
         g.add_node(after, lambda _: {})
         g.add_edge(after, END)
-    g.add_edge(START, "gcp_design")
+    g.add_edge(START, "cloud_design")
     state: dict[str, Any] = {
         "org_id": "default",
         "project_id": "live",

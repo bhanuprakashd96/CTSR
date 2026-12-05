@@ -295,9 +295,9 @@ async def budget_gate_node(state: DesignState, *, ctx: RunContext) -> Command[An
                     "budget_monthly_usd": reply.monthly_usd,
                 },
                 "rerun_areas": [a.value for a in areas],
-                "start_stage": "gcp_design",
+                "start_stage": "cloud_design",
             },
-            goto="gcp_design",
+            goto="cloud_design",
         )
     result = await classify_intake(
         reply.text or "",

@@ -31,7 +31,7 @@ def req(n: int, status: str = "active") -> Requirement:
 
 def rec(rid: str, layer: CoverageArea | None, reqs: list[str], not_needed: bool = False):  # type: ignore[no-untyped-def]
     return DecisionRecord(
-        id=rid, stage="gcp_design", layer=layer, question="q", chosen="c", provider="gcp",
+        id=rid, stage="cloud_design", layer=layer, question="q", chosen="c", provider="gcp",
         why="w", alternatives=[Alternative(name="a", why_rejected="x")] * 2, flips_when="f",
         how="h", who="o", evidence=[], requirement_ids=reqs, not_needed=not_needed,
     )  # fmt: skip

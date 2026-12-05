@@ -135,7 +135,7 @@ RACI: dict[str, Raci] = {
                      ("engineering_lead", "procurement")),
     "feasibility": Raci(("engineering_lead", "solution_architect"), ("enterprise_architect",),
                         ("finops", "ai_ml_lead", "data_architect")),
-    "gcp_design": Raci((), ("solution_architect",),
+    "cloud_design": Raci((), ("solution_architect",),
                        ("ciso", "sre", "data_architect", "ai_ml_lead", "platform_devops",
                         "qa_lead")),
     "cost_review": Raci(("finops",), ("finops",), ("sre", "solution_architect")),

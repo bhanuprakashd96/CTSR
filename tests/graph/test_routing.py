@@ -29,7 +29,7 @@ def delta(kind: str) -> ConstraintDelta:
     [
         ("question", None),
         ("component_challenge", None),
-        ("component_override", "gcp_design"),
+        ("component_override", "cloud_design"),
         ("continue_after_buy", "feasibility"),
         ("requirement_change", "framing"),
         ("start_next_project", "framing"),
@@ -44,13 +44,13 @@ def test_start_stage_for_plain_kinds(kind: str, expected: str | None) -> None:
     [
         ("regions_residency", "framing"),
         ("compliance", "framing"),
-        ("budget", "gcp_design"),
-        ("banned_services", "gcp_design"),
-        ("preferred_services", "gcp_design"),
-        ("banned_licenses", "gcp_design"),
-        ("sla_rto_rpo", "gcp_design"),
-        ("team_skills", "gcp_design"),
-        ("other", "gcp_design"),
+        ("budget", "cloud_design"),
+        ("banned_services", "cloud_design"),
+        ("preferred_services", "cloud_design"),
+        ("banned_licenses", "cloud_design"),
+        ("sla_rto_rpo", "cloud_design"),
+        ("team_skills", "cloud_design"),
+        ("other", "cloud_design"),
     ],
 )
 def test_start_stage_for_constraint_change(delta_kind: str, expected: str) -> None:
@@ -133,7 +133,7 @@ def test_effective_profile_rejects_unknown_override() -> None:
 
 def record(rid: str) -> DecisionRecord:
     return DecisionRecord(
-        id=rid, stage="gcp_design", layer=None, question="q", chosen="c", provider="gcp",
+        id=rid, stage="cloud_design", layer=None, question="q", chosen="c", provider="gcp",
         why="w", alternatives=[Alternative(name="x", why_rejected="r")] * 2, flips_when="f",
         how="h", who="w", evidence=[], requirement_ids=["R1"], review_status="passed",
         dissent=["someone disagreed"],
@@ -213,3 +213,9 @@ def test_refine_reset_resets_approach_and_feasibility_records() -> None:
     )
     assert out["approach_record"].review_status == "pending"
     assert [r.review_status for r in out["feasibility_records"]] == ["pending", "pending"]
+
+
+def test_refine_keeps_the_design_cloud() -> None:
+    assert start_stage_for("constraint_change", delta("budget")) == "cloud_design"
+    assert start_stage_for("component_override") == "cloud_design"
+    assert "cloud" not in refine_reset({"cloud": "aws"})  # type: ignore[arg-type]

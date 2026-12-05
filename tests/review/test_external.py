@@ -92,7 +92,7 @@ async def test_reject_rebuttal_reruns_design_then_board_then_returns_to_human(
     await flow.resume(OBJECT)
     calls_before = len(runner.calls)
     again = pause(await flow.resume({"decision": "reject_rebuttal", "ids": ["human:1"]}))
-    assert flow.trail.reached == ["gcp_design"]
+    assert flow.trail.reached == ["cloud_design"]
     assert "business_sponsor" in runner.roles()[calls_before:]  # the board ran again
     assert again["open"][0]["id"] == "human:1"
     rebuttal = again["rebuttals"][0]["rebuttal"]
@@ -132,7 +132,7 @@ async def test_rejection_loop_ends_at_max_external_rounds_with_human_open(
         pause(await flow.resume({"decision": "reject_rebuttal", "ids": ["human:1"]}))
     await flow.resume({"decision": "reject_rebuttal", "ids": ["human:1"]})
     values = await flow.values()
-    assert flow.trail.reached == ["gcp_design"] * 3 + ["planning"]
+    assert flow.trail.reached == ["cloud_design"] * 3 + ["planning"]
     assert values["external_round"] == 3
     assert values["design"].record("r1").review_status == "human_open"
     [risk] = [r for r in values["accepted_risks"] if r.source == "human_open"]

@@ -20,7 +20,7 @@ async def test_progress_events_streamed_per_stage(graph_for: Graph, stubs: Stubs
     assert all(set(e) == {"stage", "status", "detail"} for e in events)
     stages = list(dict.fromkeys(e["stage"] for e in events))
     assert [s for s in stages if s in EXECUTED] == [
-        "intake", "framing", "ideation", "feasibility", "gcp_design", "cost_review",
+        "intake", "framing", "ideation", "feasibility", "cloud_design", "cost_review",
         "review_board", "external_review", "planning", "composer",
     ]  # fmt: skip
     assert {f"review_gate_{s}" for s in GATED_STAGES} <= set(stages)

@@ -23,7 +23,7 @@ from csa.schemas.profile import OrgProfile
 from csa.standards.guardrails import guardrails_for
 from csa.standards.model import StandardsPack
 
-STAGE = "gcp_design"
+STAGE = "cloud_design"
 CLOUD = "gcp"
 RESEARCH_SKILL = "official-source-research"
 SPECIALIST_SKILLS = (RESEARCH_SKILL, "decision-record-writing")

@@ -246,7 +246,7 @@ async def test_run_budget_stops_a_runaway_debate(
     unbounded = ceiling_settings.review.model_copy(update={"max_debate_rounds": 1000})
     tight = ceiling_settings.resilience.model_copy(update={"run_model_call_ceiling": 80})
     own = ceiling_settings.model_copy(update={"review": unbounded, "resilience": tight})
-    objection = RaisedObjection(record_id="gcp_design-run", text="Cold starts break the SLO")
+    objection = RaisedObjection(record_id="cloud_design-run", text="Cold starts break the SLO")
     raised = make_objection("sre", objection.text, record_id=objection.record_id)
     revise = Ruling(objection_id=raised.id, outcome="revise", reasoning="never satisfied")
     script: dict[str, list[BaseModel]] = {
@@ -307,7 +307,7 @@ async def test_budget_exceeded_inside_a_subagent_task_ends_the_run_incomplete(
     await graph.ainvoke(first_turn(), cfg())
     state = (await graph.aget_state(cfg())).values
     assert state["status"] == "incomplete"
-    assert state["error"].startswith("gcp_design: model call ceiling 0 exceeded")
+    assert state["error"].startswith("cloud_design: model call ceiling 0 exceeded")
     assert specialist.requests == 0 and lead.requests == 1
     assert "**INCOMPLETE:**" in Path(state["package_path"], "design.md").read_text()
     assert (await graph.aget_state(cfg())).next == ()
@@ -424,7 +424,7 @@ async def test_kill_between_cost_review_and_review_board_resumes_at_review_board
     assert (await graph.aget_state(thread)).next == ("review_board",)
     ran = await names_streamed(graph, None, thread)
     assert ran[0] == "review_board" and ran[-1] == "composer"
-    assert "gcp_design" not in ran and "cost_review" not in ran and restarted.calls == 0
+    assert "cloud_design" not in ran and "cost_review" not in ran and restarted.calls == 0
     state = (await graph.aget_state(thread)).values
     assert state["status"] == "draft" and not state.get("error")
     assert len(await list_versions(store, "default", state["project_id"])) == 1
@@ -536,7 +536,7 @@ async def test_every_node_replayed_on_the_same_state_gives_the_same_update_and_n
 
     state = (await graph.aget_state(cfg())).values
     assert state["status"] == "draft"
-    assert {"intake", "framing", "gcp_design", "review_board", "composer"} <= set(replays)
+    assert {"intake", "framing", "cloud_design", "review_board", "composer"} <= set(replays)
     for name, (first, second, new) in replays.items():
         assert first == second, f"{name} returned a different update on replay"
         assert not new, f"{name} wrote new store entries on replay: {sorted(new)}"

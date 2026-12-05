@@ -49,7 +49,7 @@ def community_ev(kind: str, **kw: Any) -> dict[str, Any]:
 def rec(rid: str, layer: str, **kw: Any) -> dict[str, Any]:
     return {
         "id": rid,
-        "stage": "gcp_design",
+        "stage": "cloud_design",
         "layer": layer,
         "question": f"which {layer}?",
         "chosen": kw.pop("chosen", "Cloud SQL for PostgreSQL"),

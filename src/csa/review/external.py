@@ -200,7 +200,7 @@ async def external_review_node(state: DesignState, *, ctx: RunContext) -> Comman
             "debate_round": 0,
             "board_settled": False,
         }
-        return Command(goto="gcp_design", update=update)
+        return Command(goto="cloud_design", update=update)
     return Command(goto="planning", update=_human_open(state, open_))
 
 

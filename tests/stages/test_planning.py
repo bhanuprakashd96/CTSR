@@ -27,13 +27,13 @@ from csa.standards.conformance import ControlAssessment
 from tests.fakes import FakeAgentRunner
 from tests.stages.conftest import MakeGroundedCtx, stage_record
 
-RUN = "gcp_design-run"
+RUN = "cloud_design-run"
 
 
 def design() -> CloudDesign:
     return CloudDesign(
         cloud="gcp",
-        records=[stage_record("gcp_design", id=RUN, layer=CoverageArea.compute_model)],
+        records=[stage_record("cloud_design", id=RUN, layer=CoverageArea.compute_model)],
     )
 
 

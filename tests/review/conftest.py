@@ -63,7 +63,7 @@ class ReviewRunner:
 
 
 def rec(rid: str, layer: str | None = "compute_model", **kw: Any) -> DecisionRecord:
-    return record(**{"id": rid, "stage": "gcp_design", "layer": layer, **kw})
+    return record(**{"id": rid, "stage": "cloud_design", "layer": layer, **kw})
 
 
 def req(rid: str = "REQ-1") -> Requirement:
@@ -154,8 +154,8 @@ def review_graph(
     """review_board -> external_rebut/external_review -> planning, with a stub design stage
     that goes straight back to the board (applying `redesign` to the state)."""
 
-    async def gcp_design(state: DesignState) -> Command[Any]:
-        trail.reached.append("gcp_design")
+    async def cloud_design(state: DesignState) -> Command[Any]:
+        trail.reached.append("cloud_design")
         update = {"rerun_areas": None, **(redesign(state) if redesign else {})}
         return Command(goto="review_board", update=update)
 
@@ -167,7 +167,7 @@ def review_graph(
     graph.add_node("review_board", partial(review_board_node, ctx=ctx))
     graph.add_node("external_rebut", partial(external_rebut_node, ctx=ctx))
     graph.add_node("external_review", partial(external_review_node, ctx=ctx))
-    graph.add_node("gcp_design", gcp_design)
+    graph.add_node("cloud_design", cloud_design)
     graph.add_node("planning", planning)
     graph.add_edge(START, "review_board")
     graph.add_edge("planning", END)

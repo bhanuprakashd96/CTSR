@@ -232,7 +232,7 @@ async def _library(ctx: RunContext, store: BaseStore, profile: OrgProfile, org: 
     return await library if inspect.isawaitable(library) else library
 
 
-async def gcp_design_node(state: DesignState, *, ctx: RunContext) -> Command[str]:
+async def cloud_design_node(state: DesignState, *, ctx: RunContext) -> Command[str]:
     """Run the design agent over `rerun_areas` (all areas when unset), precheck, re-ask once with
     the defects, merge by record id and route: residual hard-guardrail violations go to the
     compliance gate, everything else continues with its residual defects as stage notes."""

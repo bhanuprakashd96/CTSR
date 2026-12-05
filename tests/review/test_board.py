@@ -154,7 +154,7 @@ async def test_two_settlements_keep_one_copy_of_review_risks_and_other_risks(
         cfg(),
     )
     # one human-driven re-run, then the board's fresh debate re-runs the must objection 3 times
-    assert trail.reached == ["gcp_design"] * 4
+    assert trail.reached == ["cloud_design"] * 4
     assert pause(after)["open"][0]["id"] == "human:1"
     risks = (await graph.aget_state(cfg())).values["accepted_risks"]
     ids = [r.id for r in risks]

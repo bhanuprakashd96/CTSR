@@ -9,7 +9,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.store.memory import InMemoryStore
 
 from csa.cloud.collector import collect, file_text
-from csa.cloud.gcp_agent import gcp_design_node
+from csa.cloud.gcp_agent import cloud_design_node
 from csa.context import RunContext
 from csa.graph.state import DesignState
 from csa.requirements.model import Requirement
@@ -49,13 +49,13 @@ def visit(name: str) -> Callable[[DesignState], dict[str, Any]]:
 async def run(ctx: RunContext, **state: Any) -> dict[str, Any]:
     g = StateGraph(DesignState)
     g.add_node(
-        "gcp_design",
-        partial(gcp_design_node, ctx=ctx),
+        "cloud_design",
+        partial(cloud_design_node, ctx=ctx),
         destinations=("cost_review", "compliance_gate"),
     )
     g.add_node("cost_review", visit("cost_review"))
     g.add_node("compliance_gate", visit("compliance_gate"))
-    g.add_edge(START, "gcp_design")
+    g.add_edge(START, "cloud_design")
     g.add_edge("cost_review", END)
     g.add_edge("compliance_gate", END)
     base: dict[str, Any] = {
@@ -261,7 +261,7 @@ async def test_reask_once_then_residual_defects_become_stage_notes(
     factory = Factory(FakeDesignAgent(design_files([bad])))
     out = await run(make_ctx(design_agent_factory=factory))
     assert len(factory.agent.inputs) == 2
-    assert "gcp_design: D-db: unknown requirement id R-404" in out["stage_notes"]
+    assert "cloud_design: D-db: unknown requirement id R-404" in out["stage_notes"]
     assert out["stage_notes"][-1] == "visited cost_review"
 
 

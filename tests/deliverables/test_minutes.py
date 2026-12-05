@@ -11,8 +11,8 @@ from csa.schemas.manifest import Objection, Ruling
 from csa.schemas.profile import OrgProfile
 from tests.stages.conftest import BRIEF, stage_record
 
-RUN = "gcp_design-run"
-SQL = "gcp_design-sql"
+RUN = "cloud_design-run"
+SQL = "cloud_design-sql"
 
 
 def obj(oid: str, raised_by: str, text: str, record_id: str | None = RUN, **kw: Any) -> Objection:
@@ -24,10 +24,10 @@ def state(**over: Any) -> DesignState:
         cloud="gcp",
         records=[
             stage_record(
-                "gcp_design", id=RUN, layer=CoverageArea.compute_model,
+                "cloud_design", id=RUN, layer=CoverageArea.compute_model,
                 review_status="arbiter_ruled", dissent=["ciso: Cloud Run lacks VPC-SC"],
             ),
-            stage_record("gcp_design", id=SQL, layer=CoverageArea.operational_db,
+            stage_record("cloud_design", id=SQL, layer=CoverageArea.operational_db,
                          review_status="passed"),
         ],
     )  # fmt: skip
@@ -118,7 +118,7 @@ def test_every_action_has_an_owner() -> None:
 
 
 def test_empty_review_still_renders_and_says_so() -> None:
-    clean = CloudDesign(cloud="gcp", records=[stage_record("gcp_design", id=RUN)])
+    clean = CloudDesign(cloud="gcp", records=[stage_record("cloud_design", id=RUN)])
     text = write_minutes({"design": clean, "brief": BRIEF, "profile": OrgProfile()})
     assert "No objections were raised." in section(text, "Discussion")
     assert "No dissent recorded." in section(text, "Dissent")

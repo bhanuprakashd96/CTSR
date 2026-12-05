@@ -37,8 +37,8 @@ from tests.fakes import FakeEmbeddings
 from tests.grounding.conftest import NOW, evidence, record
 from tests.stages.conftest import framed, stage_record
 
-RUN = "gcp_design-run"
-SQL = "gcp_design-sql"
+RUN = "cloud_design-run"
+SQL = "cloud_design-sql"
 SQL_PAGE = "https://cloud.google.com/sql/docs"
 EXECUTED = {"intake", "refine", *STAGES}
 BUILD = Approach(name="Custom agent", summary="build it", kind="build")
@@ -91,13 +91,13 @@ class FakeTools:
 
 
 def run_record(**over: Any) -> DecisionRecord:
-    return record(**{"id": RUN, "stage": "gcp_design", "requirement_ids": ["R-1"], **over})
+    return record(**{"id": RUN, "stage": "cloud_design", "requirement_ids": ["R-1"], **over})
 
 
 def sql_record(**over: Any) -> DecisionRecord:
     fields: dict[str, Any] = {
         "id": SQL,
-        "stage": "gcp_design",
+        "stage": "cloud_design",
         "layer": "operational_db",
         "chosen": "Cloud SQL for PostgreSQL",
         "evidence": [evidence(SQL_PAGE)],
@@ -139,7 +139,7 @@ class Stubs:
     async def feasibility(self, state: DesignState, *, ctx: RunContext) -> dict[str, Any]:
         return {"complexity": "moderate", "feasibility_records": []}
 
-    async def gcp_design(self, state: DesignState, *, ctx: RunContext) -> Command[Any]:
+    async def cloud_design(self, state: DesignState, *, ctx: RunContext) -> Command[Any]:
         self.design_calls.append(
             {
                 "areas": state.get("rerun_areas"),
@@ -167,7 +167,7 @@ class Stubs:
 @pytest.fixture
 def stubs(monkeypatch: pytest.MonkeyPatch) -> Stubs:
     found = Stubs()
-    for name in ("ideation", "feasibility", "gcp_design", "cost_review", "review_board"):
+    for name in ("ideation", "feasibility", "cloud_design", "cost_review", "review_board"):
         monkeypatch.setitem(build.NODES, name, getattr(found, name))
     monkeypatch.setitem(build.NODES, "planning", found.planning)
     return found

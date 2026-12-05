@@ -21,7 +21,7 @@ from langgraph.graph.state import CompiledStateGraph
 from langgraph.store.base import BaseStore
 from langgraph.types import Command
 
-from csa.cloud.gcp_agent import default_design_agent_factory, gcp_design_node
+from csa.cloud.gcp_agent import cloud_design_node, default_design_agent_factory
 from csa.config import Settings, load_settings
 from csa.context import RunContext, build_context
 from csa.deliverables.package import all_records
@@ -80,7 +80,7 @@ NODES: dict[str, Node] = {
     "register_requirements": register_requirements_node,
     "ideation": ideation_node,
     "feasibility": feasibility_node,
-    "gcp_design": gcp_design_node,
+    "cloud_design": cloud_design_node,
     "cost_review": cost_review_node,
     "budget_gate": budget_gate_node,
     "review_board": review_board_node,
@@ -105,7 +105,7 @@ ROUTES: dict[str, Callable[[DesignState], str]] = {
     "ideation": _to("review_gate_ideation"),
     "review_gate_ideation": lambda s: next_stage("ideation", s),
     "feasibility": _to("review_gate_feasibility"),
-    "review_gate_feasibility": _to("gcp_design"),
+    "review_gate_feasibility": _to("cloud_design"),
     "cost_review": lambda s: (
         "budget_gate" if s.get("budget_conflict") else "review_gate_cost_review"
     ),
@@ -121,7 +121,7 @@ DESTINATIONS: dict[str, tuple[str, ...]] = {
         "framing",
         "ideation",
         "feasibility",
-        "gcp_design",
+        "cloud_design",
         "review_board",
         END,
     ),
@@ -130,7 +130,7 @@ DESTINATIONS: dict[str, tuple[str, ...]] = {
         "framing",
         "ideation",
         "feasibility",
-        "gcp_design",
+        "cloud_design",
         "review_board",
         END,
     ),
@@ -148,14 +148,14 @@ DESTINATIONS: dict[str, tuple[str, ...]] = {
     "ideation": ("review_gate_ideation",),
     "review_gate_ideation": ("feasibility",),
     "feasibility": ("review_gate_feasibility",),
-    "review_gate_feasibility": ("gcp_design",),
-    "gcp_design": ("cost_review", "compliance_gate"),
+    "review_gate_feasibility": ("cloud_design",),
+    "cloud_design": ("cost_review", "compliance_gate"),
     "cost_review": ("budget_gate", "review_gate_cost_review"),
     "review_gate_cost_review": ("review_board",),
-    "budget_gate": ("review_board", "gcp_design", "requirement_placement"),
-    "review_board": ("gcp_design", "external_rebut", "external_review"),
+    "budget_gate": ("review_board", "cloud_design", "requirement_placement"),
+    "review_board": ("cloud_design", "external_rebut", "external_review"),
     "external_rebut": ("external_review",),
-    "external_review": ("planning", "external_rebut", "external_review", "gcp_design"),
+    "external_review": ("planning", "external_rebut", "external_review", "cloud_design"),
     "planning": ("review_gate_planning",),
     "review_gate_planning": (),
 }

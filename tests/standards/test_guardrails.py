@@ -117,18 +117,18 @@ def test_approved_exception_suppresses_only_its_rule() -> None:
 def test_guardrails_for_orders_enterprise_then_must_and_filters_by_stage_and_area() -> None:
     glob = pack(
         "g", [control("g:should", "should"), control("g:must", "must", applies_to=["secrets"])],
-        stages=["gcp_design"],
+        stages=["cloud_design"],
     )  # fmt: skip
     ent = pack(
         "e", [control("e:should", "should"), control("e:must", "must")],
-        scope="enterprise", stages=["gcp_design"],
+        scope="enterprise", stages=["cloud_design"],
     )  # fmt: skip
     other_stage = pack("o", [control("o:1", "must")], stages=["planning"])
-    text = guardrails_for([glob, ent, other_stage], stage="gcp_design", areas=["secrets"])
+    text = guardrails_for([glob, ent, other_stage], stage="cloud_design", areas=["secrets"])
     order = [text.index(i) for i in ("e:must", "e:should", "g:must", "g:should")]
     assert order == sorted(order)
     assert "o:1" not in text
-    no_area = guardrails_for([glob, ent], stage="gcp_design", areas=[])
+    no_area = guardrails_for([glob, ent], stage="cloud_design", areas=[])
     assert "g:must" not in no_area and "g:should" in no_area
 
 

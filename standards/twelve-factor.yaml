@@ -7,7 +7,7 @@ owner_role: solution_architect
 stages:
 - ideation
 - feasibility
-- gcp_design
+- cloud_design
 - review_board
 controls:
 - id: 12f:1

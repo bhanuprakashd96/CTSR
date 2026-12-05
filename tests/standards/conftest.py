@@ -57,7 +57,7 @@ def source_doc(url: str = SRC, sha: str = "a" * 64) -> SourceDoc:
 def record(**kw: Any) -> DecisionRecord:
     base: dict[str, Any] = {
         "id": "D-1",
-        "stage": "gcp_design",
+        "stage": "cloud_design",
         "layer": "compute_model",
         "question": "Where does it run?",
         "chosen": "Cloud Run in europe-west1",

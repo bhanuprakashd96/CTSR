@@ -339,6 +339,6 @@ async def review_board_node(state: DesignState, *, ctx: RunContext) -> Command[A
             "debate_round": debate_round + 1,
             "board_settled": False,
         }
-        return Command(goto="gcp_design", update=update)
+        return Command(goto="cloud_design", update=update)
     update |= _settlement(state, agent, rulings, assessments, notes)
     return Command(goto="external_rebut" if human else "external_review", update=update)

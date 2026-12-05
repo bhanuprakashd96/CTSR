@@ -11,7 +11,7 @@ packs:
     name: TOGAF Standard
     version: "10"
     owner_role: enterprise_architect
-    stages: [framing, ideation, feasibility, gcp_design, review_board]
+    stages: [framing, ideation, feasibility, cloud_design, review_board]
     access: summary_only
     hosts: [www.opengroup.org, pubs.opengroup.org]
     sources:
@@ -20,7 +20,7 @@ packs:
     name: ISO/IEC/IEEE 42010 Architecture description
     version: "2022"
     owner_role: enterprise_architect
-    stages: [framing, gcp_design, review_board, composer]
+    stages: [framing, cloud_design, review_board, composer]
     access: summary_only
     hosts: [www.iso.org]
     sources:
@@ -29,7 +29,7 @@ packs:
     name: C4 model
     version: "current"
     owner_role: enterprise_architect
-    stages: [gcp_design, composer]
+    stages: [cloud_design, composer]
     hosts: [c4model.com]
     sources:
       - {url: "https://c4model.com/", media_type: text/html}
@@ -45,7 +45,7 @@ packs:
     name: Architectural Decision Records
     version: "current"
     owner_role: enterprise_architect
-    stages: [gcp_design, review_board, composer]
+    stages: [cloud_design, review_board, composer]
     hosts: [adr.github.io]
     sources:
       - {url: "https://adr.github.io/", media_type: text/html}
@@ -53,7 +53,7 @@ packs:
     name: Google Cloud Well-Architected Framework
     version: "current"
     owner_role: solution_architect
-    stages: [framing, ideation, feasibility, gcp_design, cost_review, review_board]
+    stages: [framing, ideation, feasibility, cloud_design, cost_review, review_board]
     hosts: [cloud.google.com, docs.cloud.google.com]
     sources:
       - {url: "https://cloud.google.com/architecture/framework/operational-excellence", media_type: text/html}
@@ -66,7 +66,7 @@ packs:
     name: Google Cloud Adoption Framework
     version: "current"
     owner_role: solution_architect
-    stages: [framing, ideation, gcp_design, planning]
+    stages: [framing, ideation, cloud_design, planning]
     hosts: [cloud.google.com, docs.cloud.google.com]
     sources:
       - {url: "https://cloud.google.com/adoption-framework", media_type: text/html}
@@ -106,7 +106,7 @@ packs:
     name: The Twelve-Factor App
     version: "current"
     owner_role: solution_architect
-    stages: [ideation, feasibility, gcp_design, review_board]
+    stages: [ideation, feasibility, cloud_design, review_board]
     hosts: [12factor.net]
     sources:
       - {url: "https://12factor.net/", media_type: text/html}
@@ -132,7 +132,7 @@ packs:
     name: ITIL 4
     version: "4"
     owner_role: sre
-    stages: [gcp_design, planning, review_board]
+    stages: [cloud_design, planning, review_board]
     access: summary_only
     hosts: [www.axelos.com]
     sources:
@@ -141,7 +141,7 @@ packs:
     name: Google SRE practices (SLOs and error budgets)
     version: "current"
     owner_role: sre
-    stages: [feasibility, gcp_design, review_board]
+    stages: [feasibility, cloud_design, review_board]
     hosts: [sre.google]
     sources:
       - {url: "https://sre.google/sre-book/service-level-objectives/", media_type: text/html}
@@ -150,7 +150,7 @@ packs:
     name: DORA metrics
     version: "current"
     owner_role: sre
-    stages: [gcp_design, review_board]
+    stages: [cloud_design, review_board]
     hosts: [dora.dev]
     sources:
       - {url: "https://dora.dev/guides/dora-metrics-four-keys/", media_type: text/html}
@@ -158,7 +158,7 @@ packs:
     name: ISO/IEC 25010 product quality model
     version: "2023"
     owner_role: qa_lead
-    stages: [feasibility, gcp_design, review_board]
+    stages: [feasibility, cloud_design, review_board]
     access: summary_only
     hosts: [www.iso.org]
     sources:
@@ -167,7 +167,7 @@ packs:
     name: The practical test pyramid
     version: "current"
     owner_role: qa_lead
-    stages: [gcp_design, review_board]
+    stages: [cloud_design, review_board]
     hosts: [martinfowler.com]
     sources:
       - {url: "https://martinfowler.com/articles/practical-test-pyramid.html", media_type: text/html}
@@ -175,7 +175,7 @@ packs:
     name: ISO/IEC 27001 and 27002
     version: "2022"
     owner_role: ciso
-    stages: [gcp_design, review_board]
+    stages: [cloud_design, review_board]
     access: summary_only
     hosts: [www.iso.org]
     sources:
@@ -184,7 +184,7 @@ packs:
     name: NIST Cybersecurity Framework 2.0
     version: "2.0"
     owner_role: ciso
-    stages: [gcp_design, review_board]
+    stages: [cloud_design, review_board]
     hosts: [www.nist.gov, nvlpubs.nist.gov]
     sources:
       - {url: "https://www.nist.gov/cyberframework", media_type: text/html}
@@ -192,7 +192,7 @@ packs:
     name: NIST SP 800-53 Rev. 5
     version: "5.1.1"
     owner_role: ciso
-    stages: [gcp_design, review_board]
+    stages: [cloud_design, review_board]
     hosts: [csrc.nist.gov, nvlpubs.nist.gov]
     sources:
       - {url: "https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final", media_type: text/html}
@@ -200,7 +200,7 @@ packs:
     name: OWASP Top 10
     version: "2021"
     owner_role: ciso
-    stages: [gcp_design, review_board]
+    stages: [cloud_design, review_board]
     hosts: [owasp.org, top10.owasp.org]
     sources:
       - {url: "https://owasp.org/Top10/", media_type: text/html}
@@ -208,7 +208,7 @@ packs:
     name: OWASP Application Security Verification Standard
     version: "5.0"
     owner_role: ciso
-    stages: [gcp_design, review_board]
+    stages: [cloud_design, review_board]
     hosts: [owasp.org, asvs.owasp.org]
     sources:
       - {url: "https://owasp.org/www-project-application-security-verification-standard/", media_type: text/html}
@@ -216,7 +216,7 @@ packs:
     name: CIS Benchmarks
     version: "current"
     owner_role: ciso
-    stages: [gcp_design, review_board]
+    stages: [cloud_design, review_board]
     access: summary_only
     hosts: [www.cisecurity.org]
     sources:
@@ -225,7 +225,7 @@ packs:
     name: NIST SP 800-207 Zero Trust Architecture
     version: "1"
     owner_role: ciso
-    stages: [gcp_design, review_board]
+    stages: [cloud_design, review_board]
     hosts: [csrc.nist.gov, nvlpubs.nist.gov]
     sources:
       - {url: "https://csrc.nist.gov/pubs/sp/800/207/final", media_type: text/html}
@@ -233,7 +233,7 @@ packs:
     name: NIST AI Risk Management Framework
     version: "1.0"
     owner_role: ai_ml_lead
-    stages: [ideation, feasibility, gcp_design, review_board]
+    stages: [ideation, feasibility, cloud_design, review_board]
     hosts: [www.nist.gov, nvlpubs.nist.gov]
     sources:
       - {url: "https://www.nist.gov/itl/ai-risk-management-framework", media_type: text/html}
@@ -241,7 +241,7 @@ packs:
     name: ISO/IEC 42001 AI management system
     version: "2023"
     owner_role: ai_ml_lead
-    stages: [gcp_design, review_board]
+    stages: [cloud_design, review_board]
     access: summary_only
     hosts: [www.iso.org]
     sources:
@@ -250,7 +250,7 @@ packs:
     name: OWASP Top 10 for LLM Applications
     version: "2025"
     owner_role: ai_ml_lead
-    stages: [gcp_design, review_board]
+    stages: [cloud_design, review_board]
     hosts: [genai.owasp.org]
     sources:
       - {url: "https://genai.owasp.org/llm-top-10/", media_type: text/html}
@@ -258,7 +258,7 @@ packs:
     name: EU AI Act risk classes
     version: "2024/1689"
     owner_role: compliance_dpo
-    stages: [framing, gcp_design, review_board]
+    stages: [framing, cloud_design, review_board]
     hosts: [eur-lex.europa.eu, digital-strategy.ec.europa.eu]
     sources:
       - {url: "https://digital-strategy.ec.europa.eu/en/policies/regulatory-framework-ai", media_type: text/html}
@@ -266,7 +266,7 @@ packs:
     name: DAMA-DMBOK
     version: "2"
     owner_role: data_architect
-    stages: [gcp_design, review_board]
+    stages: [cloud_design, review_board]
     access: summary_only
     hosts: [dama.org]
     sources:
@@ -283,7 +283,7 @@ packs:
     name: GDPR
     version: "2016/679"
     owner_role: compliance_dpo
-    stages: [framing, gcp_design, review_board]
+    stages: [framing, cloud_design, review_board]
     regime: GDPR
     hosts: [eur-lex.europa.eu]
     sources:
@@ -292,7 +292,7 @@ packs:
     name: HIPAA Security Rule
     version: "current"
     owner_role: compliance_dpo
-    stages: [framing, gcp_design, review_board]
+    stages: [framing, cloud_design, review_board]
     regime: HIPAA
     hosts: [www.hhs.gov, www.govinfo.gov]
     sources:
@@ -301,7 +301,7 @@ packs:
     name: PCI DSS
     version: "4.0.1"
     owner_role: compliance_dpo
-    stages: [framing, gcp_design, review_board]
+    stages: [framing, cloud_design, review_board]
     regime: PCI-DSS
     access: summary_only
     hosts: [www.pcisecuritystandards.org]
@@ -311,7 +311,7 @@ packs:
     name: SOC 2 Trust Services Criteria
     version: "2017"
     owner_role: compliance_dpo
-    stages: [framing, gcp_design, review_board]
+    stages: [framing, cloud_design, review_board]
     regime: SOC2
     access: summary_only
     hosts: [www.aicpa-cima.com]

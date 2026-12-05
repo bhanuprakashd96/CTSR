@@ -37,7 +37,7 @@ DECISION_LINE = "The steering committee decided that all data stays in europe-we
 REQUIREMENT_LINE = "Staff must be able to export their data on request."
 FROM_BOARD = ["intake", "refine", "review_board", "external_review", "planning", "composer"]
 FROM_DESIGN = [
-    "intake", "refine", "gcp_design", "cost_review", "review_board", "external_review",
+    "intake", "refine", "cloud_design", "cost_review", "review_board", "external_review",
     "planning", "composer",
 ]  # fmt: skip
 

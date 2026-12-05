@@ -73,7 +73,7 @@ class ChargingRunner:
 
 class Designer:
     def __init__(self) -> None:
-        records = [rec("gcp_design-run", "compute_model", chosen="Cloud Run")]
+        records = [rec("cloud_design-run", "compute_model", chosen="Cloud Run")]
         self.agent = FakeDesignAgent(design_files(records))
         self.calls = 0
 
@@ -91,7 +91,7 @@ def ceiling_settings(settings: Settings) -> Settings:
 async def test_realistic_complex_fake_run_stays_under_call_ceiling(
     make_ctx: Callable[..., Any], ceiling_settings: Settings, store: InMemoryStore
 ) -> None:
-    objection = RaisedObjection(record_id="gcp_design-run", text="Cold starts break the SLO")
+    objection = RaisedObjection(record_id="cloud_design-run", text="Cold starts break the SLO")
     raised = make_objection("sre", objection.text, record_id=objection.record_id)
     revise = Ruling(objection_id=raised.id, outcome="revise", reasoning="min instances needed")
     script: dict[str, list[BaseModel]] = {
@@ -106,7 +106,7 @@ async def test_realistic_complex_fake_run_stays_under_call_ceiling(
 
     paused = await graph.ainvoke(first_turn(external_review=True), cfg())
     assert paused["__interrupt__"][0].value["type"] == "external_stakeholder_review"
-    human = {"decision": "object", "items": [{"record_id": "gcp_design-run", "text": "Too slow"}]}
+    human = {"decision": "object", "items": [{"record_id": "cloud_design-run", "text": "Too slow"}]}
     paused = await graph.ainvoke(Command(resume=human), cfg())
     [rebuttal] = paused["__interrupt__"][0].value["rebuttals"]
     paused = await graph.ainvoke(

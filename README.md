@@ -180,7 +180,7 @@ re-interrupts with the validation error.
   `component_challenge`, `component_override`, `constraint_change`, `requirement_change`,
   `continue_after_buy` or `start_next_project`. A question or a first challenge is answered from the
   records; any other kind computes its earliest affected stage and re-runs from there in canonical
-  order (`framing`, `ideation`, `feasibility`, `gcp_design`, `cost_review`, `review_board`,
+  order (`framing`, `ideation`, `feasibility`, `cloud_design`, `cost_review`, `review_board`,
   `external_review`, `planning`, `composer`), limiting design to the affected areas. Diagrams, FMEA
   and the threat model are always regenerated after a design re-run. Stale evidence is re-validated
   on reopen.

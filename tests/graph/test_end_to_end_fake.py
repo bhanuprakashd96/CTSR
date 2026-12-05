@@ -43,14 +43,14 @@ async def test_end_to_end_with_fakes_produces_versioned_package(
     graph = graph_for(SchemaRunner())
     ran = await executed(graph, first_turn())
     assert ran == [
-        "intake", "framing", "ideation", "feasibility", "gcp_design", "cost_review",
+        "intake", "framing", "ideation", "feasibility", "cloud_design", "cost_review",
         "review_board", "external_review", "planning", "composer",
     ]  # fmt: skip
     state = await state_of(graph)
     package = Path(state["package_path"])
     assert package.name == "v1" and (package / "design.md").is_file()
     decisions = json.loads((package / "decisions.json").read_text())
-    assert {d["id"] for d in decisions} >= {"gcp_design-run", "gcp_design-sql"}
+    assert {d["id"] for d in decisions} >= {"cloud_design-run", "cloud_design-sql"}
     assert state["status"] == "draft"
     assert "Design v1 is draft" in state["messages"][-1].text
     [v1] = await list_versions(store, "default", state["project_id"])
@@ -77,7 +77,7 @@ async def test_budget_refinement_runs_from_design_in_canonical_order(
     # executed = streamed node names filtered to STAGES plus intake/refine
     executed_names = await executed(graph, turn("Our budget is half that"))
     assert executed_names == [
-        "intake", "refine", "gcp_design", "cost_review", "review_board", "external_review",
+        "intake", "refine", "cloud_design", "cost_review", "review_board", "external_review",
         "planning", "composer",
     ]  # fmt: skip
 

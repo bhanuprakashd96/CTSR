@@ -11,7 +11,7 @@ STAGES = (
     "framing",
     "ideation",
     "feasibility",
-    "gcp_design",
+    "cloud_design",
     "cost_review",
     "review_board",
     "external_review",
@@ -23,7 +23,7 @@ _FRAMING_DELTAS = frozenset({"regions_residency", "compliance"})
 _FIXED_START: dict[str, str | None] = {
     "question": None,
     "component_challenge": None,
-    "component_override": "gcp_design",
+    "component_override": "cloud_design",
     "continue_after_buy": "feasibility",
     "requirement_change": "framing",
     "start_next_project": "framing",
@@ -35,7 +35,7 @@ def start_stage_for(kind: RefinementKind, delta: ConstraintDelta | None = None) 
     if kind == "constraint_change":
         if delta is None:
             raise ValueError("constraint_change requires a ConstraintDelta")
-        return "framing" if delta.kind in _FRAMING_DELTAS else "gcp_design"
+        return "framing" if delta.kind in _FRAMING_DELTAS else "cloud_design"
     if kind in _FIXED_START:
         return _FIXED_START[kind]
     raise ValueError(f"{kind!r} is not routed through stages (the CLI handles fork)")
