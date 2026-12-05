@@ -17,6 +17,17 @@ from sitemapper.urls import canonical_key
 SEED_BOOST = 2.0
 NODE_BM25_WEIGHTS = (5.0, 3.0, 2.0)
 _TERM_RE = re.compile(r"[a-z0-9]+")
+# Question filler. As prefix terms these ("a"*, "to"*) would match nearly every title and guide.
+_STOPWORDS = frozenset(
+    "a about after again all also am an and any are as at be because been before being both but"
+    " by can could did do does doing done for from get gets had has have having how i if in into"
+    " is it its just me more most my need of off on once only or other our out over own should so"
+    " some such than that the their them then there these they this those through to too up use"
+    " using very was we were what when where which while who why will with would you your".split()
+)
+
+SCHEMA_VERSION = 2
+_TABLES = ("sites", "guides", "guides_fts", "nodes", "nodes_fts", "robots", "aliases", "links")
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS sites(
@@ -28,7 +39,8 @@ CREATE TABLE IF NOT EXISTS guides(
   toc_hash TEXT, toc_etag TEXT, toc_last_modified TEXT, toc_changed_at TEXT,
   toc_checked_at TEXT, l2_at TEXT, last_used_at TEXT, complete INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX IF NOT EXISTS guides_site ON guides(site);
-CREATE VIRTUAL TABLE IF NOT EXISTS guides_fts USING fts5(name, tokens, prefix='2 3');
+CREATE VIRTUAL TABLE IF NOT EXISTS guides_fts USING fts5(
+  name, tokens, prefix='2 3', tokenize='porter unicode61');
 CREATE TABLE IF NOT EXISTS nodes(
   rowid INTEGER PRIMARY KEY, guide_id INTEGER NOT NULL, key TEXT NOT NULL, url TEXT,
   title TEXT NOT NULL, breadcrumbs TEXT NOT NULL DEFAULT '[]', parent_key TEXT,
@@ -36,7 +48,8 @@ CREATE TABLE IF NOT EXISTS nodes(
   source TEXT NOT NULL, etag TEXT, last_modified TEXT, UNIQUE(guide_id, key));
 CREATE INDEX IF NOT EXISTS nodes_children ON nodes(guide_id, parent_key, ord);
 CREATE INDEX IF NOT EXISTS nodes_key ON nodes(key);
-CREATE VIRTUAL TABLE IF NOT EXISTS nodes_fts USING fts5(title, breadcrumbs, url_tokens);
+CREATE VIRTUAL TABLE IF NOT EXISTS nodes_fts USING fts5(
+  title, breadcrumbs, url_tokens, tokenize='porter unicode61');
 CREATE TABLE IF NOT EXISTS robots(host TEXT PRIMARY KEY, text TEXT NOT NULL, fetched_at TEXT);
 CREATE TABLE IF NOT EXISTS aliases(alias TEXT PRIMARY KEY, key TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS links(src TEXT NOT NULL, dst TEXT NOT NULL, PRIMARY KEY(src, dst));
@@ -59,7 +72,7 @@ def _dt(value: str | None) -> datetime | None:
 
 
 def _terms(query: str) -> str:
-    seen = dict.fromkeys(_TERM_RE.findall(query.lower()))
+    seen = dict.fromkeys(t for t in _TERM_RE.findall(query.lower()) if t not in _STOPWORDS)
     return " OR ".join(f'"{term}"*' for term in seen)
 
 
@@ -100,7 +113,16 @@ class MapStore:
         self._db.execute("PRAGMA journal_size_limit=8388608")
         self._db.execute("PRAGMA wal_autocheckpoint=1000")
         self._db.execute("PRAGMA busy_timeout=5000")
+        self._rebuild_if_outdated()
         self._db.executescript(_SCHEMA)
+
+    def _rebuild_if_outdated(self) -> None:
+        """The file is a disposable cache, so an older schema is dropped and refetched on use."""
+        if self._db.execute("PRAGMA user_version").fetchone()[0] >= SCHEMA_VERSION:
+            return
+        for table in _TABLES:
+            self._db.execute(f"DROP TABLE IF EXISTS {table}")  # noqa: S608
+        self._db.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
 
     def close(self) -> None:
         with self._lock:

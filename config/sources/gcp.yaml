@@ -329,7 +329,7 @@ docs_map:
   seeds:
     - root: https://docs.cloud.google.com/run/docs/
       name: Cloud Run
-      aliases: serverless containers
+      aliases: serverless containers functions
       areas: [compute_model, scale_capacity, latency]
     - root: https://docs.cloud.google.com/gemini-enterprise-agent-platform/
       name: Gemini Enterprise Agent Platform
@@ -425,10 +425,6 @@ docs_map:
       name: Apigee
       aliases: api management proxy
       areas: [api_gateway, rate_limiting, api_integration]
-    - root: https://docs.cloud.google.com/functions/docs/
-      name: Cloud Run functions
-      aliases: serverless function
-      areas: [compute_model, scale_capacity, latency]
     - root: https://docs.cloud.google.com/compute/docs/
       name: Compute Engine
       aliases: gce vm instance

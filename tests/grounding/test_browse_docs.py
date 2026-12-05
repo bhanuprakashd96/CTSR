@@ -215,9 +215,9 @@ async def test_browse_docs_url_relative_under_base_absolute_across_folders(
     env.load(LEARN_BASE, nodes, name="Azure Functions", tokens="azure functions")
     [group] = (await env.browse(query="azure functions monitoring"))["guides"]
     assert group["base"] == LEARN_BASE
-    assert group["hits"] == [
-        ["functions monitoring", "", "page1.html", "2026-11-02"],
+    assert sorted(group["hits"]) == [
         ["functions monitor overview", "", other],
+        ["functions monitoring", "", "page1.html", "2026-11-02"],
     ]
 
 

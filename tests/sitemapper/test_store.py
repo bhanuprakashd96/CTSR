@@ -1,4 +1,5 @@
 import asyncio
+import sqlite3
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -401,3 +402,48 @@ def test_loaded_roots_lists_complete_guides_of_the_site(store: MapStore) -> None
     load(store, SECRETS, [node(SECRETS, "a", "Alpha")])
     assert store.loaded_roots(SITE) == [SECRETS]
     assert store.loaded_roots("other.test") == []
+
+
+def test_question_filler_words_never_route_or_match(store: MapStore) -> None:
+    mainframe = f"https://{SITE}/mainframe/latest/guide/"
+    seed(
+        store,
+        guide(LAMBDA, name="AWS Lambda", tokens="aws lambda functions", seeded=True),
+        guide(mainframe, name="Mainframe assessment", tokens="mainframe assessment tool"),
+    )
+    load(
+        store,
+        LAMBDA,
+        [
+            node(LAMBDA, "timeout", "Configure Lambda function timeout", ord_=0),
+            node(LAMBDA, "other", "A guide to how it is done", ord_=1),
+        ],
+    )
+    question = "How long can a function run before it is cut off?"
+    assert store.route(question, site=SITE)[0].root == LAMBDA
+    assert [h.root for h in store.route(question, site=SITE)] == [LAMBDA]
+    assert hit_titles(store, question, LAMBDA) == ["Configure Lambda function timeout"]
+    assert store.route("how is it a the", site=SITE) == []
+
+
+def test_search_and_route_match_word_forms(store: MapStore) -> None:
+    seed(store, guide(LAMBDA, name="AWS Lambda", tokens="aws lambda functions", seeded=True))
+    load(store, LAMBDA, [node(LAMBDA, "t", "Terminate a running function", ord_=0)])
+    assert hit_titles(store, "functions terminated", LAMBDA) == ["Terminate a running function"]
+    assert [h.root for h in store.route("a lambda function", site=SITE)] == [LAMBDA]
+
+
+def test_cache_from_an_older_schema_is_rebuilt(tmp_path: Path) -> None:
+    path = tmp_path / "old.sqlite"
+    old = sqlite3.connect(path)
+    old.execute("CREATE TABLE guides(id INTEGER PRIMARY KEY, root TEXT)")
+    old.execute("INSERT INTO guides VALUES(1, 'stale')")
+    old.commit()
+    old.close()
+    store = MapStore(path)
+    try:
+        assert list(store.iter_guides()) == []
+        seed(store, guide(LAMBDA, tokens="lambda"))
+        assert len(list(store.iter_guides())) == 1
+    finally:
+        store.close()

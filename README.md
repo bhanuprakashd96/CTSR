@@ -207,6 +207,13 @@ slow (minutes per cloud, mostly the polite delay):
 CSA_LIVE=1 uv run pytest tests/sitemapper/test_live.py -v -s
 ```
 
+Known limit: the golden questions name no product and paraphrase the page, and search is full-text
+over titles and breadcrumbs with no model. Even when the right guide is known, the expected page is
+in the top 5 for only about 8 of 30 questions, so the 90% recall target is not met and
+`test_live_golden_recall_at_5` is marked `xfail`. Queries that name the product or reuse the page's
+words (what the agents send) rank far better. Closing the gap needs semantic ranking, which
+the design excludes.
+
 ## Review
 
 Each design is argued by agents, then reviewed by a board of stakeholder agents. Debate is bounded

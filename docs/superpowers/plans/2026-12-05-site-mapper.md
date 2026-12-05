@@ -58,7 +58,7 @@ Search runs in two steps: it picks the guide from L0 by name tokens (seed names,
 | Disk | ≤ 100 MB, LRU guide eviction, directory kept, evicted guides reload | `test_eviction_keeps_directory_and_drops_lru_guide` (Task 4), `test_evicted_guide_reloads_on_next_touch` (Task 7) |
 | Search latency | p95 < 50 ms on 200 guides × 250 nodes | `test_search_p95_under_50ms` (Task 7) |
 | On-demand load | returns within `load_budget_s` = 10 s, `UNVERIFIED` on overrun (a cold AWS call may overrun, D10) | `test_slow_guide_load_returns_unverified_within_budget` (Task 7) |
-| Recall | recall@5 ≥ 90% on 30 golden questions per cloud (live, loads awaited) | `test_live_golden_recall_at_5` (Task 13) |
+| Recall | recall@5 ≥ 90% on 30 golden questions per cloud (live, loads awaited). **Not met**: title-only full-text search tops out near 8/30 even with the guide known (Task 13 commit body); the test is `xfail` | `test_live_golden_recall_at_5` (Task 13) |
 | False "missing page" flags | 0 on golden pages (live) | `test_live_golden_pages_are_real` (Task 13) |
 | Bulk lastmod rewrite, first load, page noise | never mark evidence stale | `test_bulk_lastmod_rewrite_does_not_mark_stale`, `test_first_guide_load_does_not_mark_evidence_stale` (Task 12), `test_devsite_noise_does_not_change_toc_hash` (Task 6) |
 | Off-site or other-locale results | 0 | `test_results_never_off_site_or_other_locale` (Task 7) |
