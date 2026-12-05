@@ -1,0 +1,467 @@
+
+
+
+
+
+
+
+
+
+<!doctype html>
+<html 
+      lang="en"
+      dir="ltr">
+  <head>
+    <meta name="google-signin-client-id" content="721724668570-nbkv1cfusk7kk4eni4pjvepaus73b13t.apps.googleusercontent.com"><meta name="google-signin-scope"
+          content="profile email https://www.googleapis.com/auth/developerprofiles https://www.googleapis.com/auth/developerprofiles.award https://www.googleapis.com/auth/devprofiles.full_control.firstparty"><meta property="og:site_name" content="Google Cloud Documentation">
+    <meta property="og:type" content="website"><meta name="theme-color" content="#1a73e8"><meta charset="utf-8">
+    <meta content="IE=Edge" http-equiv="X-UA-Compatible">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    
+
+    <link rel="manifest" href="/_pwa/clouddocs/manifest.json"
+          crossorigin="use-credentials">
+    <link rel="preconnect" href="//www.gstatic.com" crossorigin>
+    <link rel="preconnect" href="//fonts.googleapis.com" crossorigin>
+    <link rel="preconnect" href="//www.google-analytics.com" crossorigin><link rel="stylesheet" href="//fonts.googleapis.com/css?family=Google+Sans:400,500|Roboto:400,400italic,500,500italic,700,700italic|Roboto+Mono:400,500,700&display=swap">
+      <link rel="stylesheet"
+            href="//fonts.googleapis.com/css2?family=Material+Icons&family=Material+Symbols+Outlined&display=block"><link rel="stylesheet" href="https://www.gstatic.com/devrel-devsite/prod/v120d3c4e276f271b79aaf2dcc89d85cd9db6e92c926faacb6ab914495e98c4d6/clouddocs/css/app.css">
+      
+        <link rel="stylesheet" href="https://www.gstatic.com/devrel-devsite/prod/v120d3c4e276f271b79aaf2dcc89d85cd9db6e92c926faacb6ab914495e98c4d6/clouddocs/css/dark-theme.css" disabled>
+      <link rel="shortcut icon" href="https://www.gstatic.com/devrel-devsite/prod/v120d3c4e276f271b79aaf2dcc89d85cd9db6e92c926faacb6ab914495e98c4d6/clouddocs/images/favicons/onecloud/favicon.ico">
+    <link rel="apple-touch-icon" href="https://www.gstatic.com/devrel-devsite/prod/v120d3c4e276f271b79aaf2dcc89d85cd9db6e92c926faacb6ab914495e98c4d6/clouddocs/images/favicons/onecloud/super_cloud.png"><link rel="canonical" href="https://docs.cloud.google.com/run/docs/overview/what-is-cloud-run"><link rel="search" type="application/opensearchdescription+xml"
+            title="Google Cloud Documentation" href="https://docs.cloud.google.com/s/opensearch.xml">
+      <link rel="alternate" hreflang="en"
+          href="https://docs.cloud.google.com/run/docs/overview/what-is-cloud-run" /><link rel="alternate" hreflang="x-default" href="https://docs.cloud.google.com/run/docs/overview/what-is-cloud-run" /><link rel="alternate" hreflang="zh-Hans"
+          href="https://docs.cloud.google.com/run/docs/overview/what-is-cloud-run?hl=zh-cn" /><link rel="alternate" hreflang="zh-Hant"
+          href="https://docs.cloud.google.com/run/docs/overview/what-is-cloud-run?hl=zh-tw" /><link rel="alternate" hreflang="fr"
+          href="https://docs.cloud.google.com/run/docs/overview/what-is-cloud-run?hl=fr" /><link rel="alternate" hreflang="de"
+          href="https://docs.cloud.google.com/run/docs/overview/what-is-cloud-run?hl=de" /><link rel="alternate" hreflang="he"
+          href="https://docs.cloud.google.com/run/docs/overview/what-is-cloud-run?hl=he" /><link rel="alternate" hreflang="id"
+          href="https://docs.cloud.google.com/run/docs/overview/what-is-cloud-run?hl=id" /><link rel="alternate" hreflang="it"
+          href="https://docs.cloud.google.com/run/docs/overview/what-is-cloud-run?hl=it" /><link rel="alternate" hreflang="ja"
+          href="https://docs.cloud.google.com/run/docs/overview/what-is-cloud-run?hl=ja" /><link rel="alternate" hreflang="ko"
+          href="https://docs.cloud.google.com/run/docs/overview/what-is-cloud-run?hl=ko" /><link rel="alternate" hreflang="pt-BR"
+          href="https://docs.cloud.google.com/run/docs/overview/what-is-cloud-run?hl=pt-br" /><link rel="alternate" hreflang="pt"
+          href="https://docs.cloud.google.com/run/docs/overview/what-is-cloud-run?hl=pt" /><link rel="alternate" hreflang="es"
+          href="https://docs.cloud.google.com/run/docs/overview/what-is-cloud-run?hl=es" /><link rel="alternate" hreflang="es-419"
+          href="https://docs.cloud.google.com/run/docs/overview/what-is-cloud-run?hl=es-419" /><link rel="alternate" hreflang="en"
+          href="https://berlin.devsitetest.how/run/docs/overview/what-is-cloud-run" /><link rel="alternate" hreflang="x-default" href="https://berlin.devsitetest.how/run/docs/overview/what-is-cloud-run" /><link rel="alternate" hreflang="zh-Hans"
+          href="https://berlin.devsitetest.how/run/docs/overview/what-is-cloud-run?hl=zh-cn" /><link rel="alternate" hreflang="zh-Hant"
+          href="https://berlin.devsitetest.how/run/docs/overview/what-is-cloud-run?hl=zh-tw" /><link rel="alternate" hreflang="fr"
+          href="https://berlin.devsitetest.how/run/docs/overview/what-is-cloud-run?hl=fr" /><link rel="alternate" hreflang="de"
+          href="https://berlin.devsitetest.how/run/docs/overview/what-is-cloud-run?hl=de" /><link rel="alternate" hreflang="he"
+          href="https://berlin.devsitetest.how/run/docs/overview/what-is-cloud-run?hl=he" /><link rel="alternate" hreflang="id"
+          href="https://berlin.devsitetest.how/run/docs/overview/what-is-cloud-run?hl=id" /><link rel="alternate" hreflang="it"
+          href="https://berlin.devsitetest.how/run/docs/overview/what-is-cloud-run?hl=it" /><link rel="alternate" hreflang="ja"
+          href="https://berlin.devsitetest.how/run/docs/overview/what-is-cloud-run?hl=ja" /><link rel="alternate" hreflang="ko"
+          href="https://berlin.devsitetest.how/run/docs/overview/what-is-cloud-run?hl=ko" /><link rel="alternate" hreflang="pt-BR"
+          href="https://berlin.devsitetest.how/run/docs/overview/what-is-cloud-run?hl=pt-br" /><link rel="alternate" hreflang="pt"
+          href="https://berlin.devsitetest.how/run/docs/overview/what-is-cloud-run?hl=pt" /><link rel="alternate" hreflang="es"
+          href="https://berlin.devsitetest.how/run/docs/overview/what-is-cloud-run?hl=es" /><link rel="alternate" hreflang="es-419"
+          href="https://berlin.devsitetest.how/run/docs/overview/what-is-cloud-run?hl=es-419" /><link rel="alternate" type="text/markdown" href="https://docs.cloud.google.com/run/docs/overview/what-is-cloud-run.md.txt"><title>What is Cloud Run &nbsp;|&nbsp; Google Cloud Documentation</title>
+
+<meta property="og:title" content="What is Cloud Run &nbsp;|&nbsp; Google Cloud Documentation"><meta property="og:url" content="https://docs.cloud.google.com/run/docs/overview/what-is-cloud-run"><meta property="og:image" content="https://docs.cloud.google.com/_static/cloud/images/social-icon-google-cloud-1200-630.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630"><meta property="og:locale" content="en"><meta name="twitter:card" content="summary_large_image"><script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "Article",
+    
+    "headline": "What is Cloud Run"
+  }
+</script><script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "BreadcrumbList",
+    "itemListElement": [{
+      "@type": "ListItem",
+      "position": 1,
+      "name": "Cloud Run",
+      "item": "https://docs.cloud.google.com/run/docs"
+    },{
+      "@type": "ListItem",
+      "position": 2,
+      "name": "What is Cloud Run",
+      "item": "https://docs.cloud.google.com/run/docs/overview/what-is-cloud-run"
+    }]
+  }
+  </script>
+  
+    
+    
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+    
+    
+    
+    
+    
+    
+  
+
+    </head>
+<body>
+<nav class="devsite-book-nav">
+<a href="#main-content" class="skip-link button">
+      
+      Skip to main content
+    </a>
+<a href="https://docs.cloud.google.com/docs"
+    class="devsite-tabs-content gc-analytics-event "
+      track-metadata-eventdetail="https://docs.cloud.google.com/docs"
+    
+       track-type="nav"
+       track-metadata-position="nav - docs-home"
+       track-metadata-module="primary nav"
+       aria-label="Documentation, selected" 
+       
+         
+           data-category="Site-Wide Custom Events"
+         
+           data-label="Tab: Documentation"
+         
+           track-name="docs-home"
+         
+           track-link-column-type="single-column"
+         
+       >
+    Documentation
+  
+    </a>
+<a class="devsite-header-link devsite-top-button button gc-analytics-event button-with-icon"
+    href="//console.cloud.google.com/"
+    data-category="Site-Wide Custom Events"
+    data-label="Site header link: Console"
+    
+      
+        track-metadata-position="nav"
+      
+        referrerpolicy="no-referrer-when-downgrade"
+      
+        track-name="console"
+      
+        track-type="globalNav"
+      
+        track-metadata-eventDetail="nav"
+      
+    >
+  Console
+</a>
+<a href="https://docs.cloud.google.com/run/docs"
+      
+        class="devsite-breadcrumb-link gc-analytics-event"
+      
+        data-category="Site-Wide Custom Events"
+      
+        data-label="Lower Header"
+      
+        data-value="1"
+      
+        track-type="globalNav"
+      
+        track-name="breadcrumb"
+      
+        track-metadata-position="1"
+      
+        track-metadata-eventdetail="Cloud Run"
+      
+    >
+    
+          Cloud Run
+        
+  </a>
+<a href="//console.cloud.google.com/freetrial"
+  
+    class="cloud-free-trial-button button button-primary
+      "
+    
+    
+      
+        track-metadata-position="nav"
+      
+        track-metadata-eventDetail="nav"
+      
+        referrerpolicy="no-referrer-when-downgrade"
+      
+        track-type="freeTrial"
+      
+        track-name="gcpCta"
+      
+    
+    >Start free</a>
+<a href="https://docs.cloud.google.com/run/docs"
+    class="devsite-tabs-content gc-analytics-event "
+      track-metadata-eventdetail="https://docs.cloud.google.com/run/docs"
+    
+       track-type="nav"
+       track-metadata-position="nav - overview"
+       track-metadata-module="primary nav"
+       
+       
+         
+           data-category="Site-Wide Custom Events"
+         
+           data-label="Tab: Overview"
+         
+           track-name="overview"
+         
+       >
+    Overview
+  
+    </a>
+</nav>
+<h1>What is Cloud Run</h1>
+</body>
+</html>
