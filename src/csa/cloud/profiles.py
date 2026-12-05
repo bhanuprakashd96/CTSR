@@ -27,6 +27,7 @@ class CloudProfile(Frozen):
     price_catalog: str
     model_catalog: str
     model_page_entry: str | None = None
+    model_id_rule: str = ""
 
 
 PROFILES: Mapping[Cloud, CloudProfile] = {
@@ -56,6 +57,11 @@ PROFILES: Mapping[Cloud, CloudProfile] = {
         price_catalog="price list",
         model_catalog="Bedrock model catalog",
         model_page_entry="bedrock_models",
+        model_id_rule=(
+            "For a model decision, put the exact Bedrock model id from aws_model_catalog in "
+            "`chosen` (for example `anthropic.claude-3-5-sonnet-20241022-v2:0`), not a display "
+            "name."
+        ),
     ),
 }
 
@@ -78,8 +84,9 @@ def source_map_for(ctx: RunContext, cloud: Cloud) -> SourceMap:
 
 def cloud_section(cloud: Cloud) -> str:
     p = profile_for(cloud)
-    return (
+    section = (
         f"## Your cloud\nYou design on {p.display_name}; every decision record says "
         f'provider="{p.cloud}". Use {p.docs_tool}, {p.price_tool} and {p.model_tool}. '
         f"Model surfaces: {', '.join(p.model_surfaces)}. Review against the {p.framework_name}."
     )
+    return f"{section} {p.model_id_rule}" if p.model_id_rule else section

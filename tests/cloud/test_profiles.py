@@ -37,3 +37,8 @@ def test_cloud_section_names_provider_and_tools() -> None:
     assert 'provider="aws"' in section
     assert "search_aws_docs" in section and "bedrock" in section
     assert "gcp" not in section.lower()
+
+
+def test_aws_cloud_section_tells_models_to_record_the_bedrock_model_id() -> None:
+    assert "Bedrock model id" in cloud_section("aws")
+    assert "model id" not in cloud_section("gcp")
