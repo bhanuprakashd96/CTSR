@@ -4,12 +4,14 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+import pytest
 from langgraph.store.memory import InMemoryStore
 
 from csa.context import RunContext
 from csa.memory.store import NS
 from csa.program.model import ProgramProject
 from csa.program.service import ProgramService
+from csa.stages import composer as composer_module
 from tests.deliverables.conftest import (  # noqa: F401  (fixtures)
     PROJECT,
     make_composer_ctx,
@@ -79,3 +81,28 @@ async def test_a_standalone_project_has_no_program_overhead(
     assert not (package / "diagrams" / "program.mmd").exists()
     assert "Program" not in text_of(result)
     assert await store.asearch(NS.programs("default")) == []
+
+
+async def test_program_view_on_a_designless_aws_run_keeps_the_aws_cloud(
+    make_composer_ctx: Callable[..., RunContext],  # noqa: F811
+    run_composer: Run,  # noqa: F811
+    store: InMemoryStore,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    svc = ProgramService("default")
+    projects = [ProgramProject(project_id=PROJECT, title="Video", scope="videos")]
+    made = await svc.create(store, "Media platform", projects)
+    seen: list[str] = []
+    real = composer_module.write_package
+
+    def spy(state: Any, out: Any) -> Any:
+        seen.append(state["design"].cloud)
+        return real(state, out)
+
+    monkeypatch.setattr(composer_module, "write_package", spy)
+    state = make_state(program_id=made.id, cloud="aws")
+    del state["design"]
+
+    await run_composer(make_composer_ctx(programs=svc), state)
+
+    assert seen == ["aws"]

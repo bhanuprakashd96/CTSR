@@ -3,9 +3,11 @@ from __future__ import annotations
 import json
 import shutil
 from pathlib import Path
+from typing import Any
 
 import pytest
 
+from csa.deliverables import package as package_module
 from csa.deliverables import render
 from csa.deliverables.export import export_package
 from csa.deliverables.package import write_package
@@ -268,11 +270,19 @@ def test_stack_rows_link_to_their_adr(package: Path) -> None:
     assert "[rec-api_gateway](#adr-rec-api_gateway)" in (package / "design.md").read_text()
 
 
-def test_aws_run_never_falls_back_to_gcp(tmp_path: Path) -> None:
+def test_aws_run_never_falls_back_to_gcp(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[str] = []
+    real_doc = package_module._Doc
+
+    def spy(state: Any, design: Any, *rest: Any) -> Any:
+        seen.append(design.cloud)
+        return real_doc(state, design, *rest)
+
+    monkeypatch.setattr(package_module, "_Doc", spy)
     brief = BRIEF.model_copy(update={"named_clouds": ["aws"]})
     state = make_state(manifest=MANIFEST, cloud="aws", brief=brief)
     del state["design"]
 
-    out = write_package(state, tmp_path / "pkg")
+    write_package(state, tmp_path / "pkg")
 
-    assert "GCP design" not in (out / "design.md").read_text("utf-8")
+    assert seen == ["aws"]
