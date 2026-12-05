@@ -10,6 +10,7 @@ from urllib.parse import urlsplit
 from sitemapper.fetcher import Fetched, Fetcher
 from sitemapper.models import Guide, MapConfig, Node, Renderer, Scope
 from sitemapper.parse import parse_html
+from sitemapper.render import needs_render
 from sitemapper.store import MapStore
 from sitemapper.urls import canonical_key, in_scope, site_of
 
@@ -93,7 +94,7 @@ async def crawl(
             fetched += 1
             enqueue(store.links_of(node_key), depth + 1)
             continue
-        links = _store_page(result, url, request_key, fetched, scope, store, seen)
+        links = await _store_page(result, url, request_key, fetched, scope, store, seen, renderer)
         if links is None:
             skipped += 1
             continue
@@ -102,7 +103,7 @@ async def crawl(
     return CrawlStats(fetched, skipped, failed, capped)
 
 
-def _store_page(
+async def _store_page(
     result: Fetched,
     url: str,
     request_key: str,
@@ -110,11 +111,15 @@ def _store_page(
     scope: Scope,
     store: MapStore,
     seen: set[str],
+    renderer: Renderer | None,
 ) -> list[str] | None:
     """Store a 200 HTML page; return its in-scope links, or None when it was skipped."""
     if "html" not in (result.content_type or "").lower() or not in_scope(result.final_url, scope):
         return None
-    parsed = parse_html(result.body.decode("utf-8", errors="replace"), result.final_url)
+    text = result.body.decode("utf-8", errors="replace")
+    if renderer is not None and needs_render(text):
+        text = await renderer.html(result.final_url) or text
+    parsed = parse_html(text, result.final_url)
     use_canonical = parsed.canonical is not None and in_scope(parsed.canonical, scope)
     node_url = parsed.canonical if use_canonical and parsed.canonical else result.final_url
     key = canonical_key(node_url)
