@@ -12,6 +12,7 @@ from csa.deliverables import render
 from csa.deliverables.export import export_package
 from csa.deliverables.package import write_package
 from csa.deliverables.render import NOTE_FILE
+from csa.schemas.cloud import Cloud
 from csa.schemas.decision import COVERAGE_GROUPS, UNVERIFIED, CoverageArea
 from csa.schemas.diagram import DiagramEdge, DiagramView
 from csa.schemas.manifest import RunManifest
@@ -210,7 +211,7 @@ def test_a_view_with_a_dangling_edge_still_yields_a_package(
 def test_a_render_failure_is_noted_and_the_package_is_still_written(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def boom(view: DiagramView, out: Path) -> list[Path]:
+    def boom(view: DiagramView, out: Path, cloud: Cloud) -> list[Path]:
         raise RuntimeError("dot crashed")
 
     monkeypatch.setattr(shutil, "which", lambda _name: "/usr/bin/dot")
@@ -282,6 +283,24 @@ def test_aws_run_never_falls_back_to_gcp(tmp_path: Path, monkeypatch: pytest.Mon
     brief = BRIEF.model_copy(update={"named_clouds": ["aws"]})
     state = make_state(manifest=MANIFEST, cloud="aws", brief=brief)
     del state["design"]
+
+    write_package(state, tmp_path / "pkg")
+
+    assert seen == ["aws"]
+
+
+def test_package_renders_with_the_design_cloud(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: list[str] = []
+
+    def spy(views: Any, out: Any, cloud: Cloud) -> list[Path]:
+        seen.append(cloud)
+        return []
+
+    monkeypatch.setattr(package_module, "render_views", spy)
+    state = make_state(manifest=MANIFEST, cloud="aws")
+    state["design"] = make_design().model_copy(update={"cloud": "aws"})
 
     write_package(state, tmp_path / "pkg")
 

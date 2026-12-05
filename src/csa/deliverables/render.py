@@ -1,13 +1,26 @@
-"""PNG and SVG renders of diagram views with the official GCP icons (via `diagrams`)."""
+"""PNG and SVG renders of diagram views with each cloud's official icons (via `diagrams`)."""
 
 from __future__ import annotations
 
+import re
 import shutil
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
 from diagrams import Diagram, Edge
+from diagrams.aws.analytics import Kinesis
+from diagrams.aws.compute import EC2, ECS, EKS, Lambda
+from diagrams.aws.database import RDS, Dynamodb, ElastiCache
+from diagrams.aws.devtools import Codebuild
+from diagrams.aws.integration import SNS, SQS
+from diagrams.aws.management import Cloudwatch
+from diagrams.aws.ml import Bedrock, Sagemaker
+from diagrams.aws.network import ELB, CloudFront
+from diagrams.aws.network import APIGateway as AwsApiGateway
+from diagrams.aws.security import IAM, WAF, SecretsManager
+from diagrams.aws.security import KMS as AwsKMS
+from diagrams.aws.storage import S3
 from diagrams.gcp.analytics import BigQuery, Dataflow, PubSub
 from diagrams.gcp.api import APIGateway
 from diagrams.gcp.compute import GKE, ComputeEngine, Functions, Run
@@ -21,6 +34,7 @@ from diagrams.gcp.storage import GCS
 from diagrams.onprem.client import User
 
 from csa.deliverables.mermaid import view_stem
+from csa.schemas.cloud import Cloud
 from csa.schemas.diagram import DiagramNode, DiagramView
 
 NOTE_FILE = "RENDER_NOTE.txt"
@@ -28,8 +42,7 @@ GRAPHVIZ_NOTE = (
     "Diagram images (PNG/SVG) were not rendered because Graphviz (`dot`) is not on PATH. "
     "Install Graphviz and re-run to produce them; the .mmd and .drawio sources are complete."
 )
-# First keyword found in a node label picks the icon; unmatched nodes get a Compute Engine icon.
-ICONS: tuple[tuple[str, type], ...] = (
+GCP_ICONS: tuple[tuple[str, type], ...] = (
     ("spanner", Spanner), ("cloud sql", SQL), ("bigtable", Bigtable),
     ("firestore", Firestore), ("memorystore", Memorystore), ("bigquery", BigQuery),
     ("pub/sub", PubSub), ("dataflow", Dataflow), ("cloud run", Run), ("gke", GKE),
@@ -38,27 +51,48 @@ ICONS: tuple[tuple[str, type], ...] = (
     ("api gateway", APIGateway), ("apigee", APIGateway), ("kms", KMS), ("iam", Iam),
     ("secret", SecretManager), ("monitoring", Monitoring), ("build", Build),
 )  # fmt: skip
+AWS_ICONS: tuple[tuple[str, type], ...] = (
+    ("lambda", Lambda), ("fargate", ECS), ("ecs", ECS), ("eks", EKS), ("kubernetes", EKS),
+    ("ec2", EC2), ("s3", S3), ("aurora", RDS), ("rds", RDS), ("dynamodb", Dynamodb),
+    ("elasticache", ElastiCache), ("api gateway", AwsApiGateway), ("cloudfront", CloudFront),
+    ("waf", WAF), ("load balanc", ELB), ("alb", ELB), ("elb", ELB), ("sqs", SQS), ("sns", SNS),
+    ("kinesis", Kinesis), ("bedrock", Bedrock), ("sagemaker", Sagemaker), ("iam", IAM),
+    ("kms", AwsKMS), ("secret", SecretsManager), ("cloudwatch", Cloudwatch),
+    ("codebuild", Codebuild),
+)  # fmt: skip
+# First keyword found at a word start in a node label picks the icon; unmatched nodes get the
+# cloud's generic compute icon. Clouds without a table render with GCP's.
+ICON_TABLES: dict[Cloud, tuple[tuple[tuple[str, type], ...], type]] = {
+    "gcp": (GCP_ICONS, ComputeEngine),
+    "aws": (AWS_ICONS, EC2),
+}
 
 
-def _icon(node: DiagramNode) -> Any:
+def _icon(node: DiagramNode, cloud: Cloud) -> Any:
     if node.external:
         return User
+    icons, fallback = ICON_TABLES.get(cloud, ICON_TABLES["gcp"])
     label = node.label.lower()
-    return next((icon for keyword, icon in ICONS if keyword in label), ComputeEngine)
+    return next(
+        (icon for keyword, icon in icons if re.search(rf"\b{re.escape(keyword)}", label)),
+        fallback,
+    )
 
 
-def _render_one(view: DiagramView, out: Path) -> list[Path]:
+def _render_one(view: DiagramView, out: Path, cloud: Cloud) -> list[Path]:
     stem = view_stem(view.id)
     with Diagram(
         view.title, filename=str(out / stem), outformat=["png", "svg"], show=False, direction="LR"
     ):
-        nodes = {n.id: _icon(n)(n.label) for n in view.nodes}
+        nodes = {n.id: _icon(n, cloud)(n.label) for n in view.nodes}
         for edge in view.edges:
             nodes[edge.src] >> Edge(label=edge.label) >> nodes[edge.dst]
     return [out / f"{stem}.png", out / f"{stem}.svg"]
 
 
-def render_views(views: Sequence[DiagramView], out_dir: str | Path) -> list[Path]:
+def render_views(
+    views: Sequence[DiagramView], out_dir: str | Path, cloud: Cloud = "gcp"
+) -> list[Path]:
     """Render every view to PNG and SVG in `out_dir`. Without Graphviz nothing is rendered: a
     note file is written and returned instead, and the call does not fail. A view that fails to
     render is skipped and named, one per line, in the returned note file."""
@@ -72,7 +106,7 @@ def render_views(views: Sequence[DiagramView], out_dir: str | Path) -> list[Path
     failures: list[str] = []
     for view in views:
         try:
-            paths += _render_one(view, out)
+            paths += _render_one(view, out, cloud)
         except Exception as err:  # a failed render must not cost the run its package
             failures.append(f"{view.id}: not rendered ({err})")
     if failures:

@@ -18,6 +18,7 @@ from csa.graph.routing import cloud_note
 from csa.graph.state import DesignState, design_cloud, effective_profile
 from csa.memory.versions import DECISIONS_FILE
 from csa.requirements.trace import TraceIndex
+from csa.schemas.cloud import Cloud
 from csa.schemas.decision import COVERAGE_GROUPS, UNVERIFIED, DecisionRecord, Evidence
 from csa.schemas.design import CloudDesign
 from csa.schemas.diagram import DiagramView
@@ -612,7 +613,9 @@ def _drop_dangling_edges(
     return kept, notes
 
 
-def _write_diagrams(views: Sequence[DiagramView], out: Path) -> tuple[frozenset[str], list[str]]:
+def _write_diagrams(
+    views: Sequence[DiagramView], out: Path, cloud: Cloud
+) -> tuple[frozenset[str], list[str]]:
     """Mermaid and draw.io sources plus the renders for views already cleaned of dangling
     edges; returns the stems that have a PNG and the notes the renderer left."""
     folder = out / DIAGRAMS_DIR
@@ -621,7 +624,7 @@ def _write_diagrams(views: Sequence[DiagramView], out: Path) -> tuple[frozenset[
         (folder / f"{view_stem(view.id)}.mmd").write_text(to_mermaid(view), encoding="utf-8")
     if views:
         (folder / DRAWIO_FILE).write_text(to_drawio(views), encoding="utf-8")
-    produced = render_views(views, folder) if views else []
+    produced = render_views(views, folder, cloud) if views else []
     stems = frozenset(p.stem for p in produced if p.suffix == ".png")
     notes = [
         line
@@ -643,7 +646,7 @@ def write_package(state: DesignState, out_dir: str | Path) -> Path:
     manifest: RunManifest = state["manifest"]
     views, dropped = _drop_dangling_edges(design.views)
     design = design.model_copy(update={"views": views})
-    rendered, render_notes = _write_diagrams(views, out)
+    rendered, render_notes = _write_diagrams(views, out, design.cloud)
     notes = [*dropped, *render_notes]
     doc = _Doc(state, design, manifest, rendered)
     files = {

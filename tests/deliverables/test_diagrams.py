@@ -9,7 +9,7 @@ import pytest
 from csa.deliverables.drawio import to_drawio
 from csa.deliverables.mermaid import to_mermaid, view_stem
 from csa.deliverables.render import GRAPHVIZ_NOTE, NOTE_FILE, render_views
-from csa.schemas.diagram import DiagramEdge
+from csa.schemas.diagram import DiagramEdge, DiagramNode, DiagramView
 from tests.deliverables.conftest import make_design
 
 
@@ -70,3 +70,24 @@ def test_render_produces_png_and_svg_per_view(tmp_path: Path) -> None:
         f"{v.id}.{ext}" for v in views for ext in ("png", "svg")
     )
     assert all(p.stat().st_size > 0 for p in out)
+
+
+@pytest.mark.skipif(shutil.which("dot") is None, reason="graphviz not installed")
+def test_aws_view_uses_aws_icons(tmp_path: Path) -> None:
+    view = DiagramView(
+        id="aws",
+        title="AWS",
+        kind="overview",
+        nodes=[
+            DiagramNode(id="fn", label="Lambda", record_ids=[]),
+            DiagramNode(id="bucket", label="S3 bucket", record_ids=[]),
+        ],
+        edges=[DiagramEdge(src="fn", dst="bucket", label="writes")],
+    )
+
+    render_views([view], tmp_path, cloud="aws")
+
+    svg = (tmp_path / "aws.svg").read_text()
+    assert "resources/aws/compute/lambda.png" in svg
+    assert "resources/aws/storage/simple-storage-service-s3.png" in svg
+    assert "resources/gcp" not in svg
