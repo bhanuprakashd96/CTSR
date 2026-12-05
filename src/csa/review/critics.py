@@ -112,6 +112,7 @@ async def grounding_critic(state: DesignState, ctx: RunContext) -> list[Objectio
         defects = await evidence_defects(
             r, source_map_for(ctx, design_cloud(state)), profile, ctx.settings,
             store=store, org_id=state["org_id"], project_id=state["project_id"],
+            docs_map=ctx.docs_map,
         )  # fmt: skip
         out += [
             make_objection("grounding_critic", d, record_id=r.id)

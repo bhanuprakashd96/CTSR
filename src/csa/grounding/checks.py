@@ -22,6 +22,7 @@ from csa.schemas.decision import (
     EvidenceKind,
 )
 from csa.schemas.profile import OrgProfile
+from sitemapper.docsmap import DocsMap
 
 DECISION_CRITICAL: frozenset[EvidenceKind] = frozenset(
     {"docs", "price", "quota", "sla", "launch_stage", "region", "model"}
@@ -56,10 +57,12 @@ async def evidence_defects(
     org_id: str,
     project_id: str,
     today: date | None = None,
+    docs_map: DocsMap | None = None,
 ) -> list[str]:
     """Why a decision record's evidence is not good enough; empty when it is. A `not_needed`
     record is exempt. Community evidence always carries author and date (the schema enforces
-    it), so only its age is checked."""
+    it), so only its age is checked. An unledgered citation gets the closest loaded page of the
+    `docs_map` as a hint; the map is only read, never fetched, and never raises a defect."""
     if record.not_needed:
         return []
     defects: list[str] = []
@@ -90,8 +93,19 @@ async def evidence_defects(
         defects.append(f"{rid}: third-party pick {record.chosen!r} lacks the {cloud} alternative")
     for e in record.evidence:
         if not await cited_ok(e, store, org_id, project_id):
-            defects.append(f"{rid}: citation not in the evidence ledger: {e.source_url}")
+            defects.append(
+                f"{rid}: citation not in the evidence ledger: {e.source_url}"
+                + _closest_page_hint(str(e.source_url), source_map, docs_map)
+            )
     return defects
+
+
+def _closest_page_hint(url: str, source_map: SourceMap, docs_map: DocsMap | None) -> str:
+    cfg = source_map.docs_map
+    if docs_map is None or cfg is None:
+        return ""
+    nearest = docs_map.nearest(urlsplit(url).path, site=cfg.site)
+    return f"; closest official page: {nearest}" if nearest else ""
 
 
 def _on_page(url: str, page: str) -> bool:

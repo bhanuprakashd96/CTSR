@@ -110,6 +110,7 @@ async def run_grounded(
                 store=store,
                 org_id=state["org_id"],
                 project_id=state["project_id"],
+                docs_map=ctx.docs_map,
             )
         return found
 

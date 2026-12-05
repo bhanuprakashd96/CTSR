@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import hashlib
 import re
+from collections.abc import Callable
+from datetime import datetime
 
 from csa.cloud.profiles import profile_for
 from csa.config import Settings
@@ -23,16 +25,26 @@ PARENTHETICAL = re.compile(r"\([^)]*\)")
 CONTEXT_CHARS = 200
 
 
-def is_stale(evidence: Evidence, settings: Settings, now: Clock = utcnow) -> bool:
+def is_stale(
+    evidence: Evidence,
+    settings: Settings,
+    now: Clock = utcnow,
+    *,
+    guide_changed_at: Callable[[str], datetime | None] | None = None,
+) -> bool:
     """True when the evidence is older than `grounding.max_evidence_age_days` for its kind
-    (price/model/oss/standard have their own limit, every other kind uses docs). `UNVERIFIED`
-    markers and imported documents never go stale: there is nothing to re-read."""
+    (price/model/oss/standard have their own limit, every other kind uses docs), or when its
+    docs guide's table of contents changed after it was retrieved. `UNVERIFIED` markers and
+    imported documents never go stale: there is nothing to re-read."""
     if evidence.source_url == UNVERIFIED or evidence.kind in UNAGED_KINDS:
         return False
     limit = settings.grounding.max_evidence_age_days[
         AGE_KEY_BY_KIND.get(evidence.kind, DEFAULT_AGE_KEY)
     ]
-    return (now() - evidence.retrieved_at).days > limit
+    if (now() - evidence.retrieved_at).days > limit:
+        return True
+    changed = guide_changed_at(str(evidence.source_url)) if guide_changed_at else None
+    return changed is not None and changed > evidence.retrieved_at
 
 
 def _name_pattern(chosen: str) -> re.Pattern[str] | None:
@@ -65,7 +77,7 @@ async def _refresh(
     flags: list[str] = []
     refreshed: list[Evidence] = []
     for evidence in record.evidence:
-        if not is_stale(evidence, settings, now):
+        if not is_stale(evidence, settings, now, guide_changed_at=tools.docs_guide_changed_at):
             refreshed.append(evidence)
             continue
         url = str(evidence.source_url)

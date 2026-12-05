@@ -168,7 +168,14 @@ async def precheck(
     defects = [_hard_defect(*h) for h in _hard_violations(records, library, profile, exceptions)]
     for r in records:
         defects += await evidence_defects(
-            r, source_map, profile, ctx.settings, store=store, org_id=org, project_id=project
+            r,
+            source_map,
+            profile,
+            ctx.settings,
+            store=store,
+            org_id=org,
+            project_id=project,
+            docs_map=ctx.docs_map,
         )
         defects += model_surface_defects(r, source_map, cloud)
         defects += _record_defects(r, requirement_ids)

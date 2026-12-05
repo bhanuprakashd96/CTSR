@@ -21,7 +21,8 @@ from csa.config import Settings, load_settings
 from csa.context import build_context
 from csa.graph.build import build_graph
 from csa.grounding.fetch import check_links
-from csa.grounding.source_map import load_source_maps
+from csa.grounding.source_map import SourceMap, load_source_maps
+from csa.grounding.tools import open_docs_map
 from csa.memory.documents import DocumentRejected, import_document
 from csa.memory.retention import purge_document, purge_expired
 from csa.memory.store import NS, make_checkpointer, make_store
@@ -103,13 +104,34 @@ async def _emit_langgraph(args: argparse.Namespace, settings: Settings) -> int:
 async def _sources_check(args: argparse.Namespace, settings: Settings) -> int:
     maps = load_source_maps(settings.paths.sources_dir)
     clouds = [args.cloud] if args.cloud else sorted(maps)
+    targets = [u for c in clouds for u in maps[c].link_targets()]
     async with httpx.AsyncClient(timeout=settings.resilience.tool_timeout_s) as client:
-        results = await check_links([u for c in clouds for u in maps[c].link_targets()], client)
+        from_map = await _resolve_from_map(targets, settings, maps, client) if args.use_map else []
+        results = await check_links([u for u in targets if u not in from_map], client)
+    results.update(dict.fromkeys(from_map, "ok"))
     broken = {url: status for url, status in results.items() if status != "ok"}
     for url, status in sorted(broken.items()):
         print(f"BROKEN {status} {url}")
-    print(f"{len(results) - len(broken)}/{len(results)} links ok")
+    suffix = f" ({len(from_map)} from map)" if args.use_map else ""
+    print(f"{len(results) - len(broken)}/{len(results)} links ok{suffix}")
     return 1 if broken else 0
+
+
+async def _resolve_from_map(
+    targets: Sequence[str],
+    settings: Settings,
+    maps: Mapping[str, SourceMap],
+    client: httpx.AsyncClient,
+) -> list[str]:
+    """The targets the docs map vouches for (mapped, or one HEAD ok); the rest need a live check."""
+    docs_map = open_docs_map(settings, maps, client)
+    if docs_map is None:
+        return []
+    try:
+        return [u for u in targets if await docs_map.is_real(u) in ("mapped", "head_ok")]
+    finally:
+        await docs_map.aclose()
+        docs_map.store.close()
 
 
 def _docs_client() -> httpx.AsyncClient:
@@ -314,6 +336,7 @@ def _parser() -> argparse.ArgumentParser:
     sources = groups.add_parser("sources").add_subparsers(dest="command", required=True)
     check = sources.add_parser("check", help="link-check the official source maps")
     check.add_argument("--cloud", choices=["gcp", "aws", "azure"])
+    check.add_argument("--use-map", action="store_true", help="resolve links through the docs map")
     check.set_defaults(run=_sources_check)
 
     docs = groups.add_parser("docs").add_subparsers(dest="command", required=True)

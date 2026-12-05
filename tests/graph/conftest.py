@@ -82,6 +82,9 @@ class FakeTools:
 
     credentialed_hosts: frozenset[str] = frozenset()
 
+    def docs_guide_changed_at(self, url: str) -> None:
+        return None
+
     async def catalog_models(self, model: str | None = None) -> list[Any]:
         return []
 
