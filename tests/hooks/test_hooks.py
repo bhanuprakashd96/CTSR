@@ -2,7 +2,7 @@ from typing import Any
 
 import pytest
 from langchain.agents.middleware import AgentMiddleware
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, HumanMessage
 from langchain_core.tools import BaseTool
 from langgraph.store.base import BaseStore
 from pydantic import BaseModel
@@ -12,7 +12,7 @@ from csa.context import RunContext
 from csa.hooks.audit import AuditMiddleware
 from csa.hooks.cache import ToolCacheMiddleware
 from csa.hooks.evidence import EvidenceStampMiddleware, canonical_url, cited_ok
-from csa.hooks.policy import BudgetMiddleware, ToolPolicyMiddleware
+from csa.hooks.policy import BudgetMiddleware, ToolPolicyMiddleware, ToolTurnLimitMiddleware
 from csa.hooks.stack import middleware_for
 from csa.hooks.validation import OutputInvalid, OutputValidationMiddleware
 from csa.runtime.budget import BudgetExceeded, CallBudget
@@ -87,6 +87,64 @@ def test_policy_shows_the_model_only_its_own_tools(tools: list[BaseTool]) -> Non
 
     asyncio.run(policy({"fetch_official_page"}).awrap_model_call(request, handler))
     assert seen == ["fetch_official_page"]
+
+
+def fetch(n: int) -> AIMessage:
+    return tool_call("fetch_official_page", {"url": PAGE}, f"f{n}")
+
+
+def write(n: int) -> AIMessage:
+    return tool_call("write_file", {"path": f"/d{n}", "content": "x"}, f"w{n}")
+
+
+async def test_research_tools_are_hidden_after_the_turn_limit_and_all_tools_at_twice_it(
+    tools: list[BaseTool],
+) -> None:
+    from langchain.agents.middleware.types import ModelRequest, ModelResponse
+
+    seen: list[list[str]] = []
+
+    async def handler(req: Any) -> Any:
+        seen.append(sorted(t.name for t in req.tools))
+        return ModelResponse(result=[AIMessage("ok")])
+
+    limit = ToolTurnLimitMiddleware(2)
+    for turns in (1, 2, 4):
+        history = [HumanMessage("go"), *(fetch(n) for n in range(turns))]
+        request = ModelRequest(model=ScriptedChatModel(script=[]), messages=history, tools=tools)
+        await limit.awrap_model_call(request, handler)
+    assert seen == [
+        ["fetch_official_page", "gcp_price_lookup", "write_file"],
+        ["write_file"],
+        [],
+    ]
+
+
+async def test_an_agent_that_never_stops_researching_ends_at_the_turn_limit(
+    store: BaseStore, tools: list[BaseTool], calls: Calls
+) -> None:
+    endless = [fetch(n) for n in range(50)]
+    messages = await run_agent(store, tools, [ToolTurnLimitMiddleware(3)], endless)
+    assert calls.fetch == 3
+    assert not messages[-1].tool_calls
+
+
+async def test_workspace_tools_keep_working_until_twice_the_turn_limit(
+    store: BaseStore, tools: list[BaseTool], calls: Calls
+) -> None:
+    script = [fetch(0), fetch(1), *(write(n) for n in range(50))]
+    messages = await run_agent(store, tools, [ToolTurnLimitMiddleware(2)], script)
+    assert (calls.fetch, calls.write) == (2, 2)
+    assert not messages[-1].tool_calls
+
+
+async def test_workspace_turns_do_not_use_up_the_research_budget(
+    store: BaseStore, tools: list[BaseTool], calls: Calls
+) -> None:
+    script = [write(0), write(1), fetch(0), fetch(1), fetch(2), write(2), write(3)]
+    messages = await run_agent(store, tools, [ToolTurnLimitMiddleware(3)], script)
+    assert (calls.fetch, calls.write) == (3, 3)
+    assert not messages[-1].tool_calls
 
 
 async def test_cache_hit_is_recorded_in_evidence_ledger(
@@ -257,6 +315,7 @@ def test_stack_order(s: Settings) -> None:
         AuditMiddleware,
         BudgetMiddleware,
         ToolPolicyMiddleware,
+        ToolTurnLimitMiddleware,
         ToolCacheMiddleware,
         EvidenceStampMiddleware,
         OutputValidationMiddleware,

@@ -101,9 +101,12 @@ class AttemptBudgetMiddleware(AgentMiddleware):
     ATTEMPTS_PER_REQUEST attempts: the primary model, then the first configured fallback for
     `tier` (or the primary again when none is configured). Only async invocation is supported."""
 
-    def __init__(self, settings: Settings, tier: str = "reasoning") -> None:
+    def __init__(
+        self, settings: Settings, tier: str = "reasoning", role: str | None = None
+    ) -> None:
         super().__init__()
         self._settings = settings
+        self._role = role
         fallbacks = settings.models.fallbacks.get(tier, ())
         self._fallback_id = fallbacks[0] if fallbacks else None
 
@@ -126,6 +129,6 @@ class AttemptBudgetMiddleware(AgentMiddleware):
             except Exception as second:
                 if not is_transient(second):
                     raise
-                role = run_config().get("role", UNKNOWN_ROLE)
+                role = run_config().get("role") or self._role or UNKNOWN_ROLE
                 detail = f"{type(first).__name__}: {first}; {type(second).__name__}: {second}"
                 raise AllModelsFailed(role, detail) from second

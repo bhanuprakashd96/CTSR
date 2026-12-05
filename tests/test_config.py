@@ -6,18 +6,27 @@ import yaml
 from csa.config import ConfigError, Settings, config_hash, load_settings, model_for
 
 
-def test_missing_secrets_and_models_are_all_named(default_yaml: Path) -> None:
+def test_missing_models_are_all_named(default_yaml: Path) -> None:
     with pytest.raises(ConfigError) as e:
         load_settings(default_yaml, {})
-    for n in [
-        "GOOGLE_API_KEY",
-        "GOOGLE_CLOUD_PROJECT",
-        "models.reasoning",
-        "models.fast",
-        "models.embedding_model",
-        "models.embedding_dims",
-    ]:
-        assert n in str(e.value)
+    assert "models.reasoning" in str(e.value) and "models.fast" in str(e.value)
+    assert "GOOGLE_API_KEY" not in str(e.value) and "embedding" not in str(e.value)
+
+
+def test_chat_models_alone_are_enough_to_start(default_yaml: Path) -> None:
+    got = load_settings(
+        default_yaml, {"CSA__MODELS__REASONING": "openai:m", "CSA__MODELS__FAST": "openai:m"}
+    )
+    assert got.secrets.google_api_key is None and got.secrets.google_cloud_project is None
+    assert got.models.embedding_model is None and got.models.embedding_dims is None
+
+
+def test_embedding_model_without_dims_is_a_config_error(
+    default_yaml: Path, full_env: dict[str, str]
+) -> None:
+    env = {k: v for k, v in full_env.items() if k != "CSA__MODELS__EMBEDDING_DIMS"}
+    with pytest.raises(ConfigError, match="models.embedding_dims"):
+        load_settings(default_yaml, env)
 
 
 def test_env_override_beats_yaml(default_yaml: Path, full_env: dict[str, str]) -> None:
@@ -31,11 +40,13 @@ def test_shipped_defaults(s: Settings) -> None:
     assert s.review.max_clarification_rounds == 2
     assert s.grounding.max_evidence_age_days["price"] == 7
     assert s.resilience.run_model_call_ceiling == 20000
+    assert s.resilience.max_tool_turns == 12
     assert s.resilience.run_spend_limit_usd is None
     assert s.org_id == "default"
     assert s.cost.tiers == ("low", "expected", "peak")
     assert s.documents.allowed_types == ("md", "txt", "pdf", "docx", "pptx")
     assert s.models.fallbacks == {"reasoning": (), "fast": ()}
+    assert s.models.structured_output == "tool"
     assert s.secrets.google_api_key.get_secret_value() == "test-key"
 
 

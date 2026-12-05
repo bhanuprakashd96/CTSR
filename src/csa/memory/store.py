@@ -93,12 +93,14 @@ def _connect(uri: str) -> psycopg.Connection[Any]:
 
 
 def make_store(settings: Settings, *, embed: Embeddings | None = None) -> BaseStore:
-    """Semantic-search store: Postgres when `CSA_POSTGRES_URI` is set, else in-memory. `embed`
-    overrides the configured embedding model (tests)."""
-    index: Any = {
-        "dims": settings.models.embedding_dims,
-        "embed": embed or init_embeddings(settings.models.embedding_model),
-    }
+    """Store: Postgres when `CSA_POSTGRES_URI` is set, else in-memory. Search is semantic when an
+    embedding model is configured (or `embed` is given, for tests), else filter-only."""
+    model = settings.models.embedding_model
+    index: Any = None
+    if embed is None and model:
+        embed = init_embeddings(model)
+    if embed is not None:
+        index = {"dims": settings.models.embedding_dims, "embed": embed}
     uri = settings.secrets.postgres_uri
     if uri is None:
         return InMemoryStore(index=index)

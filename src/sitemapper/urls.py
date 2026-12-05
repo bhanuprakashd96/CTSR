@@ -6,7 +6,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit
 
 from sitemapper.models import Scope
 
-_NOISE_PARAMS = frozenset({"hl", "authuser", "wt.mc_id", "toc", "bc", "tabs", "pivots"})
+_NOISE_PARAMS = frozenset({"hl", "authuser", "wt.mc_id", "toc", "bc", "tabs", "pivots", "context"})
 _LOCALE_RE = re.compile(r"^[a-z]{2}([-_][a-z]{4})?[-_][a-z]{2}$", re.IGNORECASE)
 _DEFAULT_PORTS = {80, 443}
 _HOST_ALIASES = {"cloud.google.com": "docs.cloud.google.com"}

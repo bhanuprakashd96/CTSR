@@ -2,14 +2,14 @@ from typing import Any
 
 import pytest
 from langchain.agents.middleware import AgentMiddleware
-from langchain_core.messages import HumanMessage
+from langchain_core.messages import AIMessage, HumanMessage
 from langchain_core.runnables import RunnableLambda
 from langchain_core.tools import tool
 from pydantic import BaseModel
 
 from csa.config import Settings
 from csa.runtime import attempts
-from csa.runtime.runner import LangChainAgentRunner, MalformedModelOutput
+from csa.runtime.runner import FINAL_ANSWER_PROMPT, LangChainAgentRunner, MalformedModelOutput
 from tests.fakes import FakeAgentRunner, FakeDesignAgent, ScriptedChatModel, tool_call
 
 
@@ -59,6 +59,64 @@ async def test_second_validation_failure_raises_malformed_output(
     with pytest.raises(MalformedModelOutput) as e:
         await runner_with(s, monkeypatch, model).run("lead", system="s", user="q", schema=Out)
     assert e.value.role == "lead" and model.requests == 2
+
+
+def invalid_call(name: str, args: str) -> AIMessage:
+    bad = {"type": "invalid_tool_call", "name": name, "args": args, "id": "c1", "error": None}
+    return AIMessage(content="", invalid_tool_calls=[bad])
+
+
+async def test_structured_call_with_trailing_junk_is_salvaged_without_a_retry(
+    s: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    model = ScriptedChatModel(script=[invalid_call("Out", '{"answer": "done"}}')])
+    out = await runner_with(s, monkeypatch, model).run("lead", system="s", user="q", schema=Out)
+    assert out == Out(answer="done") and model.requests == 1
+
+
+async def test_unsalvageable_invalid_call_is_revised(
+    s: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    model = ScriptedChatModel(script=[invalid_call("Out", '{"answer": '), GOOD])
+    out = await runner_with(s, monkeypatch, model).run("lead", system="s", user="q", schema=Out)
+    assert out.answer == "done" and model.requests == 2
+
+
+def provider_mode(s: Settings) -> Settings:
+    return s.model_copy(
+        update={"models": s.models.model_copy(update={"structured_output": "provider"})}
+    )
+
+
+async def test_provider_mode_gathers_with_tools_then_answers_without_them(
+    s: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: list[list[Any]] = []
+
+    class Recording(ScriptedChatModel):
+        def _generate(self, messages: list[Any], *a: Any, **k: Any) -> Any:
+            seen.append(messages)
+            return super()._generate(messages, *a, **k)
+
+    model = Recording(
+        script=[tool_call("lookup", {}), AIMessage("notes"), AIMessage('{"answer": "done"}')]
+    )
+    out = await runner_with(provider_mode(s), monkeypatch, model).run(
+        "lead", system="s", user="q", schema=Out, tools=[lookup]
+    )
+    assert out == Out(answer="done") and model.requests == 3
+    final_turn = seen[-1][-1].content
+    assert final_turn == FINAL_ANSWER_PROMPT and "notes" in [m.content for m in seen[-1]]
+
+
+async def test_provider_mode_without_tools_answers_in_one_request(
+    s: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    model = ScriptedChatModel(script=[AIMessage('{"answer": "done"}')])
+    out = await runner_with(provider_mode(s), monkeypatch, model).run(
+        "lead", system="s", user="q", schema=Out
+    )
+    assert out == Out(answer="done") and model.requests == 1
 
 
 @tool

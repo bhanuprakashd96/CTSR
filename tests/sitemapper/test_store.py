@@ -243,8 +243,23 @@ def test_route_prefers_seeded_guide_and_skips_toc_none(store: MapStore) -> None:
     store.set_toc_kind(storage, "none")
     hits = store.route("lambda", site=SITE)
     assert [h.root for h in hits] == [LAMBDA, LAMBDA_API]
-    assert hits[0].score > hits[1].score
     assert [h.root for h in store.route("storage", site=SITE)] == [blobs]
+
+
+def test_route_puts_seeded_guides_before_stronger_unseeded_matches(store: MapStore) -> None:
+    advisor = f"https://{SITE}/startupadvisor/latest/userguide/"
+    lambda_tokens = "aws lambda serverless function compute model scale capacity latency dg"
+    seed(
+        store,
+        guide(LAMBDA, name="AWS Lambda", tokens=lambda_tokens, seeded=True),
+        guide(advisor, name="Startupadvisor", tokens="startupadvisor userguide"),
+        *(
+            guide(f"https://{SITE}/lambda{i}/latest/api/", name="Lambda API", tokens="lambda api")
+            for i in range(20)
+        ),
+    )
+    query = "Lambda provisioned concurrency to avoid cold starts"
+    assert store.route(query, site=SITE)[0].root == LAMBDA
 
 
 def test_route_ors_prefix_terms_and_uses_aliases(store: MapStore) -> None:

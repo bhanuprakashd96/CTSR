@@ -43,7 +43,7 @@ def agent_middleware(ctx: RunContext, role: str, tier: str) -> list[AgentMiddlew
     """The attempt budget first, then the role's hook stack with the vendor fetch allow-list."""
     vendors = all_vendor_hosts(load_vendors(ctx.settings.paths.vendors))
     return [
-        AttemptBudgetMiddleware(ctx.settings, tier),
+        AttemptBudgetMiddleware(ctx.settings, tier, role=role),
         *middleware_for(role, ctx, vendor_hosts=vendors),
     ]
 

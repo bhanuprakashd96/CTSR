@@ -253,11 +253,17 @@ class GroundingTools:
         none."""
         client = httpx.AsyncClient(timeout=settings.resilience.tool_timeout_s)
         docs_tools: list[BaseTool] = []
-        api_key = settings.secrets.google_api_key.get_secret_value()
-        try:
-            docs_tools = await load_gcp_docs_tools(api_key)
-        except Exception:
-            log.warning("developer knowledge MCP unavailable; docs search disabled", exc_info=True)
+        key = settings.secrets.google_api_key
+        api_key = key.get_secret_value() if key else ""
+        if not api_key:
+            log.warning("GOOGLE_API_KEY unset; GCP docs search and pricing report UNVERIFIED")
+        else:
+            try:
+                docs_tools = await load_gcp_docs_tools(api_key)
+            except Exception:
+                log.warning(
+                    "developer knowledge MCP unavailable; docs search disabled", exc_info=True
+                )
         aws_docs_tools: list[BaseTool] = []
         try:
             aws_docs_tools = await load_aws_docs_tools()

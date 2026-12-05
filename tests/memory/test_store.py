@@ -48,6 +48,18 @@ async def test_in_memory_store_semantic_search_finds_put_item(s: Settings) -> No
     assert [h.key for h in hits] == ["k1"]
 
 
+async def test_store_without_an_embedding_model_has_no_index(s: Settings) -> None:
+    plain = s.model_copy(
+        update={
+            "models": s.models.model_copy(update={"embedding_model": None, "embedding_dims": None})
+        }
+    )
+    store = make_store(plain)
+    ns = NS.org_docs("acme")
+    await store.aput(ns, "k1", {"text": "all data must stay in the EU"})
+    assert [h.key for h in await store.asearch(ns)] == ["k1"]
+
+
 @pytest.fixture
 def postgres_settings(s: Settings) -> Iterator[Settings]:
     uri = os.environ.get("CSA_POSTGRES_URI")

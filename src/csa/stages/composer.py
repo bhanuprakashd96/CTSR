@@ -85,7 +85,7 @@ async def build_manifest(ctx: RunContext, state: DesignState) -> RunManifest:
         models={
             "reasoning": settings.models.reasoning,
             "fast": settings.models.fast,
-            "embedding_model": settings.models.embedding_model,
+            **({"embedding_model": e} if (e := settings.models.embedding_model) else {}),
             **settings.models.overrides,
         },
         prompts=ctx.prompts.versions(),

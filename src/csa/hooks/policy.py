@@ -8,7 +8,7 @@ from urllib.parse import urlsplit
 
 from langchain.agents.middleware import AgentMiddleware
 from langchain.agents.middleware.types import ModelRequest, ModelResponse, ToolCallRequest
-from langchain_core.messages import ToolMessage
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langgraph.config import get_store
 from langgraph.types import Command
 
@@ -17,6 +17,14 @@ from csa.runtime.budget import CallBudget
 
 OFFICIAL_FETCH_TOOL = "fetch_official_page"
 COST_FIELD = "cost_usd"
+# Deep Agent tools a design agent writes its decisions with (and the lead delegates with).
+WORKSPACE_TOOLS = frozenset(
+    {"write_todos", "ls", "read_file", "write_file", "edit_file", "glob", "grep", "task"}
+)
+WRAP_UP_NOTICE = (
+    "Your research budget for this task is used up: do not research further. Finish now with "
+    "the evidence you already have, writing your answer or output files."
+)
 
 
 def _tool_name(tool: Any) -> str | None:
@@ -73,6 +81,49 @@ class ToolPolicyMiddleware(AgentMiddleware):
                     "allowed host list.",
                 )
         return await handler(request)
+
+
+class ToolTurnLimitMiddleware(AgentMiddleware):
+    """Bounds an agent's tool loop. After `max_turns` turns that used a research tool the model
+    is shown only the workspace tools it needs to write its answer; after 2 x `max_turns` tool
+    turns of any kind it is shown no tools. Calls to a hidden tool are dropped from the reply,
+    so the loop ends by 2 x `max_turns` even when the model ignores what it was shown. The
+    forced output tool is never hidden."""
+
+    def __init__(self, max_turns: int) -> None:
+        super().__init__()
+        self._max_turns = max_turns
+
+    async def awrap_model_call(
+        self,
+        request: ModelRequest[Any],
+        handler: Callable[[ModelRequest[Any]], Awaitable[ModelResponse[Any]]],
+    ) -> ModelResponse[Any]:
+        turns = [
+            m.tool_calls for m in request.messages if isinstance(m, AIMessage) and m.tool_calls
+        ]
+        research = sum(1 for calls in turns if any(c["name"] not in WORKSPACE_TOOLS for c in calls))
+        if research < self._max_turns and len(turns) < 2 * self._max_turns:
+            return await handler(request)
+        keep = (
+            []
+            if len(turns) >= 2 * self._max_turns
+            else [t for t in request.tools if _tool_name(t) in WORKSPACE_TOOLS]
+        )
+        hidden = {_tool_name(t) for t in request.tools} - {_tool_name(t) for t in keep}
+        notice = HumanMessage(WRAP_UP_NOTICE)
+        response = await handler(request.override(tools=keep, messages=[*request.messages, notice]))
+        result = [_without_calls(m, hidden) for m in response.result]
+        return ModelResponse(result=result, structured_response=response.structured_response)
+
+
+def _without_calls(message: Any, hidden: set[str | None]) -> Any:
+    if not isinstance(message, AIMessage) or not message.tool_calls:
+        return message
+    calls = [c for c in message.tool_calls if c["name"] not in hidden]
+    return (
+        message if calls == message.tool_calls else message.model_copy(update={"tool_calls": calls})
+    )
 
 
 class BudgetMiddleware(AgentMiddleware):

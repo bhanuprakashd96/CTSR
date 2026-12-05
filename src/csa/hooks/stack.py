@@ -11,7 +11,12 @@ from csa.context import RunContext
 from csa.hooks.audit import AuditMiddleware
 from csa.hooks.cache import ToolCacheMiddleware
 from csa.hooks.evidence import EvidenceStampMiddleware
-from csa.hooks.policy import BudgetMiddleware, ToolPolicyMiddleware, host_allowed
+from csa.hooks.policy import (
+    BudgetMiddleware,
+    ToolPolicyMiddleware,
+    ToolTurnLimitMiddleware,
+    host_allowed,
+)
 from csa.hooks.validation import OutputValidationMiddleware, Validator
 
 
@@ -36,9 +41,9 @@ def middleware_for(
     validators: Sequence[Validator] = (),
     vendor_hosts: frozenset[str] = frozenset(),
 ) -> list[AgentMiddleware]:
-    """Audit, budget, policy, cache, evidence, validation, outermost first. A role with no
-    policy entry gets no tools. `vendor_hosts` are the third-party/OSS source domains from the
-    vendor registry; with the official hosts they form the fetch allow-list."""
+    """Audit, budget, policy, turn limit, cache, evidence, validation, outermost first. A role
+    with no policy entry gets no tools. `vendor_hosts` are the third-party/OSS source domains
+    from the vendor registry; with the official hosts they form the fetch allow-list."""
     official = official_hosts(ctx.source_maps)
     allowed_hosts = official | vendor_hosts
     return [
@@ -47,6 +52,7 @@ def middleware_for(
         ToolPolicyMiddleware(
             role, set(ctx.settings.hooks.tool_policy.get(role, ())), allowed_hosts
         ),
+        ToolTurnLimitMiddleware(ctx.settings.resilience.max_tool_turns),
         ToolCacheMiddleware(ctx.settings.cache.tool_ttl_s),
         EvidenceStampMiddleware(
             ctx.settings.grounding.strip_query_params,

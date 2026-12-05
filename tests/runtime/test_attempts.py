@@ -189,3 +189,16 @@ async def test_middleware_reads_run_identity_from_runnable_config(s: Settings) -
 
 def test_run_config_outside_a_run_is_empty() -> None:
     assert run_config() == {}
+
+
+async def test_failure_names_the_role_given_to_the_middleware(s: Settings) -> None:
+    primary = ScriptedChatModel(script=[TimeoutError("p"), TimeoutError("p")])
+    agent = create_agent(
+        model=primary,
+        tools=[step],
+        response_format=ToolStrategy(Out, handle_errors=False),
+        middleware=[AttemptBudgetMiddleware(s, role="feasibility")],
+    )
+    with pytest.raises(AllModelsFailed) as e:
+        await agent.ainvoke({"messages": [HumanMessage("hi")]})
+    assert e.value.role == "feasibility"

@@ -118,8 +118,12 @@ def _stale(s: Settings, dm: DocsMap) -> bool:
 def test_bulk_lastmod_rewrite_does_not_mark_stale(
     s: Settings, store: MapStore, docs_map: DocsMap
 ) -> None:
-    _load(store, "h1", ("faq", "FAQ"))
-    rewritten = [_node("faq", "FAQ", 0).model_copy(update={"lastmod": NOW, "source": "sitemap"})]
+    pages = [(f"p{i}", f"Page {i}") for i in range(50)]
+    _load(store, "h1", *pages)
+    rewritten = [
+        _node(path, title, i).model_copy(update={"lastmod": NOW, "source": "sitemap"})
+        for i, (path, title) in enumerate(pages)
+    ]
     store.merge_l2(ROOT, rewritten, NOW)
     assert not _stale(s, docs_map)
 

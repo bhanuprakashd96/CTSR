@@ -101,14 +101,6 @@ async def settle(docs_map: DocsMap) -> None:
         )
 
 
-@pytest.mark.xfail(
-    strict=False,
-    reason=(
-        "plan target 90% is out of reach for title-only full-text search: the questions name no"
-        " product and paraphrase the page, and even with the right guide known the page is in the"
-        " top 5 for only about 8 of 30 questions"
-    ),
-)
 @pytest.mark.parametrize("cloud", CLOUDS)
 async def test_live_golden_recall_at_5(cloud: str, open_map: OpenMap) -> None:
     live = open_map(cloud)

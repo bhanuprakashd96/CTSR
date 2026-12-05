@@ -6,6 +6,7 @@ import pytest
 import yaml
 from pydantic import ValidationError
 
+from csa.schemas.base import Frozen
 from csa.schemas.brief import RequirementBrief
 from csa.schemas.decision import (
     COVERAGE_GROUPS,
@@ -189,3 +190,32 @@ def test_evidence_survives_the_checkpoint_serializer() -> None:
     original = evidence()
     serde = JsonPlusSerializer(allowed_msgpack_modules=[("csa.schemas.decision", "Evidence")])
     assert serde.loads_typed(serde.dumps_typed(original)) == original
+
+
+class _Child(Frozen):
+    a: str
+
+
+class _Parent(Frozen):
+    child: _Child
+    tag: list[str] = []
+
+
+def test_parent_field_nested_in_a_child_is_hoisted_to_the_parent() -> None:
+    got = _Parent.model_validate({"child": {"a": "x", "tag": ["t"]}})
+    assert got == _Parent(child=_Child(a="x"), tag=["t"])
+
+
+def test_nested_parent_field_is_not_hoisted_over_a_value_the_parent_has() -> None:
+    with pytest.raises(ValidationError):
+        _Parent.model_validate({"child": {"a": "x", "tag": ["t"]}, "tag": ["u"]})
+
+
+def test_unknown_empty_fields_are_dropped() -> None:
+    got = _Parent.model_validate({"child": {"a": "x", "note": None, "extra": []}, "more": {}})
+    assert got == _Parent(child=_Child(a="x"))
+
+
+def test_unknown_field_with_content_is_still_rejected() -> None:
+    with pytest.raises(ValidationError):
+        _Parent.model_validate({"child": {"a": "x", "note": "kept by mistake"}})

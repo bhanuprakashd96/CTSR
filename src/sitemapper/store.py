@@ -14,7 +14,6 @@ from urllib.parse import urlsplit
 from sitemapper.models import Guide, GuideHit, GuideState, Node, NodeHit
 from sitemapper.urls import canonical_key
 
-SEED_BOOST = 2.0
 NODE_BM25_WEIGHTS = (5.0, 3.0, 2.0)
 _TERM_RE = re.compile(r"[a-z0-9]+")
 # Question filler. As prefix terms these ("a"*, "to"*) would match nearly every title and guide.
@@ -445,11 +444,13 @@ class MapStore:
         if not match:
             return []
         rows = self._query(
-            "SELECT g.root, g.name, bm25(guides_fts) - ? * g.seeded AS rank FROM guides_fts"
+            # seeded guides are the ones chosen for the caller's areas, so any match among them
+            # beats an unseeded guide that happens to share a prefix (startupadvisor, "start"*)
+            "SELECT g.root, g.name, bm25(guides_fts) FROM guides_fts"
             " JOIN guides g ON g.id = guides_fts.rowid"
             " WHERE guides_fts MATCH ? AND g.site = ? AND COALESCE(g.toc_kind, '') != 'none'"
-            " ORDER BY rank LIMIT ?",
-            (SEED_BOOST, match, site, limit),
+            " ORDER BY g.seeded DESC, bm25(guides_fts) LIMIT ?",
+            (match, site, limit),
         )
         return [GuideHit(root=r[0], name=r[1], score=-r[2]) for r in rows]
 

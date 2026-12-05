@@ -39,6 +39,15 @@ def test_emit_langgraph_writes_the_graph_and_store_index_from_config(
     assert data["dependencies"] == ["."]
 
 
+def test_langgraph_config_without_embeddings_has_no_store_index(s: Settings) -> None:
+    plain = s.model_copy(
+        update={
+            "models": s.models.model_copy(update={"embedding_model": None, "embedding_dims": None})
+        }
+    )
+    assert "store" not in cli.langgraph_config(plain)
+
+
 def test_shipped_langgraph_json_points_at_the_graph_factory() -> None:
     data = json.loads(Path("langgraph.json").read_text())
     assert data["graphs"] == {"csa": cli.GRAPH_PATH}

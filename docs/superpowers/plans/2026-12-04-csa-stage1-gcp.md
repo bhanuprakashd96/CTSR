@@ -209,11 +209,27 @@ tests/ fakes.py + mirrors src/csa
 - [ ] **Step 2: Write the failing tests.**
 ```python
 def test_missing_secrets_and_models_are_all_named(default_yaml):
-    with pytest.raises(ConfigError) as e: load_settings(default_yaml, {})
-    for n in ["GOOGLE_API_KEY", "GOOGLE_CLOUD_PROJECT", "models.reasoning", "models.fast", "models.embedding_model"]:
+    with pytest.raises(ConfigError) as e:
+        load_settings(default_yaml, {})
+    for n in [
+        "GOOGLE_API_KEY",
+        "GOOGLE_CLOUD_PROJECT",
+        "models.reasoning",
+        "models.fast",
+        "models.embedding_model",
+    ]:
         assert n in str(e.value)
+
+
 def test_env_override_beats_yaml(default_yaml, full_env):
-    assert load_settings(default_yaml, {**full_env, "CSA__REVIEW__MAX_DEBATE_ROUNDS": "5"}).review.max_debate_rounds == 5
+    assert (
+        load_settings(
+            default_yaml, {**full_env, "CSA__REVIEW__MAX_DEBATE_ROUNDS": "5"}
+        ).review.max_debate_rounds
+        == 5
+    )
+
+
 def test_model_for_role_override_else_tier(s): ...
 def test_config_hash_ignores_secrets_and_changes_with_config(s): ...
 ```
@@ -429,7 +445,7 @@ def test_config_hash_ignores_secrets_and_changes_with_config(s): ...
 
 - [ ] **Step 1: Write the failing tests.**
 ```python
-async def test_critic_cannot_call_write_tool(): ...            # tool error, not executed, audit entry
+async def test_critic_cannot_call_write_tool(): ...  # tool error, not executed, audit entry
 async def test_official_fetch_to_blog_host_is_denied(): ...
 async def test_cache_hit_is_recorded_in_evidence_ledger(): ...
 def test_every_declared_role_has_a_tool_policy_including_deepagents_builtins(): ...
@@ -653,12 +669,16 @@ async def test_cache_expires_by_kind_ttl(): ...
 def test_canonical_url_strips_tracking_params():
     u = "https://aistudio.google.com/docs/omni?_gl=1*o3*_up*MQ..&gclid=Cj0K&gbraid=0AAA&utm_source=x"
     assert canonical_url(u, STRIP) == "https://aistudio.google.com/docs/omni"
+
+
 def test_ai_studio_and_gemini_api_are_official_gcp_sources(gcp_map):
     assert is_official("https://aistudio.google.com/docs/omni", gcp_map)
     assert is_official("https://ai.google.dev/gemini-api/docs/models", gcp_map)
     assert not is_official("https://medium.com/some-post", gcp_map)
     assert classify_tier("https://medium.com/some-post", gcp_map, VENDORS) == "community"
-async def test_verify_claim_confirmed_conflicting_and_unconfirmed(): ...   # three outcomes
+
+
+async def test_verify_claim_confirmed_conflicting_and_unconfirmed(): ...  # three outcomes
 def test_model_record_requires_both_surfaces_when_available(gcp_map): ...
 def test_entries_for_models_include_vertex_and_gemini_api_pages(gcp_map): ...
 def test_aws_and_azure_maps_have_roots_and_entry_points(): ...
@@ -808,7 +828,7 @@ def test_aws_and_azure_maps_have_roots_and_entry_points(): ...
 ```python
 async def test_missing_facts_pause_does_not_rerun_framing_until_answered(): ...
 async def test_aws_named_note_emitted_at_framing(): ...
-async def test_named_product_captured_in_brief(): ...           # "using omni-flash-1.2" -> named_products
+async def test_named_product_captured_in_brief(): ...  # "using omni-flash-1.2" -> named_products
 async def test_oversized_requirement_routes_to_decomposition_gate(): ...
 async def test_compliance_block_pauses_and_exception_is_recorded(): ...
 async def test_requirements_registered_once_after_gates_even_when_framing_reruns(): ...
@@ -1190,7 +1210,18 @@ async def test_end_to_end_with_fakes_produces_versioned_package(tmp_path): ...
 async def test_buy_decision_skips_cloud_design(): ...
 async def test_budget_refinement_runs_from_design_in_canonical_order():
     # executed = streamed node names filtered to STAGES plus intake/refine (pass-through review_gate_* nodes excluded)
-    assert executed == ["intake","refine","gcp_design","cost_review","review_board","external_review","planning","composer"]
+    assert executed == [
+        "intake",
+        "refine",
+        "gcp_design",
+        "cost_review",
+        "review_board",
+        "external_review",
+        "planning",
+        "composer",
+    ]
+
+
 async def test_why_question_answered_with_sources_without_rerun(): ...
 async def test_component_challenge_answered_first_then_override_reruns(): ...
 async def test_refine_clears_old_signoff_so_reopened_design_is_draft_until_reviewed(): ...
@@ -1208,7 +1239,7 @@ async def test_fork_creates_variant_thread_and_keeps_original(): ...
 async def test_stale_prices_revalidated_on_reopen(): ...
 async def test_progress_events_streamed_per_stage(): ...
 async def test_review_gate_pauses_after_framing_when_enabled(): ...
-async def test_resume_after_process_restart_from_postgres(): ...   # integration
+async def test_resume_after_process_restart_from_postgres(): ...  # integration
 ```
 - [ ] **Steps 2–4:** FAIL → implement → PASS.
 - [ ] **Step 5 (manual):** Run `uv run langgraph dev` plus Agent Chat UI with the spec's video-generation example. Check that:

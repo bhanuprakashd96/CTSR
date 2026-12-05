@@ -1,3 +1,6 @@
+"""Golden questions are phrased the way CTSR agents query browse_docs: the product named plus its
+technical terms, never a copy of the expected page's title."""
+
 from __future__ import annotations
 
 from pathlib import Path

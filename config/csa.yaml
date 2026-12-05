@@ -43,6 +43,7 @@ grounding:
 resilience:
   model_timeout_s: 120
   tool_timeout_s: 30
+  max_tool_turns: 12   # per agent: research tools hidden after this many research turns; all tools after 2x tool turns
   run_model_call_ceiling: 20000   # runaway guard only, not a per-run cap
   run_spend_limit_usd: ~
   model_usd_per_mtok: {input: 1.25, output: 10.0}   # flat estimate used to price model usage

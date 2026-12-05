@@ -19,6 +19,10 @@ def test_normalise_drops_noise_params_keeps_view() -> None:
     noisy = "https://docs.cloud.google.com/run/docs/x?hl=de&authuser=1"
     assert normalise(noisy) == normalise("https://docs.cloud.google.com/run/docs/x/")
     assert "view=azure-python" in normalise("https://learn.microsoft.com/x?view=azure-python&toc=1")
+    learn = "https://learn.microsoft.com/en-us/azure/cosmos-db/partitioning"
+    assert normalise(f"{learn}?context=%2Fazure%2Fcosmos-db%2Fcontext%2Fcontext") == normalise(
+        learn
+    )
 
 
 def test_normalise_basics() -> None:
@@ -114,6 +118,7 @@ def test_crawl_and_render_default_false() -> None:
     assert cfg.crawl is False
     assert cfg.render is False
     assert cfg.load_budget_s == 10.0
+    assert cfg.cache_max_mb == 100
 
 
 def test_sitemapper_imports_no_csa_or_llm() -> None:

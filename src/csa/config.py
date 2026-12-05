@@ -7,7 +7,7 @@ import json
 import os
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, SecretStr, ValidationError
@@ -18,13 +18,7 @@ ENV_PREFIX = "CSA__"
 DEFAULT_CONFIG_PATH = Path("config/csa.yaml")
 TOOL_POLICY_FILE = "tool_policy.yaml"
 TIERS = ("reasoning", "fast")
-REQUIRED_PARAMS = (
-    "models.reasoning",
-    "models.fast",
-    "models.embedding_model",
-    "models.embedding_dims",
-)
-REQUIRED_SECRETS = ("GOOGLE_API_KEY", "GOOGLE_CLOUD_PROJECT")
+REQUIRED_PARAMS = ("models.reasoning", "models.fast")
 WEB_SEARCH_KEY = "CSA_WEB_SEARCH_API_KEY"
 
 
@@ -41,8 +35,11 @@ class Models(_Frozen):
     fast: str
     overrides: dict[str, str]
     fallbacks: dict[str, tuple[str, ...]]
-    embedding_model: str
-    embedding_dims: int
+    embedding_model: str | None = None
+    embedding_dims: int | None = None
+    # tool: the answer is a tool call (any tool-calling model); provider: the provider enforces
+    # the JSON schema, for models whose long tool-call JSON comes back malformed
+    structured_output: Literal["tool", "provider"] = "tool"
 
 
 class Review(_Frozen):
@@ -80,6 +77,7 @@ class Grounding(_Frozen):
 class Resilience(_Frozen):
     model_timeout_s: float
     tool_timeout_s: float
+    max_tool_turns: int
     run_model_call_ceiling: int
     run_spend_limit_usd: float | None
     model_usd_per_mtok: dict[str, float]
@@ -149,8 +147,8 @@ class Paths(_Frozen):
 
 
 class Secrets(_Frozen):
-    google_api_key: SecretStr
-    google_cloud_project: str
+    google_api_key: SecretStr | None = None
+    google_cloud_project: str | None = None
     google_application_credentials: str | None = None
     anthropic_api_key: SecretStr | None = None
     web_search_api_key: SecretStr | None = None
@@ -256,10 +254,11 @@ def load_settings(
     )
     secrets = _secrets_from_env(env)
 
-    problems = [f"missing secret: {n}" for n in REQUIRED_SECRETS if not env.get(n)]
-    problems += [
+    problems = [
         f"unset required parameter: {p}" for p in REQUIRED_PARAMS if _lookup(data, p) in (None, "")
     ]
+    if _lookup(data, "models.embedding_model") and not _lookup(data, "models.embedding_dims"):
+        problems.append("unset required parameter: models.embedding_dims (embedding_model is set)")
     if _lookup(data, "grounding.web_search.provider") and not secrets["web_search_api_key"]:
         problems.append(f"missing secret: {WEB_SEARCH_KEY} (web search provider is configured)")
     if problems:

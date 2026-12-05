@@ -1,90 +1,90 @@
-- question: How long can a request to my service take before it is terminated?
+- question: Cloud Run request timeout setting
   expected_url: https://docs.cloud.google.com/run/docs/configuring/request-timeout
   area: compute_model
-- question: Keep instances idle and ready so the first request is not slow
+- question: Cloud Run minimum instances to reduce cold start latency
   expected_url: https://docs.cloud.google.com/run/docs/configuring/min-instances
   area: latency
-- question: Add more pod replicas automatically when CPU rises
+- question: GKE Horizontal Pod Autoscaler on CPU utilisation
   expected_url: https://docs.cloud.google.com/kubernetes-engine/docs/concepts/horizontalpodautoscaler
   area: scale_capacity
-- question: Choose primary keys that avoid hotspots in a globally distributed database
+- question: 'Spanner schema design: primary keys that avoid hotspots'
   expected_url: https://docs.cloud.google.com/spanner/docs/schema-design
   area: operational_db
-- question: How does Spanner order transactions across regions?
+- question: Spanner TrueTime and external consistency
   expected_url: https://docs.cloud.google.com/spanner/docs/true-time-external-consistency
   area: data_consistency
-- question: Standby instance in another zone with automatic failover for PostgreSQL
+- question: Cloud SQL for PostgreSQL high availability with a standby in another zone
   expected_url: https://docs.cloud.google.com/sql/docs/postgres/high-availability
   area: multizone_failover
-- question: Build an approximate nearest neighbour index over embeddings in a PostgreSQL-compatible database
+- question: AlloyDB ScaNN index for vector nearest neighbour search
   expected_url: https://docs.cloud.google.com/alloydb/docs/ai/create-scann-index
   area: vector_db
-- question: Split a large table by date to scan less data and spend less
+- question: BigQuery partitioned tables by date to reduce scanned bytes
   expected_url: https://docs.cloud.google.com/bigquery/docs/partitioned-tables
   area: analytical_db
-- question: Process an unbounded stream with windows and triggers
+- question: Dataflow streaming pipelines with windows and triggers
   expected_url: https://docs.cloud.google.com/dataflow/docs/concepts/streaming-pipelines
   area: etl_elt
-- question: Forward messages that cannot be processed after several delivery attempts
+- question: Pub/Sub dead-letter topics after max delivery attempts
   expected_url: https://docs.cloud.google.com/pubsub/docs/dead-letter-topics
   area: messaging_eventing
-- question: Avoid redelivery of an acknowledged message
+- question: Pub/Sub exactly-once delivery
   expected_url: https://docs.cloud.google.com/pubsub/docs/exactly-once-delivery
   area: idempotency_dedup
-- question: Redis standby replica and failover behaviour
+- question: Memorystore for Redis high availability and failover
   expected_url: https://docs.cloud.google.com/memorystore/docs/redis/high-availability-for-memorystore-for-redis
   area: caching
-- question: Create an identity for my application rather than a person
+- question: IAM create a service account for an application
   expected_url: https://docs.cloud.google.com/iam/docs/service-accounts-create
   area: authentication
-- question: Predefined, custom and basic roles explained
+- question: 'IAM roles overview: basic, predefined and custom roles'
   expected_url: https://docs.cloud.google.com/iam/docs/roles-overview
   area: authorization
-- question: Schedule notifications to rotate a stored credential
+- question: Secret Manager rotation schedule notifications
   expected_url: https://docs.cloud.google.com/secret-manager/docs/secret-rotation
   area: secrets
-- question: Why encrypt data keys with a master key?
+- question: Cloud KMS envelope encryption with data encryption keys
   expected_url: https://docs.cloud.google.com/kms/docs/envelope-encryption
   area: encryption
-- question: Throttle or ban clients that exceed a request rate at the edge
+- question: 'Cloud Armor rate limiting: throttle and rate-based ban'
   expected_url: https://docs.cloud.google.com/armor/docs/rate-limiting-overview
   area: waf_ddos
-- question: What decides whether Cloud CDN serves a response from cache?
+- question: 'Cloud CDN caching: what responses are cacheable'
   expected_url: https://docs.cloud.google.com/cdn/docs/caching
   area: cdn
-- question: Create an alerting policy and notification channel
+- question: Cloud Monitoring create an alerting policy with notification channels
   expected_url: https://docs.cloud.google.com/monitoring/alerts/using-alerting-ui
   area: monitoring
-- question: Who did what, where and when in my project
+- question: 'Cloud Audit Logs: who did what, where and when'
   expected_url: https://docs.cloud.google.com/logging/docs/audit
   area: audit_logging
-- question: Block a principal from an action even when a role would allow it
+- question: IAM deny policies to block an action despite granted roles
   expected_url: https://docs.cloud.google.com/iam/docs/deny-overview
   area: org_policies
-- question: How do organisations, folders and projects inherit settings?
+- question: 'Resource Manager resource hierarchy: organisation, folders and projects'
   expected_url: https://docs.cloud.google.com/resource-manager/docs/cloud-platform-resource-hierarchy
   area: resource_hierarchy
-- question: Alert me when a billing account crosses a spending threshold
+- question: Cloud Billing budgets and threshold alerts
   expected_url: https://docs.cloud.google.com/billing/docs/how-to/budgets
   area: cost
-- question: Retry a failed step with backoff in a serverless workflow
+- question: Workflows retry a step with backoff
   expected_url: https://docs.cloud.google.com/workflows/docs/reference/syntax/retrying
   area: timeouts_retries
-- question: Which Gemini and partner models can I use?
+- question: Gemini Enterprise Agent Platform supported Gemini and partner models
   expected_url: https://docs.cloud.google.com/gemini-enterprise-agent-platform/models
   area: models
-- question: Where do I publish and discover reusable agent skills?
+- question: Gemini Enterprise Agent Platform skill registry for reusable agent skills
   expected_url: https://docs.cloud.google.com/gemini-enterprise-agent-platform/build/skill-registry
   area: skill_registry
-- question: Score my agent's behaviour before and after changes
+- question: Gemini Enterprise Agent Platform agent evaluation
   expected_url: https://docs.cloud.google.com/gemini-enterprise-agent-platform/optimize/evaluation/agent-evaluation
   area: ai_evaluation
-- question: How should changes be automated and managed safely?
+- question: 'Architecture Framework operational excellence: automate and manage change'
   expected_url: https://docs.cloud.google.com/architecture/framework/operational-excellence/automate-and-manage-change
   area: release_strategy
-- question: Rehearse failure scenarios to prove the system recovers
+- question: 'Architecture Framework reliability: test recovery from failures'
   expected_url: https://docs.cloud.google.com/architecture/framework/reliability/perform-testing-for-recovery-from-failures
   area: testing_strategy
-- question: Verify I can restore after losing data
+- question: 'Architecture Framework reliability: test recovery from data loss'
   expected_url: https://docs.cloud.google.com/architecture/framework/reliability/perform-testing-for-recovery-from-data-loss
   area: disaster_recovery

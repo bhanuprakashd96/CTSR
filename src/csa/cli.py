@@ -49,17 +49,15 @@ Command = Callable[[argparse.Namespace, Settings], Coroutine[Any, Any, int]]
 
 def langgraph_config(settings: Settings) -> dict[str, Any]:
     """The dev-server config: the graph factory and the store's semantic index from config."""
-    return {
-        "dependencies": ["."],
-        "graphs": {"csa": GRAPH_PATH},
-        "env": ".env",
-        "store": {
+    config: dict[str, Any] = {"dependencies": ["."], "graphs": {"csa": GRAPH_PATH}, "env": ".env"}
+    if settings.models.embedding_model:
+        config["store"] = {
             "index": {
                 "embed": settings.models.embedding_model,
                 "dims": settings.models.embedding_dims,
             }
-        },
-    }
+        }
+    return config
 
 
 def parse_sets(pairs: Sequence[str]) -> dict[str, Any]:

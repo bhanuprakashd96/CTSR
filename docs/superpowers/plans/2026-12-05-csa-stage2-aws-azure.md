@@ -56,14 +56,23 @@ Stage 2 designs **one** cloud per run:
 - [ ] **Step 1: Write the failing tests**
 
 ```python
-@pytest.mark.parametrize(("named", "cloud"), [([], "gcp"), (["aws"], "aws"), (["azure", "gcp"], "azure")])
-def test_select_cloud(named, cloud): assert select_cloud(named) == cloud
+@pytest.mark.parametrize(
+    ("named", "cloud"), [([], "gcp"), (["aws"], "aws"), (["azure", "gcp"], "azure")]
+)
+def test_select_cloud(named, cloud):
+    assert select_cloud(named) == cloud
+
 
 def test_cloud_note_texts():
-    assert cloud_note([]) == "No cloud was named; this is a GCP design (three-cloud mode arrives in Stage 3)."
+    assert (
+        cloud_note([])
+        == "No cloud was named; this is a GCP design (three-cloud mode arrives in Stage 3)."
+    )
     assert cloud_note(["aws"]) is None
-    assert cloud_note(["azure", "aws"]) == ("You named Azure, AWS; Stage 2 designs one cloud per run, "
-                                            "so this is an Azure design (three-cloud mode arrives in Stage 3).")
+    assert cloud_note(["azure", "aws"]) == (
+        "You named Azure, AWS; Stage 2 designs one cloud per run, "
+        "so this is an Azure design (three-cloud mode arrives in Stage 3)."
+    )
 ```
 
 `test_aws_run_never_falls_back_to_gcp`: a state with `cloud="aws"` and no `design` passes through `composer` and `write_package`. Assert the package's design has `cloud == "aws"` and that `design.md` doesn't contain "GCP design".

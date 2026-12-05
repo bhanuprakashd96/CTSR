@@ -1,90 +1,90 @@
-- question: Which hosting plan should I choose for my function app?
+- question: 'Azure Functions hosting plans: Consumption, Flex Consumption, Premium and Dedicated'
   expected_url: https://learn.microsoft.com/en-us/azure/azure-functions/functions-scale
   area: compute_model
-- question: Move my web app to a bigger pricing tier for more CPU and memory
+- question: App Service scale up to a higher pricing tier
   expected_url: https://learn.microsoft.com/en-us/azure/app-service/manage-scale-up
   area: latency
-- question: Add and remove AKS nodes automatically when pods cannot be scheduled
+- question: AKS cluster autoscaler for unschedulable pods
   expected_url: https://learn.microsoft.com/en-us/azure/aks/cluster-autoscaler-overview
   area: scale_capacity
-- question: How should I test that my workload recovers from faults?
+- question: Well-Architected reliability testing and fault injection
   expected_url: https://learn.microsoft.com/en-us/azure/well-architected/reliability/reliability-test
   area: testing_strategy
-- question: Connect two virtual networks so resources can talk privately
+- question: Azure virtual network peering
   expected_url: https://learn.microsoft.com/en-us/azure/virtual-network/virtual-network-peering-overview
   area: networking
-- question: Reach a storage account over a private IP instead of the public internet
+- question: Azure Private Link private endpoint for a storage account
   expected_url: https://learn.microsoft.com/en-us/azure/private-link/private-endpoint-overview
   area: networking
-- question: How are Cosmos DB items split across physical partitions?
+- question: 'Cosmos DB partitioning: logical and physical partitions'
   expected_url: https://learn.microsoft.com/en-us/azure/cosmos-db/partitioning
   area: operational_db
-- question: Trade off latency against staleness for Cosmos DB reads
+- question: Cosmos DB consistency levels
   expected_url: https://learn.microsoft.com/en-us/azure/cosmos-db/consistency-levels
   area: data_consistency
-- question: Hot, cool, cold and archive storage tiers for blobs
+- question: 'Blob Storage access tiers: hot, cool, cold and archive'
   expected_url: https://learn.microsoft.com/en-us/azure/storage/blobs/access-tiers-overview
   area: storage
-- question: What does Azure Backup protect and how are recovery points kept?
+- question: Azure Backup overview and recovery point retention
   expected_url: https://learn.microsoft.com/en-us/azure/backup/backup-overview
   area: backup_retention
-- question: Store embeddings and run similarity queries in a search index
+- question: Azure AI Search vector search over embeddings
   expected_url: https://learn.microsoft.com/en-us/azure/search/vector-search-overview
   area: vector_db
-- question: Standard, provisioned or batch, how do I deploy a model?
+- question: 'Foundry model deployment types: standard, provisioned and batch'
   expected_url: https://learn.microsoft.com/en-us/azure/foundry/foundry-models/concepts/deployment-types
   area: models
-- question: What can the Foundry agent service do for me?
+- question: Foundry Agent Service overview
   expected_url: https://learn.microsoft.com/en-us/azure/foundry/agents/overview
   area: agent_framework
-- question: Measure the quality of my agent's answers with built-in evaluators
+- question: Foundry built-in evaluators to evaluate an agent
   expected_url: https://learn.microsoft.com/en-us/azure/foundry/observability/how-to/evaluate-agent
   area: ai_evaluation
-- question: Connect an agent to tools through Model Context Protocol
+- question: 'Foundry agents with MCP tools: get started'
   expected_url: https://learn.microsoft.com/en-us/azure/foundry/mcp/get-started
   area: tool_mcp_layer
-- question: Where do Service Bus messages go when they cannot be delivered?
+- question: Service Bus dead-letter queue
   expected_url: https://learn.microsoft.com/en-us/azure/service-bus-messaging/service-bus-dead-letter-queues
   area: messaging_eventing
-- question: Drop a message that was sent twice within a time window
+- question: Service Bus duplicate detection window
   expected_url: https://learn.microsoft.com/en-us/azure/service-bus-messaging/duplicate-detection
   area: idempotency_dedup
-- question: Limit the call rate per subscription at the gateway
+- question: API Management rate-limit policy per subscription
   expected_url: https://learn.microsoft.com/en-us/azure/api-management/rate-limit-policy
   area: rate_limiting
-- question: Protect public IPs against volumetric attacks
+- question: Azure DDoS Protection for public IP addresses
   expected_url: https://learn.microsoft.com/en-us/azure/ddos-protection/ddos-protection-overview
   area: waf_ddos
-- question: Global entry point with caching and acceleration for web apps
+- question: Azure Front Door global entry point with caching
   expected_url: https://learn.microsoft.com/en-us/azure/frontdoor/front-door-overview
   area: cdn
-- question: Recover a deleted vault or secret within the retention period
+- question: Key Vault soft-delete and recovery of deleted secrets
   expected_url: https://learn.microsoft.com/en-us/azure/key-vault/general/soft-delete-overview
   area: secrets
-- question: Grant a user the Reader role on a resource group
+- question: Azure RBAC assign the Reader role on a resource group in the portal
   expected_url: https://learn.microsoft.com/en-us/azure/role-based-access-control/role-assignments-portal
   area: authorization
-- question: Notify me when CPU stays above a threshold
+- question: Azure Monitor metric alert rule on CPU threshold
   expected_url: https://learn.microsoft.com/en-us/azure/azure-monitor/alerts/alerts-create-metric-alert-rule
   area: monitoring
-- question: See who created or deleted a resource in my subscription
+- question: 'Azure Monitor activity log: who created or deleted resources'
   expected_url: https://learn.microsoft.com/en-us/azure/azure-monitor/fundamentals/activity-log
   area: audit_logging
-- question: Enforce organisational standards and assess compliance at scale
+- question: Azure Policy to enforce standards and assess compliance
   expected_url: https://learn.microsoft.com/en-us/azure/governance/policy/overview
   area: compliance_mapping
-- question: Organise multiple subscriptions under one hierarchy
+- question: Azure management groups to organise subscriptions
   expected_url: https://learn.microsoft.com/en-us/azure/governance/management-groups/overview
   area: resource_hierarchy
-- question: Get an alert when spending reaches a limit
+- question: Cost Management budgets and spending alerts
   expected_url: https://learn.microsoft.com/en-us/azure/cost-management-billing/costs/tutorial-acm-create-budgets
   area: cost
-- question: How does replication to a secondary region work for virtual machines?
+- question: Site Recovery Azure-to-Azure VM replication architecture
   expected_url: https://learn.microsoft.com/en-us/azure/site-recovery/azure-to-azure-architecture
   area: disaster_recovery
-- question: Spread a workload across physically separate datacentres in one region
+- question: Azure availability zones overview
   expected_url: https://learn.microsoft.com/en-us/azure/reliability/availability-zones-overview
   area: multizone_failover
-- question: Roll out changes gradually and be able to go back
+- question: Well-Architected safe deployment practices with progressive rollout and rollback
   expected_url: https://learn.microsoft.com/en-us/azure/well-architected/operational-excellence/safe-deployments
   area: release_strategy
