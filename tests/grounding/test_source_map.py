@@ -106,7 +106,7 @@ def test_aws_and_azure_maps_have_roots_and_entry_points(
     assert "learn.microsoft.com" in source_maps["azure"].official_hosts()
     for cloud in ("aws", "azure"):
         smap = source_maps[cloud]
-        assert smap.roots and smap.entry_points and smap.areas == {}
+        assert smap.roots and smap.entry_points
         assert all(is_official(u, smap) for u in smap.entry_points.values())
 
 

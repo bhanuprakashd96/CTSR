@@ -10,6 +10,7 @@ from collections.abc import Awaitable, Callable, Mapping
 from functools import partial
 from typing import Any, Literal
 
+import boto3
 import httpx
 from langchain_core.tools import BaseTool, StructuredTool
 from langgraph.config import get_store
@@ -17,6 +18,7 @@ from langgraph.config import get_store
 from csa.cloud.profiles import profile_for
 from csa.config import Settings
 from csa.grounding import fetch as fetching
+from csa.grounding.aws_backend import AwsBackend
 from csa.grounding.backend import (
     DEFAULT_PRICE_LIMIT,
     CloudBackend,
@@ -33,7 +35,7 @@ from csa.grounding.evidence import (
 )
 from csa.grounding.fetch import FetchedPage, page_json
 from csa.grounding.gcp_backend import GcpBackend
-from csa.grounding.mcp_tools import load_gcp_docs_tools
+from csa.grounding.mcp_tools import load_aws_docs_tools, load_gcp_docs_tools
 from csa.grounding.oss import OssClient
 from csa.grounding.resilient import GroundedResult, with_fallback
 from csa.grounding.source_map import SourceMap
@@ -54,6 +56,8 @@ STOPWORDS = frozenset(
      "each", "also", "such", "only", "more", "most", "does", "support", "supports", "supported"}
 )  # fmt: skip
 MAX_CATALOG_MODELS = 100
+PRICE_LIST_REGION = "us-east-1"  # the Price List API is served from a few regions only
+DEFAULT_BEDROCK_REGION = "us-east-1"
 Verdict = Literal["confirms", "conflicts", "silent"]
 
 
@@ -155,8 +159,8 @@ class GroundingTools:
         cls, settings: Settings, *, source_maps: Mapping[str, SourceMap], vendors: VendorRegistry
     ) -> dict[Cloud, GroundingTools]:
         """Production wiring: one tool box per cloud with a backend, sharing an HTTP client
-        with the configured tool timeout. When the GCP docs MCP is unreachable,
-        `search_gcp_docs` reports `UNVERIFIED`."""
+        with the configured tool timeout. When a docs MCP is unreachable its search tool
+        reports `UNVERIFIED`. AWS credentials come from boto3's default chain."""
         client = httpx.AsyncClient(timeout=settings.resilience.tool_timeout_s)
         docs_tools: list[BaseTool] = []
         api_key = settings.secrets.google_api_key.get_secret_value()
@@ -164,8 +168,20 @@ class GroundingTools:
             docs_tools = await load_gcp_docs_tools(api_key)
         except Exception:
             log.warning("developer knowledge MCP unavailable; docs search disabled", exc_info=True)
+        aws_docs_tools: list[BaseTool] = []
+        try:
+            aws_docs_tools = await load_aws_docs_tools()
+        except Exception:
+            log.warning("AWS knowledge MCP unavailable; docs search disabled", exc_info=True)
         backends: dict[Cloud, CloudBackend] = {
-            "gcp": GcpBackend(api_key, client, docs_tools=docs_tools)
+            "gcp": GcpBackend(api_key, client, docs_tools=docs_tools),
+            "aws": AwsBackend(
+                docs_tools=aws_docs_tools,
+                pricing=boto3.client("pricing", region_name=PRICE_LIST_REGION),
+                bedrock=boto3.client(
+                    "bedrock", region_name=boto3.Session().region_name or DEFAULT_BEDROCK_REGION
+                ),
+            ),
         }
         return {
             cloud: cls(
@@ -321,7 +337,9 @@ class GroundingTools:
         async def model_catalog(model: str | None = None) -> str:
             async def catalog() -> str:
                 models = await self._backend.catalog_models(model) or []
-                return json.dumps([m.model_dump() for m in models[:MAX_CATALOG_MODELS]])
+                return json.dumps(
+                    [m.model_dump(exclude_none=True) for m in models[:MAX_CATALOG_MODELS]]
+                )
 
             async def versions_page() -> str:
                 url = next(

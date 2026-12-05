@@ -3,20 +3,26 @@ GOOGLE_API_KEY (docs MCP, billing catalog) and Application Default Credentials (
 
 from __future__ import annotations
 
+import json
 import os
 
+import boto3
 import httpx
 import pytest
 
+from csa.grounding.aws_backend import AwsBackend
 from csa.grounding.fetch import check_links
 from csa.grounding.gcp_models import GcpModelCatalog, adc_token_provider
 from csa.grounding.gcp_pricing import GcpPricingClient
-from csa.grounding.mcp_tools import SEARCH_TOOL, load_gcp_docs_tools
+from csa.grounding.mcp_tools import SEARCH_TOOL, load_aws_docs_tools, load_gcp_docs_tools
 from csa.grounding.source_map import SourceMap
 from tests.conftest import REPO_ROOT
 
 pytestmark = pytest.mark.live
 CLOUDS = ("gcp", "aws", "azure")
+needs_aws_credentials = pytest.mark.skipif(
+    boto3.Session().get_credentials() is None, reason="no AWS credentials"
+)
 
 
 def api_key() -> str:
@@ -43,6 +49,24 @@ async def test_vertex_publisher_list_is_not_empty() -> None:
     async with httpx.AsyncClient(timeout=30) as client:
         models = await GcpModelCatalog(client, adc_token_provider).list_publisher_models("google")
     assert models
+
+
+async def test_live_aws_knowledge_mcp_search() -> None:
+    backend = AwsBackend(docs_tools=await load_aws_docs_tools(), pricing=None, bedrock=None)
+    assert await backend.search_docs("Lambda quotas")
+
+
+@needs_aws_credentials
+async def test_live_aws_price_list_lambda() -> None:
+    backend = AwsBackend(pricing=boto3.client("pricing", region_name="us-east-1"), bedrock=None)
+    prices = json.loads(await backend.price_lookup("Lambda", "us-east-1", "request", 5))
+    assert prices["products"] and prices["products"][0]["prices"]
+
+
+@needs_aws_credentials
+async def test_live_bedrock_catalog_is_not_empty() -> None:
+    backend = AwsBackend(bedrock=boto3.client("bedrock", region_name="us-east-1"), pricing=None)
+    assert await backend.catalog_models("claude")
 
 
 @pytest.mark.parametrize("cloud", CLOUDS)

@@ -24,3 +24,16 @@ async def load_gcp_docs_tools(api_key: str) -> list[BaseTool]:
         }
     )
     return await client.get_tools()
+
+
+AWS_SERVER_URL = "https://knowledge-mcp.global.api.aws"
+AWS_SERVER_NAME = "aws_docs"
+
+
+async def load_aws_docs_tools() -> list[BaseTool]:
+    """The AWS Knowledge MCP server's tools under their own names; `AwsBackend` picks the one
+    whose name contains `search_documentation`."""
+    client = MultiServerMCPClient(
+        {AWS_SERVER_NAME: {"transport": "streamable_http", "url": AWS_SERVER_URL}}
+    )
+    return await client.get_tools()

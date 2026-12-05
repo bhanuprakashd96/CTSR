@@ -22,6 +22,7 @@ class PublisherModel(Frozen):
     version_id: str | None = None
     launch_stage: str | None = None
     version_state: str | None = None
+    modalities: str | None = None
     source_url: str
 
     @property

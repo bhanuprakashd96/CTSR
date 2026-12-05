@@ -15,4 +15,14 @@ entry_points:
   whats_new: https://aws.amazon.com/new/
   security_bulletins: https://aws.amazon.com/security/security-bulletins/
 
-areas: {}
+areas:
+  models:
+    - name: bedrock_models
+      url_pattern: https://docs.aws.amazon.com/bedrock/latest/userguide/models-supported.html
+      holds: supported models, regions, lifecycle
+      tool: fetch
+      when: [always]
+      queries: ["Amazon Bedrock supported foundation models"]
+      evidence_kind: model
+      max_age_days: 7
+      surface: bedrock
