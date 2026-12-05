@@ -148,9 +148,9 @@ def _catalog_defects(
 def model_defects(
     records: Iterable[DecisionRecord], catalog: Sequence[Any] | None, cloud: Cloud
 ) -> list[str]:
-    """Lifecycle and catalog-membership defects of the models the cloud itself provides."""
+    """Lifecycle defects of every chosen model; catalog membership only for the cloud's own."""
     out: list[str] = []
-    for r in (r for r in records if r.provider == cloud):
+    for r in records:
         if catalog is None:
             out.append(f"{r.id}: model lifecycle could not be read from the catalog")
             continue
@@ -161,7 +161,7 @@ def model_defects(
             for m in hits
             if m.is_retired_or_deprecated
         ]
-        if not hits:
+        if not hits and r.provider == cloud:
             out.append(
                 f"{r.id}: model {r.chosen!r} is not in the {profile_for(cloud).model_catalog}"
             )

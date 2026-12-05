@@ -153,6 +153,25 @@ async def test_catalog_critic(make_ctx: MakeCtx, store: InMemoryStore) -> None:
     assert await run_critic(catalog_critic, make_ctx(), store, design=bad) == []
 
 
+async def test_gcp_model_rules_unchanged(make_ctx: MakeCtx, store: InMemoryStore) -> None:
+    models = [catalog_model("claude-3-opus", "DEPRECATED"), catalog_model("gemini-2.5-pro")]
+    third_party = design(
+        rec("m1", "models", chosen="claude-3-opus", provider="third_party", vendor="Anthropic",
+            model_surface="vertex_ai"),
+        rec("m2", "models", chosen="claude-unlisted", provider="third_party", vendor="Anthropic",
+            model_surface="vertex_ai"),
+    )  # fmt: skip
+    ctx = make_ctx(tools={"gcp": FakeCatalogTools(set(), models)})
+    assert texts(await run_critic(catalog_critic, ctx, store, design=third_party)) == [
+        "m1: model claude-3-opus is DEPRECATED"
+    ]
+    unreadable = make_ctx(tools={"gcp": FakeCatalogTools(None, None)})
+    assert texts(await run_critic(catalog_critic, unreadable, store, design=third_party)) == [
+        "m1: model lifecycle could not be read from the catalog",
+        "m2: model lifecycle could not be read from the catalog",
+    ]
+
+
 BEDROCK_PAGE = "https://docs.aws.amazon.com/bedrock/latest/userguide/models-supported.html"
 
 
