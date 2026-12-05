@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Collection
 from typing import Protocol
 
 from csa.schemas.base import Frozen
@@ -59,6 +60,7 @@ class CloudBackend(Protocol):
     async def catalog_models(self, model: str | None) -> list[PublisherModel] | None:
         """None: the cloud has no catalog API."""
 
-    async def service_names(self) -> set[str] | None:
+    async def service_names(self, wanted: Collection[str] = ()) -> set[str] | None:
         """Billable service names (compared through `catalog_key`); None when the cloud has no
-        such list."""
+        such list. A cloud that cannot list every name returns the members of `wanted` it
+        confirmed."""

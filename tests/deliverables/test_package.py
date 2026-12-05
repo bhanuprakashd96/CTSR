@@ -289,6 +289,24 @@ def test_aws_run_never_falls_back_to_gcp(tmp_path: Path, monkeypatch: pytest.Mon
     assert seen == ["aws"]
 
 
+def test_azure_run_never_falls_back_to_gcp(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[str] = []
+    real_doc = package_module._Doc
+
+    def spy(state: Any, design: Any, *rest: Any) -> Any:
+        seen.append(design.cloud)
+        return real_doc(state, design, *rest)
+
+    monkeypatch.setattr(package_module, "_Doc", spy)
+    brief = BRIEF.model_copy(update={"named_clouds": ["azure"]})
+    state = make_state(manifest=MANIFEST, cloud="azure", brief=brief)
+    del state["design"]
+
+    write_package(state, tmp_path / "pkg")
+
+    assert seen == ["azure"]
+
+
 def test_package_renders_with_the_design_cloud(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

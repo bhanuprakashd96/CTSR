@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Collection
 from datetime import date
 from typing import Any
 
@@ -115,7 +116,7 @@ class FakeCatalogTools:
         self.services = services
         self.models = models
 
-    async def service_names(self) -> set[str] | None:
+    async def service_names(self, wanted: Collection[str] = ()) -> set[str] | None:
         return self.services
 
     async def catalog_models(self, model: str | None = None) -> list[PublisherModel] | None:
@@ -230,6 +231,36 @@ async def test_azure_models_skip_catalog_check_with_note(
     no_models = design(rec("s1", catalog_ids=["Azure Functions"], provider="azure"))
     none = await in_graph(store, lambda st: catalog_notes(st, ctx), design=no_models, cloud="azure")
     assert none == []
+
+
+class ConfirmingAzureTools:
+    """Confirms only the wanted ids it knows; has no model catalog."""
+
+    def __init__(self, known: set[str]) -> None:
+        self.known = known
+        self.asked: list[Collection[str]] = []
+
+    async def service_names(self, wanted: Collection[str] = ()) -> set[str] | None:
+        self.asked.append(list(wanted))
+        return {w for w in wanted if w in self.known}
+
+    async def catalog_models(self, model: str | None = None) -> list[PublisherModel] | None:
+        raise AssertionError("Azure has no model catalog API")
+
+
+async def test_azure_catalog_critic_asks_for_its_ids_and_never_reads_a_model_catalog(
+    make_ctx: MakeCtx, store: InMemoryStore, source_maps: dict[str, Any]
+) -> None:
+    azure = ConfirmingAzureTools({"Azure Cosmos DB"})
+    ctx = make_ctx(source_maps=source_maps, tools={"azure": azure})
+    d = design(
+        rec("s1", catalog_ids=["Azure Cosmos DB"], provider="azure"),
+        rec("s2", catalog_ids=["Azure Funky"], provider="azure"),
+        rec("m1", "models", chosen="gpt-4.1", provider="azure", model_surface="azure_foundry"),
+    ).model_copy(update={"cloud": "azure"})
+    got = await run_critic(catalog_critic, ctx, store, design=d, cloud="azure")
+    assert texts(got) == ["s2: catalog id 'Azure Funky' is not in the Azure retail price list"]
+    assert azure.asked == [["Azure Cosmos DB", "Azure Funky"]]
 
 
 async def test_catalog_notes_are_empty_where_the_cloud_has_a_catalog(

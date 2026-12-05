@@ -189,8 +189,12 @@ async def catalog_critic(state: DesignState, ctx: RunContext) -> list[Objection]
     records = _active(state["design"])
     billed = [r for r in records if r.catalog_ids]
     models = [r for r in records if r.layer == CoverageArea.models]
-    defects = _catalog_defects(billed, await tools.service_names() if billed else set(), cloud)
-    defects += model_defects(models, await tools.catalog_models() if models else [], cloud)
+    ids = list(dict.fromkeys(cid for r in billed for cid in r.catalog_ids))
+    defects = _catalog_defects(billed, await tools.service_names(ids) if billed else set(), cloud)
+    has_catalog = profile_for(cloud).has_model_catalog_api
+    defects += model_defects(
+        models, await tools.catalog_models() if models and has_catalog else [], cloud
+    )
     return [make_objection("catalog_critic", d, record_id=d.split(":", 1)[0]) for d in defects]
 
 

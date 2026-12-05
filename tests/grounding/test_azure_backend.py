@@ -156,13 +156,29 @@ async def test_azure_price_http_failure_is_unverified(s: Settings) -> None:
     assert out["status"] == "UNVERIFIED"
 
 
-async def test_azure_service_names_are_distinct_lowercased_or_none(s: Settings) -> None:
-    page = {"Items": [item("a", service="Functions"), item("b", service="Virtual Machines")]}
-    tools, seen = box(s, lambda r: httpx.Response(200, json=page))
-    assert await tools.service_names() == {"functions", "virtual machines"}
-    assert "$filter" not in str(seen[0].url)
+async def test_azure_service_names_confirms_each_wanted_id_with_a_filtered_query(
+    s: Settings,
+) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        flt = parse_qs(urlsplit(str(request.url)).query).get("$filter", [""])[0]
+        assert "$top=1" in str(request.url) or "%24top=1" in str(request.url)
+        found = flt == "serviceName eq 'Azure Cosmos DB'"
+        return httpx.Response(200, json={"Items": [item("a", service="Azure Cosmos DB")] * found})
+
+    tools, seen = box(s, handler)
+    wanted = ["Azure Cosmos DB", "Azure Funky"]
+    assert await tools.service_names(wanted) == {"Azure Cosmos DB"}
+    assert len(seen) == 2
+    assert await tools.service_names(wanted) == {"Azure Cosmos DB"}
+    assert len(seen) == 2
+
+
+async def test_azure_service_names_escape_quotes_and_fail_to_none(s: Settings) -> None:
+    tools, seen = box(s, lambda r: httpx.Response(200, json={"Items": []}))
+    assert await tools.service_names(["Bob's"]) == set()
+    assert parse_qs(urlsplit(str(seen[0].url)).query)["$filter"] == ["serviceName eq 'Bob''s'"]
     failing, _ = box(s, lambda r: httpx.Response(500))
-    assert await failing.service_names() is None
+    assert await failing.service_names(["Functions"]) is None
 
 
 async def test_azure_model_tool_reads_the_foundry_page(s: Settings) -> None:

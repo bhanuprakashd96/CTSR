@@ -8,7 +8,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from typing import Any
 
 from botocore.config import Config
@@ -190,7 +190,7 @@ class AwsBackend:
         ]
         return [m for m in models if model.lower() in m.model_id.lower()] if model else models
 
-    async def service_names(self) -> set[str] | None:
+    async def service_names(self, wanted: Collection[str] = ()) -> set[str] | None:
         """Price List service codes, each also without its `AWS`/`Amazon` prefix, so `AmazonS3`
         confirms `Amazon S3`, `S3` and `AmazonS3`."""
         async with asyncio.timeout(self._timeout_s):

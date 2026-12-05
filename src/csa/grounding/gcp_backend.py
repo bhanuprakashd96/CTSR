@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 
 import httpx
 from langchain_core.tools import BaseTool
@@ -68,6 +68,6 @@ class GcpBackend:
             models = [m for m in models if model.lower() in m.model_id.lower()]
         return models
 
-    async def service_names(self) -> set[str] | None:
+    async def service_names(self, wanted: Collection[str] = ()) -> set[str] | None:
         services = await self._pricing.list_services()
         return {str(s.get("displayName", "")).lower() for s in services}

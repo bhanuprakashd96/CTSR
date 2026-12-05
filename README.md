@@ -153,10 +153,9 @@ anchor where one fits, then link-check:
 uv run csa sources check [--cloud gcp|aws|azure]    # non-zero exit if any link is broken
 ```
 
-Research
-order for every fact is the official source, then `config/vendors.yaml` domains for third-party
-picks, then community sources; a decision-critical fact backed only by community evidence is marked
-`community_unverified`, and the official source wins on a conflict.
+Research order for every fact is the official source, then `config/vendors.yaml` domains for
+third-party picks, then community sources; a decision-critical fact backed only by community
+evidence is marked `community_unverified`, and the official source wins on a conflict.
 
 ## Review
 
@@ -250,7 +249,7 @@ uv run pytest -m "not live and not integration" --cov=csa --cov-fail-under=80
   `evals/baseline.json`. Add `--write-baseline` to record a new baseline. Without `CSA_LIVE=1`
   both scripts print `SKIPPED` and do nothing.
 
-## Stage-1 limits
+## Limits
 
 - **One cloud per run.** A requirement that names several clouds gets the first one named, and one
   that names none gets GCP, each with a visible note at framing (three-cloud mode is Stage 3).

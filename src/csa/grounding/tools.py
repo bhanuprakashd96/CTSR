@@ -7,7 +7,7 @@ import json
 import logging
 import os
 import re
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Collection, Mapping
 from functools import partial
 from typing import Any, Literal
 
@@ -260,9 +260,12 @@ class GroundingTools:
         )
         return result.value if result.verified else None
 
-    async def service_names(self) -> set[str] | None:
-        """Lower-cased billable service names; None when they cannot be read."""
-        result = await self._run(self._backend.service_names, "billing services", "price")
+    async def service_names(self, wanted: Collection[str] = ()) -> set[str] | None:
+        """Billable service names, or the confirmed members of `wanted` where the cloud cannot
+        list them all; None when they cannot be read."""
+        result = await self._run(
+            lambda: self._backend.service_names(wanted), "billing services", "price"
+        )
         return result.value if result.verified else None
 
     def __contains__(self, name: object) -> bool:

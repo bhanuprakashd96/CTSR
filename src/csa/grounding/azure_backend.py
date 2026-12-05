@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from typing import Any
 
 import httpx
@@ -52,6 +52,7 @@ class AzureBackend:
         self._client = client
         self._docs_search = find_search_tool(docs_tools, SEARCH_TOOL_MARKER)
         self._timeout_s = timeout_s
+        self._known_services: dict[str, bool] = {}
 
     async def search_docs(self, query: str) -> str | None:
         tool = self._docs_search
@@ -111,9 +112,17 @@ class AzureBackend:
     async def catalog_models(self, model: str | None) -> list[PublisherModel] | None:
         return None  # no documented REST list for the Foundry catalog
 
-    async def service_names(self) -> set[str] | None:
-        """Distinct `serviceName`s on the first unfiltered Retail Prices page, lower-cased."""
+    async def service_names(self, wanted: Collection[str] = ()) -> set[str] | None:
+        """The members of `wanted` that are a Retail Prices `serviceName`; the price list is too
+        large to enumerate, so each id gets one filtered query, cached for the run."""
         async with asyncio.timeout(self._timeout_s):
-            response = await self._client.get(PRICES_URL)
+            return {name for name in wanted if await self._has_service(name)}
+
+    async def _has_service(self, name: str) -> bool:
+        if name not in self._known_services:
+            response = await self._client.get(
+                PRICES_URL, params={"$filter": f"serviceName eq {_odata_literal(name)}", "$top": 1}
+            )
             response.raise_for_status()
-        return {str(i["serviceName"]).lower() for i in response.json().get("Items", [])}
+            self._known_services[name] = bool(response.json().get("Items"))
+        return self._known_services[name]
