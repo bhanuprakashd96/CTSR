@@ -128,9 +128,13 @@ class Fetcher:
         return await self._fetch("HEAD", url, "page", {"User-Agent": self.config.user_agent})
 
     async def stream_sitemap(self, url: str) -> AsyncIterator[bytes]:
-        """Yield the body of a sitemap; nothing for a denied or non-2xx response."""
+        """Yield the body of a sitemap; nothing for a denied or non-2xx response.
+
+        Retries apply only before the first chunk; a transport error mid-body propagates.
+        """
         retries, timeout = self._limits("sitemap")
         current = url
+        started = False
         for _ in range(MAX_HOPS + 1):
             if not await self._permitted(current):
                 return
@@ -162,9 +166,13 @@ class Fetcher:
                             total += len(chunk)
                             if total > self.config.max_sitemap_bytes:
                                 raise SitemapTooLarge(current)
+                            started = True
                             yield chunk
                         return
                 except httpx.HTTPError:
+                    # Replaying from byte 0 would corrupt the consumer's parse.
+                    if started:
+                        raise
                     await self._after_failure(current, attempt, retries, None)
             else:
                 return

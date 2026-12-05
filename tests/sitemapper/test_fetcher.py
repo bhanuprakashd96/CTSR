@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 from datetime import UTC, datetime, timedelta
 from email.utils import format_datetime
 from pathlib import Path
@@ -304,6 +304,40 @@ async def test_stream_sitemap_streams_and_caps_size() -> None:
 
     missing = Site(FakeTime(), target=lambda r: httpx.Response(404)).fetcher()
     assert [c async for c in missing.stream_sitemap(f"{HOST}/s.xml")] == []
+
+
+class _BreaksAfterOneChunk(httpx.AsyncByteStream):
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        yield b"<urlset>"
+        raise httpx.ReadError("connection reset")
+
+
+async def test_stream_sitemap_does_not_retry_after_first_chunk() -> None:
+    site = Site(
+        FakeTime(),
+        target=lambda r: httpx.Response(200, stream=_BreaksAfterOneChunk()),
+    )
+    received: list[bytes] = []
+    with pytest.raises(httpx.ReadError):
+        async for chunk in site.fetcher().stream_sitemap(f"{HOST}/s.xml"):
+            received.append(chunk)
+    assert received == [b"<urlset>"]
+    assert len(site.sent) == 1
+
+
+async def test_stream_sitemap_retries_transport_error_before_first_chunk() -> None:
+    calls = 0
+
+    def target(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise httpx.ConnectError("refused")
+        return httpx.Response(200, content=b"ok")
+
+    site = Site(FakeTime(), target=target)
+    chunks = [c async for c in site.fetcher().stream_sitemap(f"{HOST}/s.xml")]
+    assert b"".join(chunks) == b"ok" and calls == 2
 
 
 async def test_robots_cache_is_used_and_filled() -> None:
