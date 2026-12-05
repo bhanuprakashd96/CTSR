@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from sitemapper.parse import parse_html
@@ -12,6 +13,18 @@ def test_live_devsite_title_with_nbsp_is_stripped() -> None:
     page = parse_html((FIXTURES / "devsite_page.html").read_text(), BASE)
     assert page.title == "What is Cloud Run"
     assert page.breadcrumbs == ("Cloud Run",)
+
+
+def test_nbsp_separator_in_og_title_and_title_tag_is_stripped() -> None:
+    html = (Path(FIXTURES) / "devsite_page.html").read_text()
+    html = re.sub(r"<script[^>]*ld\+json.*?</script>", "", html, flags=re.S)
+    assert "application/ld+json" not in html
+    assert parse_html(html, BASE).title == "What is Cloud Run"
+
+
+def test_nbsp_separator_in_title_tag_alone_is_stripped() -> None:
+    html = "<title>What is Cloud Run &nbsp;|&nbsp; Google Cloud Documentation</title>"
+    assert parse_html(html, BASE).title == "What is Cloud Run"
 
 
 def test_canonical_meta_and_toc_rel() -> None:
