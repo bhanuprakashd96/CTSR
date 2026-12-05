@@ -153,6 +153,68 @@ async def test_catalog_critic(make_ctx: MakeCtx, store: InMemoryStore) -> None:
     assert await run_critic(catalog_critic, make_ctx(), store, design=bad) == []
 
 
+BEDROCK_PAGE = "https://docs.aws.amazon.com/bedrock/latest/userguide/models-supported.html"
+
+
+def aws_ctx(make_ctx: MakeCtx, source_maps: dict[str, Any], tools: Any = None) -> RunContext:
+    return make_ctx(source_maps=source_maps, tools={"aws": tools} if tools else None)
+
+
+async def test_aws_model_not_in_bedrock_catalog_is_flagged(
+    make_ctx: MakeCtx, store: InMemoryStore, source_maps: dict[str, Any]
+) -> None:
+    models = [catalog_model("claude-sonnet-4", "ACTIVE"), catalog_model("claude-v2", "LEGACY")]
+    ctx = aws_ctx(make_ctx, source_maps, FakeCatalogTools({"amazon s3"}, models))
+    records = design(
+        rec("s1", catalog_ids=["Amazon S3"], provider="aws"),
+        rec("s2", catalog_ids=["Amazon Funky"], provider="aws"),
+        rec("m1", "models", chosen="claude-sonnet-4", provider="aws", model_surface="bedrock"),
+        rec("m2", "models", chosen="claude-v2", provider="aws", model_surface="bedrock"),
+        rec("m3", "models", chosen="nova-ultra", provider="aws", model_surface="bedrock"),
+        rec("m4", "models", chosen="gemini-2.5-pro", provider="gcp", model_surface="vertex_ai"),
+    ).model_copy(update={"cloud": "aws"})
+    got = await run_critic(catalog_critic, ctx, store, design=records, cloud="aws")
+    assert texts(got) == [
+        "s2: catalog id 'Amazon Funky' is not in the AWS price list",
+        "m2: model claude-v2 is LEGACY",
+        "m3: model 'nova-ultra' is not in the Bedrock model catalog",
+    ]
+    unreadable = aws_ctx(make_ctx, source_maps, FakeCatalogTools(None, None))
+    got = await run_critic(catalog_critic, unreadable, store, design=records, cloud="aws")
+    assert texts(got)[0] == "s1: the AWS price list could not be read to confirm 'Amazon S3'"
+
+
+async def test_aws_critic_uses_the_aws_tools_not_gcp(
+    make_ctx: MakeCtx, store: InMemoryStore, source_maps: dict[str, Any]
+) -> None:
+    ctx = make_ctx(
+        source_maps=source_maps,
+        tools={"gcp": FakeCatalogTools({"cloud run"}, []), "aws": FakeCatalogTools(set(), [])},
+    )
+    d = design(rec("s1", catalog_ids=["Cloud Run"], provider="aws"))
+    got = await run_critic(catalog_critic, ctx, store, design=d, cloud="aws")
+    assert texts(got) == ["s1: catalog id 'Cloud Run' is not in the AWS price list"]
+
+
+async def test_research_completeness_critic_needs_the_bedrock_page_on_aws(
+    make_ctx: MakeCtx, store: InMemoryStore, source_maps: dict[str, Any]
+) -> None:
+    ctx = aws_ctx(make_ctx, source_maps)
+
+    def model(url: str) -> Any:
+        ev = [evidence(RUN_PAGE), evidence(LAUNCH, "launch_stage"),
+              evidence(url, "model", surface="bedrock")]  # fmt: skip
+        return rec("m1", "models", chosen="claude", provider="aws", model_surface="bedrock",
+                   evidence=ev)  # fmt: skip
+
+    bad = design(model(MODEL_PAGE))
+    got = await run_critic(research_completeness_critic, ctx, store, design=bad, cloud="aws")
+    assert texts(got) == ["m1: models record must cite the AWS model page (bedrock_models)"]
+    good = design(model(BEDROCK_PAGE))
+    assert await run_critic(research_completeness_critic, ctx, store, design=good,
+                            cloud="aws") == []  # fmt: skip
+
+
 async def test_profile_critic_raises_must_and_respects_exceptions(
     make_ctx: MakeCtx, store: InMemoryStore
 ) -> None:

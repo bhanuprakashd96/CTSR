@@ -187,30 +187,64 @@ def model_record(chosen: str, surfaces: list[str], surface: str = "vertex_ai") -
 
 def test_model_record_requires_both_surfaces_when_available(gcp_map: SourceMap) -> None:
     both = model_record("gemini-2.5-pro", ["vertex_ai", "gemini_api"])
-    assert model_surface_defects(both, gcp_map) == []
+    assert model_surface_defects(both, gcp_map, "gcp") == []
     only_vertex = model_record("gemini-2.5-pro", ["vertex_ai"])
-    assert model_surface_defects(only_vertex, gcp_map) == [
+    assert model_surface_defects(only_vertex, gcp_map, "gcp") == [
         "r1: Google model needs gemini_api model-page evidence"
     ]
     wrong_surface = model_record("gemini-2.5-pro", ["gemini_api"], surface="vertex_ai")
-    assert len(model_surface_defects(wrong_surface, gcp_map)) == 2
+    assert len(model_surface_defects(wrong_surface, gcp_map, "gcp")) == 2
     unverified_stand_in = record(
         layer="models", chosen="gemma-3", model_surface="vertex_ai",
         evidence=[evidence(MODEL_PAGE, "model", surface="vertex_ai"),
                   evidence("UNVERIFIED", "model", surface="gemini_api")],
     )  # fmt: skip
-    assert model_surface_defects(unverified_stand_in, gcp_map) == []
+    assert model_surface_defects(unverified_stand_in, gcp_map, "gcp") == []
 
 
 def test_non_google_model_needs_only_its_chosen_surface(gcp_map: SourceMap) -> None:
-    assert model_surface_defects(model_record("claude-sonnet", ["vertex_ai"]), gcp_map) == []
+    assert model_surface_defects(model_record("claude-sonnet", ["vertex_ai"]), gcp_map, "gcp") == []
     no_evidence = model_record("claude-sonnet", [])
-    assert model_surface_defects(no_evidence, gcp_map) == [
+    assert model_surface_defects(no_evidence, gcp_map, "gcp") == [
         "r1: no model evidence from the chosen surface vertex_ai"
     ]
 
 
 def test_non_model_and_not_needed_records_have_no_surface_defects(gcp_map: SourceMap) -> None:
-    assert model_surface_defects(record(), gcp_map) == []
+    assert model_surface_defects(record(), gcp_map, "gcp") == []
     skipped = record(layer="models", not_needed=True, evidence=[])
-    assert model_surface_defects(skipped, gcp_map) == []
+    assert model_surface_defects(skipped, gcp_map, "gcp") == []
+
+
+BEDROCK_PAGE = "https://docs.aws.amazon.com/bedrock/latest/userguide/models-supported.html"
+OTHER_AWS_PAGE = "https://docs.aws.amazon.com/lambda/latest/dg/welcome.html"
+
+
+def aws_model_record(*urls: str, surface: str = "bedrock") -> Any:
+    ev = [evidence(u, "model", surface="bedrock") for u in urls]
+    return record(
+        layer="models", chosen="Claude Sonnet", provider="aws", model_surface=surface, evidence=ev
+    )
+
+
+def test_aws_models_record_needs_the_bedrock_page(source_maps: dict[str, SourceMap]) -> None:
+    aws = source_maps["aws"]
+    assert model_surface_defects(aws_model_record(BEDROCK_PAGE + "#claude"), aws, "aws") == []
+    assert model_surface_defects(aws_model_record(BEDROCK_PAGE), aws, "aws") == []
+    assert model_surface_defects(aws_model_record(OTHER_AWS_PAGE), aws, "aws") == [
+        "r1: models record must cite the AWS model page (bedrock_models)"
+    ]
+    assert model_surface_defects(aws_model_record(), aws, "aws") == [
+        "r1: models record must cite the AWS model page (bedrock_models)"
+    ]
+    stand_in = aws_model_record("UNVERIFIED")
+    assert model_surface_defects(stand_in, aws, "aws") == []
+
+
+def test_aws_model_surface_must_be_a_bedrock_surface(source_maps: dict[str, SourceMap]) -> None:
+    wrong = aws_model_record(BEDROCK_PAGE, surface="vertex_ai")
+    assert model_surface_defects(wrong, source_maps["aws"], "aws") == [
+        "r1: model surface vertex_ai is not an AWS model surface (bedrock)"
+    ]
+    skipped = record(layer="models", not_needed=True, evidence=[])
+    assert model_surface_defects(skipped, source_maps["aws"], "aws") == []

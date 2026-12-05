@@ -170,7 +170,7 @@ async def precheck(
         defects += await evidence_defects(
             r, source_map, profile, ctx.settings, store=store, org_id=org, project_id=project
         )
-        defects += model_surface_defects(r, source_map)
+        defects += model_surface_defects(r, source_map, cloud)
         defects += _record_defects(r, requirement_ids)
     return list(dict.fromkeys(defects))
 

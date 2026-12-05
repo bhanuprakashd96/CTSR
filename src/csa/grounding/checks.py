@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import UTC, date, datetime
 from typing import cast
+from urllib.parse import urlsplit
 
 from langgraph.store.base import BaseStore
 
@@ -12,7 +13,13 @@ from csa.config import Settings
 from csa.grounding.source_map import SourceMap
 from csa.hooks.evidence import cited_ok
 from csa.schemas.cloud import Cloud
-from csa.schemas.decision import CoverageArea, DecisionRecord, Evidence, EvidenceKind
+from csa.schemas.decision import (
+    UNVERIFIED,
+    CoverageArea,
+    DecisionRecord,
+    Evidence,
+    EvidenceKind,
+)
 from csa.schemas.profile import OrgProfile
 
 DECISION_CRITICAL: frozenset[EvidenceKind] = frozenset(
@@ -81,12 +88,49 @@ async def evidence_defects(
     return defects
 
 
-def model_surface_defects(record: DecisionRecord, source_map: SourceMap) -> list[str]:
-    """A models record cites the provider's model page for its chosen surface; a Google model
-    (family listed in the source map) cites both the Vertex AI and the Gemini API / AI Studio
-    pages, an `UNVERIFIED` marker for a surface standing in when a page cannot be found."""
+def _on_page(url: str, page: str) -> bool:
+    cited, wanted = urlsplit(url), urlsplit(page)
+    return cited.hostname == wanted.hostname and cited.path.startswith(wanted.path)
+
+
+def _cites_model_page(record: DecisionRecord, source_map: SourceMap, entry_name: str) -> bool:
+    """A model evidence URL on the host and path prefix of the source-map entry's page; an
+    `UNVERIFIED` marker stands in when the page cannot be found."""
+    entry = next(e for e in source_map.entries_for(CoverageArea.models) if e.name == entry_name)
+    return any(
+        e.source_url == UNVERIFIED or _on_page(str(e.source_url), entry.url_pattern)
+        for e in record.evidence
+        if e.kind == "model"
+    )
+
+
+def _provider_model_defects(
+    record: DecisionRecord, source_map: SourceMap, cloud: Cloud
+) -> list[str]:
+    profile = profile_for(cloud)
+    defects: list[str] = []
+    if record.model_surface not in profile.model_surfaces:
+        defects.append(
+            f"{record.id}: model surface {record.model_surface} is not an "
+            f"{profile.display_name} model surface ({', '.join(profile.model_surfaces)})"
+        )
+    entry = profile.model_page_entry or ""
+    if not _cites_model_page(record, source_map, entry):
+        defects.append(
+            f"{record.id}: models record must cite the {profile.display_name} model page ({entry})"
+        )
+    return defects
+
+
+def model_surface_defects(record: DecisionRecord, source_map: SourceMap, cloud: Cloud) -> list[str]:
+    """A models record cites the cloud's model page. GCP: the page of the chosen surface, and for
+    a Google model (family listed in the source map) both the Vertex AI and the Gemini API / AI
+    Studio pages, an `UNVERIFIED` marker for a surface standing in when a page cannot be found.
+    Other clouds: the source map's model page entry, on a surface the cloud offers."""
     if record.layer != CoverageArea.models or record.not_needed:
         return []
+    if profile_for(cloud).model_page_entry:
+        return _provider_model_defects(record, source_map, cloud)
     cited = {e.surface for e in record.evidence if e.kind == "model" and e.surface}
     defects: list[str] = []
     if record.model_surface and record.model_surface not in cited:

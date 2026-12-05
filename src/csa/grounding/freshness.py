@@ -96,7 +96,7 @@ async def revalidate(
     design: CloudDesign, tools: GroundingTools, settings: Settings, *, clock: Clock = utcnow
 ) -> tuple[CloudDesign, list[str]]:
     """Re-read every stale evidence page, restamp it, and flag records whose chosen service or
-    model is deprecated or retired (page text near its name; the Vertex catalog's lifecycle for
+    model is deprecated or retired (page text near its name; the cloud's model catalog lifecycle for
     models). Returns the refreshed design and the flags for the review to raise."""
     records: list[DecisionRecord] = []
     flags: list[str] = []

@@ -110,13 +110,13 @@ def check_models_exist(design: CloudDesign, catalog: Sequence[PublisherModel] | 
     """Every chosen model is in the live model catalog and not retired or deprecated; `None`
     means the catalog could not be read."""
     models = [r for r in _active(design) if r.layer == CoverageArea.models]
-    return model_defects(models, catalog)
+    return model_defects(models, catalog, design.cloud)
 
 
 def check_model_surfaces(design: CloudDesign, source_map: SourceMap) -> list[str]:
     """A models record cites the provider page of its chosen surface; a Google model cites both
     the Vertex AI and the Gemini API pages."""
-    return [d for r in design.records for d in model_surface_defects(r, source_map)]
+    return [d for r in design.records for d in model_surface_defects(r, source_map, design.cloud)]
 
 
 def check_right_sizing(

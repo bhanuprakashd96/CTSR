@@ -14,7 +14,7 @@ from pydantic import BaseModel
 from csa.config import Settings
 from csa.context import RunContext, build_context
 from csa.graph.state import DesignState
-from csa.grounding.source_map import SourceMap
+from csa.grounding.source_map import SourceMap, load_source_maps
 from csa.prompts import PromptRegistry
 from csa.requirements.model import Requirement
 from csa.review.board import review_board_node
@@ -99,6 +99,11 @@ def store() -> InMemoryStore:
 
 
 MakeCtx = Callable[..., RunContext]
+
+
+@pytest.fixture
+def source_maps() -> dict[str, SourceMap]:
+    return load_source_maps(REPO_ROOT / "config" / "sources")
 
 
 @pytest.fixture

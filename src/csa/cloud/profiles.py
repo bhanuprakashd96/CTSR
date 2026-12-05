@@ -24,6 +24,9 @@ class CloudProfile(Frozen):
     framework_pack: str
     framework_name: str
     model_surfaces: tuple[str, ...]
+    price_catalog: str
+    model_catalog: str
+    model_page_entry: str | None = None
 
 
 PROFILES: Mapping[Cloud, CloudProfile] = {
@@ -37,6 +40,8 @@ PROFILES: Mapping[Cloud, CloudProfile] = {
         framework_pack="google-well-architected",
         framework_name="Google Cloud Well-Architected Framework",
         model_surfaces=("vertex_ai", "gemini_api"),
+        price_catalog="billing catalog",
+        model_catalog="Vertex AI model catalog",
     ),
     "aws": CloudProfile(
         cloud="aws",
@@ -48,6 +53,9 @@ PROFILES: Mapping[Cloud, CloudProfile] = {
         framework_pack="aws-well-architected",
         framework_name="AWS Well-Architected Framework",
         model_surfaces=("bedrock",),
+        price_catalog="price list",
+        model_catalog="Bedrock model catalog",
+        model_page_entry="bedrock_models",
     ),
 }
 

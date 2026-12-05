@@ -10,7 +10,7 @@ from typing import Any, Literal
 
 from langgraph.config import get_store
 
-from csa.cloud.profiles import source_map_for
+from csa.cloud.profiles import profile_for, source_map_for
 from csa.config import load_thresholds
 from csa.context import RunContext
 from csa.graph.state import DesignState, design_cloud, effective_profile
@@ -18,6 +18,7 @@ from csa.grounding.checks import evidence_defects, model_surface_defects
 from csa.program.model import Interface, Program, SharedDecision
 from csa.requirements.registry import RequirementRegistry
 from csa.requirements.trace import TraceIndex
+from csa.schemas.cloud import Cloud
 from csa.schemas.decision import CoverageArea, DecisionRecord, Evidence
 from csa.schemas.design import CloudDesign
 from csa.schemas.diagram import DiagramView
@@ -124,25 +125,32 @@ async def research_completeness_critic(state: DesignState, ctx: RunContext) -> l
         present = {e.kind for e in r.evidence}
         missing = sorted(source_map.required_kinds(r, profile) - present)
         defects = [f"{r.id}: missing {k} evidence" for k in missing]
-        defects += model_surface_defects(r, source_map)
+        defects += model_surface_defects(r, source_map, design_cloud(state))
         out += [make_objection("research_completeness_critic", d, record_id=r.id) for d in defects]
     return out
 
 
-def _catalog_defects(records: Iterable[DecisionRecord], services: set[str] | None) -> list[str]:
+def _catalog_defects(
+    records: Iterable[DecisionRecord], services: set[str] | None, cloud: Cloud
+) -> list[str]:
+    profile = profile_for(cloud)
+    catalog = f"{profile.display_name} {profile.price_catalog}"
     out: list[str] = []
     for r in records:
         for cid in r.catalog_ids:
             if services is None:
-                out.append(f"{r.id}: the GCP billing catalog could not be read to confirm {cid!r}")
+                out.append(f"{r.id}: the {catalog} could not be read to confirm {cid!r}")
             elif cid.lower() not in services:
-                out.append(f"{r.id}: catalog id {cid!r} is not in the GCP billing catalog")
+                out.append(f"{r.id}: catalog id {cid!r} is not in the {catalog}")
     return out
 
 
-def model_defects(records: Iterable[DecisionRecord], catalog: Sequence[Any] | None) -> list[str]:
+def model_defects(
+    records: Iterable[DecisionRecord], catalog: Sequence[Any] | None, cloud: Cloud
+) -> list[str]:
+    """Lifecycle and catalog-membership defects of the models the cloud itself provides."""
     out: list[str] = []
-    for r in records:
+    for r in (r for r in records if r.provider == cloud):
         if catalog is None:
             out.append(f"{r.id}: model lifecycle could not be read from the catalog")
             continue
@@ -153,23 +161,26 @@ def model_defects(records: Iterable[DecisionRecord], catalog: Sequence[Any] | No
             for m in hits
             if m.is_retired_or_deprecated
         ]
-        if not hits and r.provider == "gcp":
-            out.append(f"{r.id}: model {r.chosen!r} is not in the Vertex AI model catalog")
+        if not hits:
+            out.append(
+                f"{r.id}: model {r.chosen!r} is not in the {profile_for(cloud).model_catalog}"
+            )
     return out
 
 
 async def catalog_critic(state: DesignState, ctx: RunContext) -> list[Objection]:
-    """Every `catalog_ids` entry exists in the live billing catalog, and every chosen model is in
-    the Vertex catalog and neither retired nor deprecated. Without catalog tools it does not
+    """Every `catalog_ids` entry exists in the cloud's live price list, and every chosen model is
+    in its model catalog and neither retired nor deprecated. Without catalog tools it does not
     apply."""
-    tools = ctx.tools.get(design_cloud(state)) if ctx.tools else None
+    cloud = design_cloud(state)
+    tools = ctx.tools.get(cloud) if ctx.tools else None
     if tools is None or not hasattr(tools, "catalog_models"):
         return []
     records = _active(state["design"])
     billed = [r for r in records if r.catalog_ids]
     models = [r for r in records if r.layer == CoverageArea.models]
-    defects = _catalog_defects(billed, await tools.service_names() if billed else set())
-    defects += model_defects(models, await tools.catalog_models() if models else [])
+    defects = _catalog_defects(billed, await tools.service_names() if billed else set(), cloud)
+    defects += model_defects(models, await tools.catalog_models() if models else [], cloud)
     return [make_objection("catalog_critic", d, record_id=d.split(":", 1)[0]) for d in defects]
 
 
