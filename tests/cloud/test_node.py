@@ -298,3 +298,15 @@ async def test_aws_node_uses_the_aws_lead_and_tools(
     files = factory.agent.inputs[0]["files"]
     assert "/skills/aws_lead/official-source-research/SKILL.md" in files
     assert not any(p.startswith("/skills/gcp_lead/") for p in files)
+
+
+async def test_azure_node_uses_the_azure_lead_and_tools(
+    make_ctx: Callable[..., RunContext], gcp_map: SourceMap
+) -> None:
+    factory = Factory(FakeDesignAgent(design_files([rec("D-db", "operational_db")])))
+    ctx = make_ctx(design_agent_factory=factory, source_maps={"azure": gcp_map})
+    out = await run(ctx, cloud="azure")
+    assert out["design"].cloud == "azure"
+    files = factory.agent.inputs[0]["files"]
+    assert "/skills/azure_lead/official-source-research/SKILL.md" in files
+    assert not any(p.startswith(("/skills/gcp_lead/", "/skills/aws_lead/")) for p in files)

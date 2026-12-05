@@ -58,6 +58,7 @@ roles:
   - feasibility
   - gcp_lead
   - aws_lead
+  - azure_lead
   - non_functional_targets
   - identity_access
   - edge

@@ -1,5 +1,6 @@
 from pathlib import Path
 
+import pytest
 import yaml
 
 from csa.config import Settings, load_settings
@@ -12,7 +13,8 @@ GROUPS = {
     "quality", "output", "resilience",
 }  # fmt: skip
 PROCESS_ROLES = {
-    "framing", "ideation", "feasibility", "gcp_lead", "aws_lead", "devils_advocate", "refine",
+    "framing", "ideation", "feasibility", "gcp_lead", "aws_lead", "azure_lead", "devils_advocate",
+    "refine",
     "document_extractor", "requirements_analyst",
 }  # fmt: skip
 STAKEHOLDERS = {
@@ -28,15 +30,15 @@ def test_every_declared_role_has_a_tool_policy_including_deepagents_builtins(s: 
     assert set(policy) == set(s.roles)
     assert PROCESS_ROLES <= set(s.roles)
     assert GROUPS <= set(s.roles) and STAKEHOLDERS <= set(s.roles)
-    for role in {"gcp_lead", "aws_lead", *GROUPS}:
+    for role in {"gcp_lead", "aws_lead", "azure_lead", *GROUPS}:
         assert BUILTINS <= set(policy[role]), role
-    assert "task" in policy["gcp_lead"] and "task" in policy["aws_lead"]
+    assert all("task" in policy[r] for r in ("gcp_lead", "aws_lead", "azure_lead"))
     assert not any("task" in policy[r] for r in GROUPS)
 
 
 def test_tools_are_deny_by_default_so_each_role_sees_only_its_own(s: Settings) -> None:
     policy = s.hooks.tool_policy
-    for role in set(s.roles) - {"gcp_lead", "aws_lead", *GROUPS}:
+    for role in set(s.roles) - {"gcp_lead", "aws_lead", "azure_lead", *GROUPS}:
         assert "load_skill" in policy[role], role
         assert not WRITE_TOOLS & set(policy[role]), role
     assert "gcp_price_lookup" not in policy["ciso"]
@@ -74,11 +76,16 @@ def test_no_policy_file_means_no_tools(
     assert load_settings(path, full_env).hooks.tool_policy == {}
 
 
-def test_tool_policy_mirrors_gcp_for_each_cloud(s: Settings) -> None:
+@pytest.mark.parametrize("cloud", ["aws", "azure"])
+def test_tool_policy_mirrors_gcp_for_each_cloud(s: Settings, cloud: str) -> None:
     for role, tools in s.hooks.tool_policy.items():
         for tool in tools:
             if "gcp" in tool:
-                assert tool.replace("gcp", "aws") in tools, (role, tool)
-    aws_lead = set(s.hooks.tool_policy["aws_lead"])
-    gcp_as_aws = {t.replace("gcp", "aws") for t in s.hooks.tool_policy["gcp_lead"]}
-    assert aws_lead == gcp_as_aws
+                assert tool.replace("gcp", cloud) in tools, (role, tool)
+    lead = set(s.hooks.tool_policy[f"{cloud}_lead"])
+    gcp_as_cloud = {
+        t.replace("gcp", cloud)
+        for t in s.hooks.tool_policy["gcp_lead"]
+        if "aws" not in t and "azure" not in t
+    }
+    assert lead == gcp_as_cloud

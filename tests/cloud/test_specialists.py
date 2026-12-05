@@ -19,6 +19,7 @@ from csa.schemas.decision import COVERAGE_GROUPS, CoverageArea
 from csa.schemas.profile import OrgProfile
 from tests.conftest import REPO_ROOT
 from tests.grounding.test_aws_backend import box
+from tests.grounding.test_azure_backend import box as azure_box
 from tests.standards.conftest import control, pack
 
 PROFILE = OrgProfile(approved_regions=["europe-west1"], banned_services=["Cloud Functions"])
@@ -136,3 +137,38 @@ def test_aws_factory_builds_the_aws_lead(
     assert "lead AWS solution architect" in seen["system_prompt"]
     assert "Google" not in seen["system_prompt"]
     assert "aws_model_catalog" in {t.name for t in seen["tools"]}
+
+
+def azure_ctx(make_ctx: Callable[..., RunContext], s: Settings) -> RunContext:
+    azure_map = SourceMap.load(REPO_ROOT / "config" / "sources" / "azure.yaml")
+    tools, _ = azure_box(s)
+    return make_ctx(tools={"azure": tools}, source_maps={"azure": azure_map})
+
+
+def test_azure_specialist_gets_azure_tools_and_prompt(
+    make_ctx: Callable[..., RunContext], s: Settings
+) -> None:
+    [ai] = specialist_specs(
+        azure_ctx(make_ctx, s), "azure", ["models"], profile=PROFILE, library=LIBRARY
+    )
+    assert ai["description"].startswith("Azure specialist for the ai_platform")
+    prompt = ai["system_prompt"]
+    assert 'provider="azure"' in prompt and "azure_foundry" in prompt
+    assert "Google" not in prompt and "vertex" not in prompt.lower()
+    names = {t.name for t in ai["tools"]}
+    assert {"search_azure_docs", "azure_price_lookup", "azure_model_catalog"} <= names
+    assert not any("gcp" in n or "aws" in n for n in names)
+
+
+def test_azure_factory_builds_the_azure_lead(
+    make_ctx: Callable[..., RunContext], s: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: dict[str, Any] = {}
+    monkeypatch.setattr(design_agent, "create_deep_agent", lambda **kw: seen.update(kw) or "agent")
+    default_design_agent_factory(
+        azure_ctx(make_ctx, s), "azure", ["cdn"], profile=PROFILE, library=LIBRARY
+    )
+    assert seen["skills"] == ["/skills/azure_lead/"]
+    assert "lead Azure solution architect" in seen["system_prompt"]
+    assert "Google" not in seen["system_prompt"] and "AWS" not in seen["system_prompt"]
+    assert "azure_model_catalog" in {t.name for t in seen["tools"]}
