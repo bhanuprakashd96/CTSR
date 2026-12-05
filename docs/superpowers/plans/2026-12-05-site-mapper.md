@@ -17,7 +17,7 @@ Search runs in two steps: it picks the guide from L0 by name tokens (seed names,
 
 ## Decisions
 
-- **D1 Lazy layers.** L0 directory → L1 TOC tree on first touch → L2 page list on demand. No layer is fetched before it is needed, except for the `--all` build.
+- **D1 Lazy layers.** L0 directory → L1 TOC tree on first touch → L2 page list on demand. No layer is fetched before it is needed, except for the `--all` build, which is L0, then `ensure_guide` for every directory guide, then `ensure_pages` for every guide whose adapter has an `l2_url` (AWS only, D7). `--all` reads no sitemap index children beyond the directory: Learn and GCP children are docset-wide (one child holds many guides), so they are never fetched.
 - **D2 No LLM** is used to build, search or walk the map. Code walks the TOC tree (PageIndex-style, without the model).
 - **D3 CTSR default scope.** Explicit seed guide roots per cloud (listed in Task 11, slugs verified live), plus any other guide in the directory, loaded on demand. A whole-domain build exists only behind `--all`, which is off by default and prints a time estimate first.
 - **D4 Crawl and render are opt-in.** `crawl: false` and `render: false` by default. With them off, a build fetches only robots.txt, sitemaps, TOC files, the devsite directory page (`{origin}/docs`) and the devsite guide-root and guides-tab pages (D6), which count as TOC files. The `is_real` HEAD (D11) is a check, not a build fetch.
@@ -25,8 +25,8 @@ Search runs in two steps: it picks the guide from L0 by name tokens (seed names,
   - AWS: `https://docs.aws.amazon.com/sitemap_index.xml`, with guide = `dirname(child)`, `xx_yy/` locale directories and `/site_map/` children dropped.
   - Azure: `https://learn.microsoft.com/en-us/azure/bread/toc.json` (about 300 href nodes with `toc_title`). It is a breadcrumb tree, not a complete guide list: 13 of the 39 Azure seeds (`aks`, `cosmos-db`, `key-vault/general`, `foundry`, `search`, `well-architected`, `architecture`, `azure-cache-for-redis`, `postgresql`, `mysql`, `defender-for-cloud`, `sentinel`, `reliability`) are absent from it. Known limit: a non-seeded Azure product missing from it has no guide row, so it is not routable and `is_real` falls back to one HEAD (D11).
   - GCP: `https://docs.cloud.google.com/docs` (198 distinct `/…/docs` product links).
-  - Generic sites: the sitemap index's child list only (one request, no child fetch); guide = `dirname(child)`, with the child's `lastmod_raw` stored on the guide row.
-  - Seeds are merged in, because some roots are not in the directory pages.
+  - Generic sites: the sitemap index's child list only (one request, no child fetch); guide root = `dirname(child)`, or the scope root when child names are opaque. Children that share a root (e.g. `/sitemap-0.xml` and `/sitemap-1.xml` at the origin) form one guide whose `Guide.sitemaps` lists them all, and whose `index_lastmod` is their `lastmod_raw` values joined with `|` in child order, so any child's change marks the guide.
+  - Seeds are merged in, because some roots are not in the directory pages. `ensure_directory` merges them into the parsed guide list before `replace_directory`. On a root collision the seed's `name`, `tokens`, `areas` and `seeded=True` win and the directory only adds `index_lastmod`/`sitemaps`. Seeds are written even when the directory fetch fails or overruns its budget, so routing never loses them.
 - **D6 L1 source per cloud.**
   - AWS: `{guide}/toc-contents.json`.
   - Learn: `{guide}/toc.json`, redirects followed (`azure-sql/toc.json` 301s to `toc.json?view=azuresql`); hrefs resolve against the final URL, which is stored as `toc_url`. A 404 marks the guide `toc_kind="none"`, and `route` skips such guides, so a bare folder (`storage/`) gives way to its sub-guides (`storage/blobs/`).
@@ -36,13 +36,14 @@ Search runs in two steps: it picks the guide from L0 by name tokens (seed names,
     - That page's URL is stored as `toc_url`. Rechecks and reloads fetch it directly (1 request) and rerun both steps only when it returns 404 (Task 7).
     - Nodes are kept when they are under the product prefix (`/monitoring/`, not only `/monitoring/docs/`: the monitoring tree spans `/monitoring/agent`, `/monitoring/alerts` and more). The tab links themselves (the root and every lower-bar href such as `apis`, `samples`, `resources`) are dropped, so the Reference, Samples and other tabs are not mapped.
     - Cloud SQL has no Guides tab at `/sql/docs` (one tree per engine), so the seeds are `sql/docs/postgres` and `sql/docs/mysql` (live: 227 nodes from the postgres tree).
-  - Generic: no TOC. L1 is the guide's child sitemap (`toc_kind="sitemap"`), so L1 and L2 are the same fetch.
-- **D7 L2 per cloud.** AWS: `{guide}/sitemap.xml` (no lastmod). Learn and GCP have no per-guide sitemap (Learn `azure_en-us_1..8` covers all of Azure; GCP has 80 opaque `sitemap_N_of_80` children with a 27–35 s first byte), so their L2 is their L1.
+  - Any adapter: a parse that yields 0 url nodes sets `toc_kind="none"` (as a 404 does), so `route` skips the guide and it is not refetched on every touch. Live example: the non-seeded `sql/docs` root (book-nav holds only its own tab link, no lower bar).
+  - Generic: no TOC. L1 is the guide's child sitemaps (`toc_kind="sitemap"`, every URL in `Guide.sitemaps`), so L1 and L2 are the same fetch.
+- **D7 L2 per cloud.** AWS: `{guide}/sitemap.xml` (no lastmod). Learn and GCP have no per-guide sitemap (Learn `azure_en-us_1..8` covers all of Azure; GCP has 80 opaque `sitemap_N_of_80` children with a 27–35 s first byte), so their L2 is their L1: `ensure_pages` on them calls `ensure_guide`.
 - **D8 Freshness is per guide.** `toc_hash` is the sha256 of the parsed node list, canonically serialised as sorted `(key, title, parent_key, depth, ord)` tuples, never of the response bytes (devsite pages differ per request, e.g. `<cloudx-track userCountry=…>`). `toc_changed_at` is set only when a stored non-null `toc_hash` differs from the new one; the first load leaves it NULL. Page lastmod never makes evidence stale, because publishers rewrite lastmod in bulk.
 - **D9 Change detection.** Generic sites with a per-child index lastmod: the index is re-read every `directory_ttl_hours`, and a guide whose `index_lastmod` changed is marked `complete=0`, so its next touch refetches it; no TTL recheck otherwise. Everywhere else (all three clouds) the guide TOC is rechecked on use, at most once per `toc_ttl_hours`, by conditional GET where honoured (Learn returns 304), then by the parsed-node hash (AWS ignores If-None-Match, GCP ignores If-Modified-Since).
-- **D10 Never block a run.** An on-demand load has a hard `load_budget_s`, counted from the call. When the budget runs out or there is no map, the tool returns `UNVERIFIED`, the load finishes in the background, and the run continues. robots.txt fetches do not reserve a per-host slot. On a throttled host (`crawl_delay >= 1`), `browse`'s second-guide expansion runs in the background only. AWS (`Crawl-delay: 5`): directory at t≈0, TOC at t≥5 s, so a cold AWS browse fits the 10 s budget only when the 1.8 MB directory transfers fast; an `UNVERIFIED` first AWS call is expected and acceptable.
-- **D11 The "cited page not in map" defect is dropped.** The evidence ledger already proves that every cited URL was fetched successfully. The map only adds a "closest official page" hint to the existing unledgered-citation defect. The is-it-real ladder (directory → TOC/L2 → one HEAD, also for official hosts with no guide) serves `csa sources check --use-map` and the golden accuracy eval.
-- **D12 One cache file** `.csa/docs_map.sqlite` with a 100 MB cap. Guide trees are evicted least recently used first. The directory is never evicted. An evicted guide reloads on its next touch.
+- **D10 Never block a run.** An on-demand load has a hard `load_budget_s`, counted from the call. When the budget runs out or there is no map, the tool returns `UNVERIFIED`, the load finishes in the background, and the run continues. robots.txt fetches do not reserve a per-host slot. `browse` searches a second guide only when it is already loaded; otherwise it starts that load in the background, so one browse touches at most one cold guide. AWS (`Crawl-delay: 5`): directory at t≈0, TOC at t≥5 s, so a cold AWS browse fits the 10 s budget only when the 1.8 MB directory transfers fast; an `UNVERIFIED` first AWS call is expected and acceptable.
+- **D11 The "cited page not in map" defect is dropped.** The evidence ledger already proves that every cited URL was fetched successfully. The map only adds a "closest official page" hint to the existing unledgered-citation defect. The is-it-real ladder (any loaded node by key → the guide from the directory, loaded → its TOC/L2 → one HEAD, also for official hosts with no guide) serves `csa sources check --use-map` and the golden accuracy eval.
+- **D12 One cache file** `.csa/docs_map.sqlite` with a 100 MB cap on the main file (`-wal` is kept small by `journal_size_limit` and a checkpoint after eviction, Task 4). Guide trees are evicted least recently used first. The directory is never evicted. An evicted guide reloads on its next touch.
 - **D13 URLs.** The original URL is kept for output. `canonical_key()` is the only stored and looked-up key. It applies `normalise()` (drops `hl`, `authuser`, `utm_*`, `WT.mc_id`, `toc`, `bc`, `tabs` and `pivots`; keeps `view`), then maps `cloud.google.com` → `docs.cloud.google.com` and a locale-less Learn `/azure/…` → `/en-us/azure/…`. Guide roots are the one exception: `guides.root` is stored as given, with its trailing slash and not canonicalised, because URLs are built from it (`{root}toc.json`, `{root}#h{ord}`). `guide_for` matches a key against a root with `key == root.rstrip("/") or key.startswith(root)`, so a guide's landing page belongs to its guide.
 - **D14 Excluded from the directory:** `/azure/templates/` (46k ARM stubs) and `/azure/azure-monitor/reference/`. On GCP, `/(cpp|dotnet|go|java|nodejs|php|python|ruby|rust)/docs/reference/` and `/sdk/gcloud/reference/`. AWS API-reference guides stay: they hold quotas pages, and seeded guides outrank them in routing.
 
@@ -53,7 +54,7 @@ Search runs in two steps: it picks the guide from L0 by name tokens (seed names,
 | LLM calls to build or search | 0 | no model import in `sitemapper` (`test_sitemapper_imports_no_csa_or_llm`, Task 1) |
 | `browse_docs` output | ≤ 15 hits in total and < 600 tokens (`approx_tokens = ceil(len/3)`), search and tree mode | `test_browse_docs_caps_15_hits_and_600_tokens` (Task 11) |
 | First use of a cloud | 1 directory request (robots.txt is cached for 24 h and not counted) | `test_cold_start_costs_one_directory_request_and_guide_at_most_two` (Task 7) |
-| New guide | ≤ 2 requests (GCP: root + guides-tab page) | same test |
+| New guide | ≤ 2 requests (GCP: root + guides-tab page; generic: one per child sitemap of that guide). A browse touches at most one cold guide (D10), so a first browse costs ≤ 1 directory + ≤ 2 guide requests | same test; `test_second_guide_cold_loads_in_background` (Task 7) |
 | Disk | ≤ 100 MB, LRU guide eviction, directory kept, evicted guides reload | `test_eviction_keeps_directory_and_drops_lru_guide` (Task 4), `test_evicted_guide_reloads_on_next_touch` (Task 7) |
 | Search latency | p95 < 50 ms on 200 guides × 250 nodes | `test_search_p95_under_50ms` (Task 7) |
 | On-demand load | returns within `load_budget_s` = 10 s, `UNVERIFIED` on overrun (a cold AWS call may overrun, D10) | `test_slow_guide_load_returns_unverified_within_budget` (Task 7) |
@@ -65,7 +66,7 @@ Search runs in two steps: it picks the guide from L0 by name tokens (seed names,
 ## Global Constraints
 
 - Branch `feat/site-mapper`, cut from `feat/csa-stage2` after Stage 2 lands. Never force-push. POC: no security work beyond the politeness rules below.
-- `src/sitemapper/` imports no `csa` code and no LLM SDK (`csa` may import `sitemapper`). Packaging: `packages = ["src/csa", "src/sitemapper"]`; script `sitemapper = "sitemapper.cli:main"`; `[tool.coverage.run] source = ["csa", "sitemapper"]`.
+- `src/sitemapper/` imports no `csa` code and no LLM SDK (`csa` may import `sitemapper`). Packaging: `packages = ["src/csa", "src/sitemapper"]`; script `sitemapper = "sitemapper.cli:main"` (added in Task 10, with `cli.py`); `[tool.coverage.run] source = ["csa", "sitemapper"]`.
 - No new runtime dependency. Add `[project.optional-dependencies] render = ["playwright>=1.48"]` and `[[tool.mypy.overrides]] module = ["playwright", "playwright.*"] ignore_missing_imports = true`. Playwright is imported lazily, inside `render.py` only. The install hint is always `uv sync --extra render && playwright install chromium`.
 - No mutable defaults (ruff `B006`): optional mappings and sequences are `X | None = None`.
 - `MapConfig` (in `models.py`) holds these defaults:
@@ -75,7 +76,7 @@ Search runs in two steps: it picks the guide from L0 by name tokens (seed names,
   - `page_timeout_s=15`, `sitemap_timeout_s=120` (connect 10 s), `page_retries=2`, `sitemap_retries=1`, `max_sitemap_bytes=150_000_000`;
   - `load_budget_s=10.0`, `toc_ttl_hours=24`, `directory_ttl_hours=24`, `robots_ttl_hours=24`, `l2_ttl_days=7`;
   - `cache_max_mb=100`, `prewarm_max_guides=8`;
-  - `max_pages=500_000` (`--all` and crawl only; counted after scope and filters, and reported in `capped`), `max_depth=6` (crawl only).
+  - `max_pages=500_000`, `max_depth=6` (crawl only; pages are counted by distinct `canonical_key`, so `?hl=` variants count once, and a cap is reported in `capped`).
   - Timeouts and retries per `Fetcher.get` kind: `page` and `toc` use `page_timeout_s`/`page_retries` (httpx's read timeout applies per read, so a 5.4 MB Learn TOC is not cut off); `sitemap` uses `sitemap_timeout_s`/`sitemap_retries`.
   - Only `httpx.HTTPError` (timeouts and transport errors included), 429 and 5xx are retried. Any other exception propagates unchanged.
 - Politeness:
@@ -90,8 +91,8 @@ Search runs in two steps: it picks the guide from L0 by name tokens (seed names,
 
 ## Review Focus
 
-1. **The token cap.** `browse_docs` never returns more than 15 hits or reaches 600 tokens, whatever the titles are, in search mode (one or two guides) and in tree mode, and it says how many hits it dropped (`more`) so the agent can page. Test: `test_browse_docs_caps_15_hits_and_600_tokens` (Task 11).
-2. **Laziness.** A cold cloud costs one directory request, and a new guide costs at most two. No L2 request happens unless a check asks for page data. Test: `test_cold_start_costs_one_directory_request_and_guide_at_most_two` (Task 7).
+1. **The token cap.** `browse_docs` never returns more than 15 hits or reaches 600 tokens, whatever the titles are, in search mode (one or two guides) and in tree mode. Tree mode says how many children it left out (`more`) so the agent can page with `offset`; search mode never pages and, when it trims, says to narrow the query. Test: `test_browse_docs_caps_15_hits_and_600_tokens` (Task 11).
+2. **Laziness.** A cold cloud costs one directory request, a new guide costs at most two, and one browse loads at most one cold guide. No L2 request happens unless a check asks for page data. Test: `test_cold_start_costs_one_directory_request_and_guide_at_most_two` (Task 7).
 3. **A run never blocks.** A guide load that hangs returns `UNVERIFIED` within the budget, and the next call is served from the background-completed load. Test: `test_slow_guide_load_returns_unverified_within_budget` (Task 7).
 4. **Real robots.txt files.** The fixtures are copies of the live AWS, GCP and Learn files: AWS has a blank line after `User-agent: *`, which stdlib `robotparser` drops as a whole group. Test: `test_real_robots_files_are_obeyed` (Task 2).
 5. **Freshness from the parsed TOC hash, not lastmod or bytes.** Rewriting every lastmod marks nothing stale, a first load is not a change, and only a changed node list re-fetches the evidence under the guide. Test: `test_bulk_lastmod_rewrite_does_not_mark_stale` (Task 12).
@@ -102,16 +103,16 @@ Search runs in two steps: it picks the guide from L0 by name tokens (seed names,
 
 **Files:**
 - Create: `src/sitemapper/__init__.py`, `src/sitemapper/models.py`, `src/sitemapper/urls.py`, `tests/sitemapper/__init__.py`
-- Modify: `pyproject.toml` (packages, script, `render` extra, mypy override, coverage source), `uv.lock` (regenerated), `.github/workflows/ci.yml` (`--cov=csa --cov=sitemapper`, so sitemapper is under the 80% gate)
+- Modify: `pyproject.toml` (packages, `render` extra, mypy override, coverage source), `uv.lock` (regenerated), `.github/workflows/ci.yml` (`--cov=csa --cov=sitemapper`, so sitemapper is under the 80% gate)
 - Test: `tests/sitemapper/test_urls.py`
 
 **Interfaces:**
 - Produces, in `models.py` (frozen pydantic models unless noted):
-  - `Scope(root: str, mode: Literal["root_path","domain","subdomains"]="root_path", include: tuple[str,...]=(), exclude: tuple[str,...]=(), locale: str | None = None)`. A validator forces a trailing slash on `root`. `Scope.fingerprint` is a sha1 of root, mode, include, exclude and locale.
+  - `Scope(root: str, mode: Literal["root_path","domain","subdomains"]="root_path", include: tuple[str,...]=(), exclude: tuple[str,...]=(), locale: str | None = None)`. A validator forces a trailing slash on `root`.
   - `MapConfig`, with the fields in Global Constraints.
-  - `Guide(site: str, root: str, name: str, tokens: str, seeded: bool = False, areas: tuple[str,...] = (), index_lastmod: str | None = None)`.
+  - `Guide(site: str, root: str, name: str, tokens: str, seeded: bool = False, areas: tuple[str,...] = (), index_lastmod: str | None = None, sitemaps: tuple[str,...] = ())`. `sitemaps` is set for generic guides only (D5): the child sitemap URLs that are this guide's L1.
   - `Node(url: str | None, key: str, title: str, breadcrumbs: tuple[str,...] = (), parent_key: str | None = None, depth: int = 0, ord: int = 0, lastmod: datetime | None = None, source: Literal["toc","sitemap","crawl","render"] = "toc")`.
-  - `SitemapEntry(loc: str, lastmod: datetime | None)` and `ChildState(lastmod_raw: str | None, fetched_at: datetime)`. They live here so that Tasks 3 and 4 do not depend on each other.
+  - `SitemapEntry(loc: str, lastmod: datetime | None)`.
   - `GuideHit(root: str, name: str, score: float)`, `NodeHit(title, breadcrumbs, url, lastmod, key, has_children)`, `GuideState(toc_url, toc_kind, toc_hash, toc_etag, toc_last_modified, toc_changed_at, toc_checked_at, l2_at, index_lastmod, complete: bool, node_count: int)`.
   - `approx_tokens(text: str) -> int`: `ceil(len(text) / 3)`.
   - `class Renderer(Protocol)`: `async def html(self, url: str) -> str | None`. It lives here so that `crawl.py` (Task 8) can type against it before `render.py` exists.
@@ -149,7 +150,7 @@ Search runs in two steps: it picks the guide from L0 by name tokens (seed names,
 - `robots.py`:
   - `Robots.parse(text: str, user_agent: str) -> Robots`. It drops blank lines and comments before grouping.
   - `Robots.allowed(path: str) -> bool`. Longest match wins, and `Allow` wins ties; `*` and `$` are supported.
-  - `Robots.crawl_delay: float | None` and `Robots.sitemaps: tuple[str, ...]`.
+  - `Robots.crawl_delay: float | None` and `Robots.sitemaps: tuple[str, ...]`. `Sitemap:` lines are global: they are collected from anywhere in the file, inside or outside any user-agent group.
 - `fetcher.py`:
   - `Fetched(url, final_url, status, content_type, body: bytes, etag, last_modified, not_modified: bool)`.
   - `class Fetcher`:
@@ -159,7 +160,8 @@ Search runs in two steps: it picks the guide from L0 by name tokens (seed names,
       - 401, 403, 404 and other 4xx except 429: allow all (RFC 9309 §2.3.1.3 treats 4xx as "unavailable", which means allow all; the review's 401/403-deny suggestion is not applied for that reason);
       - 429, 5xx or timeout: back off once by `Retry-After` (capped 60 s), then disallow all for this run, with a warning.
     - `async def get(self, url, *, kind: Literal["page","toc","sitemap"]="page", etag=None, last_modified=None) -> Fetched | None`. It sends `follow_redirects=False` and follows up to 5 hops itself, checking `allowed()` on each hop. `kind` picks the timeout (`httpx.Timeout(read, connect=10)`) and retries: `page` and `toc` use the page values, `sitemap` the sitemap values (Global Constraints). Only `httpx.HTTPError`, 429 and 5xx are retried; any other exception escapes at once.
-    - `config: MapConfig`, a documented public attribute (Task 3's `discover` takes its TTL as an argument and does not read it).
+    - `config: MapConfig`, a documented public attribute.
+    - `requests: int`, a public counter of network sends by `get` and `head` (each retry and redirect hop counts; robots.txt fetches do not). `build` reads it for `BuildReport.requests`, and the live tests read it for their request counts.
     - `async def head(self, url) -> Fetched | None`: same robots check, interval, redirect handling and `page` timeout and retries as `get`, with method HEAD.
     - `def stream_sitemap(self, url) -> AsyncIterator[bytes]`. It streams with `kind="sitemap"` and aborts past `max_sitemap_bytes`.
     - `def crawl_delay(self, host) -> float | None` (from the cached robots).
@@ -169,7 +171,9 @@ Search runs in two steps: it picks the guide from L0 by name tokens (seed names,
   - `test_real_robots_files_are_obeyed`:
     - AWS: `crawl_delay == 5.0` and `/AmazonRDS/2012-04-23/APIReference/x.html` is disallowed;
     - GCP: `/java/docs/reference/x` is disallowed, while its `Allow` carve-out is allowed;
-    - Learn: `/en-us/answers/search?q=x` is disallowed.
+    - Learn: `/en-us/answers/search?q=x` is disallowed;
+    - AWS and GCP: `robots.sitemaps` is non-empty and holds the live index URL (`https://docs.aws.amazon.com/sitemap_index.xml`; GCP's line follows a `User-agent: Google-DevRel` group).
+  - `test_requests_counter_excludes_robots`: after the robots fetch, one `get` answered 200 and one answered 503 then 200 give `fetcher.requests == 3`.
   - `test_concurrent_requests_respect_interval`: four `gather`ed gets on one host give recorded send times at least `0.5` s apart (fake clock).
   - `test_robots_fetch_reserves_no_slot`: with Crawl-delay 5, the first `get` after the robots fetch is sent at fake time 0.
   - `test_robots_4xx_allows_all_and_429_disallows_for_run`: 403 → a later `get` is sent; 429 then 429 → a sleep of the `Retry-After` value is recorded and `get` returns `None` without sending.
@@ -186,11 +190,11 @@ Search runs in two steps: it picks the guide from L0 by name tokens (seed names,
 - [ ] **Step 4:** Tests and gate PASS.
 - [ ] **Step 5:** Commit `feat(sitemapper): wildcard robots and polite fetcher`.
 
-### Task 3: Sitemap streaming and discovery
+### Task 3: Sitemap streaming and child selection
 
 **Files:**
 - Create: `src/sitemapper/sitemaps.py`
-- Test: `tests/sitemapper/test_sitemaps.py`; fixtures: an AWS-style index (no lastmod, `ja_jp/` and `site_map/` children), Learn-style children names, a GCP-style datetime lastmod child, a gzip child, an HTML 200 response and broken XML.
+- Test: `tests/sitemapper/test_sitemaps.py`; fixtures: an AWS-style index (no lastmod, `ja_jp/` and `site_map/` children), a trimmed Learn index (BOM kept, Learn-style children names), a GCP-style datetime lastmod child, a gzip child, an HTML 200 response and broken XML.
 
 **Interfaces:**
 - `async def read_sitemap(url, fetcher) -> tuple[Literal["index","urlset","bad"], list[SitemapEntry]]`. It parses incrementally with `XMLPullParser` fed from `stream_sitemap`, matches `{*}loc` and `{*}lastmod`, clears each `url`/`sitemap` element and ignores `xhtml:link`. A body starting `\x1f\x8b` is gunzipped (only `.xml.gz` bodies; httpx already decodes `Content-Encoding`).
@@ -203,30 +207,22 @@ Search runs in two steps: it picks the guide from L0 by name tokens (seed names,
   - `sitemap_N_of_M.xml` is kept;
   - any other child is kept when its directory and the root path are prefix-related;
   - the child URL also passes `in_scope`'s locale and exclude rules.
-- `@dataclass DiscoverStats`: `fetched: int = 0`, `skipped: int = 0`, `failed: list[str] = field(default_factory=list)`, `bad` and `capped` the same.
-- `async def discover(scope, fetcher, *, known: Mapping[str, ChildState], stats: DiscoverStats, ttl: timedelta, max_sitemaps: int = 20_000, max_pages: int = 500_000, now: datetime) -> AsyncIterator[tuple[str, str | None, list[SitemapEntry]]]`:
-  - `known` is `store.known_children(scope.fingerprint)`, keyed by child URL; callers pass `ttl=timedelta(days=config.l2_ttl_days)` and `max_pages=config.max_pages`;
-  - `max_pages` counts in-scope entries after scope and filters; reaching it truncates the current child's entries, stops discovery and appends `"max_pages"` to `stats.capped`;
-  - nested indexes are followed to depth 3, and a root `<urlset>` counts as one child;
-  - it yields `(child_url, lastmod_raw, in_scope_entries)`. Used only by `--all` and the crawl path.
-- Skip rule: a child is skipped when `lastmod_raw is not None and lastmod_raw == known[child].lastmod_raw`, or when `lastmod_raw is None and now - known[child].fetched_at < ttl`.
+  - `list_children` applies it; nested indexes are followed to depth 3 (one request per nested index).
+- There is no whole-index discovery pass: L1 and L2 are per guide (Tasks 6 and 7), and `--all` (Task 10) goes guide by guide, so per-child skip state lives on the guide row (`index_lastmod`, `l2_at`).
 
 - [ ] **Step 1: Write the failing tests.**
-  - `test_out_of_scope_and_locale_children_are_not_fetched`: with root `/lambda/latest/dg/`, only the lambda child is requested; `ja_jp/lambda/...` is never requested.
-  - `test_learn_children_selected_by_docset_and_locale`: from `azure_en-us_1.xml`, `azure_de-de_1.xml` and `azure-sphere_en-us_1.xml`, only the first is requested for root `/en-us/azure/` with locale `en-us`.
+  - `test_out_of_scope_and_locale_children_are_dropped`: with root `/lambda/latest/dg/`, `list_children` returns only the lambda child; `ja_jp/lambda/...` is dropped.
+  - `test_learn_children_selected_by_docset_and_locale`: from `azure_en-us_1.xml`, `azure_de-de_1.xml` and `azure-sphere_en-us_1.xml`, only the first is kept for root `/en-us/azure/` with locale `en-us`.
   - `test_generic_opaque_children_without_scope_locale`: root `https://example.com/docs/` with `locale=None`: `docs_en-us_1.xml` and `docs_fr-fr_1.xml` are both kept, `blog_en-us_1.xml` is not.
   - `test_generic_opaque_children_root_without_locale_segment`: root `https://example.com/docs/` with `locale="en-us"`: `docs_en-us_1.xml` is kept; `docs_fr-fr_1.xml` and `api_en-us_1.xml` are not.
   - `test_list_children_fetches_index_only`: on a 3-child index, 1 non-robots request, and the result carries each child's `lastmod_raw`.
-  - `test_bad_sitemaps_are_reported_and_gzip_is_read`: HTML and broken XML land in `stats.bad`, and the run continues.
-  - `test_no_lastmod_child_refetched_after_ttl`: inside 7 days it is skipped; at 8 days it is fetched.
-  - `test_same_child_different_scope_is_not_skipped`.
+  - `test_bad_sitemaps_are_reported_and_gzip_is_read`: HTML and broken XML give kind `"bad"` without raising; a gzip child is read.
+  - `test_bom_prefixed_index_parses`: the Learn index fixture keeps the live file's leading UTF-8 BOM, and `read_sitemap` returns kind `"index"` with every child.
   - `test_streaming_parse_handles_xhtml_alternates`: a synthetic 20,000-url child with 10 `xhtml:link` alternates per url yields 20,000 entries; `ElementTree.fromstring` is not called (monkeypatched to raise).
-  - `test_max_sitemaps_cap_is_reported`: `"max_sitemaps"` is in `stats.capped`.
-  - `test_max_pages_cap_is_reported`: two in-scope children of 3 entries each with `max_pages=4` yield 4 entries in total, and `"max_pages"` is in `stats.capped`.
 - [ ] **Step 2:** Run the tests: FAIL.
 - [ ] **Step 3:** Implement.
 - [ ] **Step 4:** Tests and gate PASS.
-- [ ] **Step 5:** Commit `feat(sitemapper): streaming sitemap discovery with child selection`.
+- [ ] **Step 5:** Commit `feat(sitemapper): streaming sitemap reading with child selection`.
 
 ### Task 4: Store
 
@@ -235,26 +231,25 @@ Search runs in two steps: it picks the guide from L0 by name tokens (seed names,
 - Test: `tests/sitemapper/test_store.py`
 
 **Interfaces:**
-- `class MapStore`, built with `__init__(self, path: Path)`, one connection opened with `check_same_thread=False`, guarded by a `threading.Lock`, WAL, `busy_timeout=5000` and `auto_vacuum=INCREMENTAL` (set before the first `CREATE TABLE`, since it cannot be turned on later without a full `VACUUM`). Tables:
+- `class MapStore`, built with `__init__(self, path: Path)`, one connection opened with `check_same_thread=False`, guarded by a `threading.Lock`, WAL with `journal_size_limit=8388608` and `wal_autocheckpoint=1000`, `busy_timeout=5000` and `auto_vacuum=INCREMENTAL` (set before the first `CREATE TABLE`, since it cannot be turned on later without a full `VACUUM`). Tables:
   - `sites(site PK, directory_url, directory_hash, directory_at)`;
-  - `guides(id PK, site, root UNIQUE, name, tokens, seeded, areas, index_lastmod, toc_url, toc_kind, toc_hash, toc_etag, toc_last_modified, toc_changed_at, toc_checked_at, l2_at, last_used_at, complete)`. `root` is stored as given, with its trailing slash (D13);
+  - `guides(id PK, site, root UNIQUE, name, tokens, seeded, areas, index_lastmod, sitemaps, toc_url, toc_kind, toc_hash, toc_etag, toc_last_modified, toc_changed_at, toc_checked_at, l2_at, last_used_at, complete)`. `root` is stored as given, with its trailing slash (D13);
   - `guides_fts(name, tokens)`; `tokens` already holds the seed aliases and area words (Task 6);
-  - `nodes(rowid PK, guide_id, key, url, title, breadcrumbs, parent_key, depth, ord, lastmod, source, sitemap_url, etag, last_modified)`, with UNIQUE `(guide_id, key)` (headings use the synthetic key). `sitemap_url` is the child sitemap that listed a `source="sitemap"` row, NULL otherwise;
+  - `nodes(rowid PK, guide_id, key, url, title, breadcrumbs, parent_key, depth, ord, lastmod, source, etag, last_modified)`, with UNIQUE `(guide_id, key)` (headings use the synthetic key);
   - `nodes_fts(title, breadcrumbs, url_tokens)`: a standalone FTS table whose rowid is `nodes.rowid`, with columns in exactly that order; heading rows are not indexed;
   - `robots(host PK, text, fetched_at)`;
-  - `children(child_url, fingerprint, lastmod_raw, fetched_at, PK(child_url, fingerprint))`;
   - `aliases(alias PK, key)` (crawl only);
   - `links(src, dst)` (crawl only).
 - Directory and guide methods:
-  - `replace_directory(site, guides: Iterable[Guide], directory_url, directory_hash, now) -> None`. Seeded guides survive. A guide whose stored non-null `index_lastmod` differs from the new one gets `complete=0`.
+  - `replace_directory(site, guides: Iterable[Guide], directory_url, directory_hash, now) -> None`. It upserts by root and persists every `Guide` field, `sitemaps` included. Seeded guides survive. A stored `seeded=1` row keeps its `name`, `tokens`, `areas` and `seeded` when an unseeded guide with the same root arrives (D5); only `index_lastmod` and `sitemaps` are taken from it. A guide whose stored non-null `index_lastmod` differs from the new one gets `complete=0`.
   - `guide_by_root(root) -> Guide | None`, `guide_state(root) -> GuideState | None`, `iter_guides(site: str | None = None) -> Iterator[Guide]`.
   - `replace_guide_tree(root, nodes: Sequence[Node], *, toc_hash, toc_url, etag, last_modified, now) -> bool`:
-    - when the stored hash equals `toc_hash` and `complete=1`, it writes only `toc_checked_at`, `toc_etag` and `toc_last_modified` and returns False;
+    - when the stored hash equals `toc_hash` and `complete=1`, it writes only `toc_checked_at`, `toc_etag`, `toc_last_modified` and `toc_url` (a devsite leaf may have moved while the tree stayed the same) and returns False;
     - otherwise, in one transaction, it deletes the guide's `source="toc"` nodes and their FTS rows, then inserts the new ones with replace-on-conflict on `(guide_id, key)`: a toc row replaces a `sitemap` or `crawl` row with the same key (its FTS row too), keeping that row's `lastmod`. It sets `complete=1`, `toc_checked_at=now` and `toc_url`, and returns True;
     - `toc_changed_at=now` and `l2_at=NULL` are set only when the stored `toc_hash` was non-null and differs (D8). L2 `source="sitemap"` nodes survive a TOC change; `l2_at=NULL` makes the next page check re-merge lastmods.
   - `set_checked(root, now, *, etag, last_modified) -> None` (a 304 recheck).
   - `set_toc_kind(root, kind: Literal["json","devsite","sitemap","none"]) -> None`.
-  - `merge_l2(root, entries: Sequence[SitemapEntry], now) -> int`. It sets lastmod on matching nodes, adds missing pages as `source="sitemap"` children of the guide root with path breadcrumbs, deletes earlier `source="sitemap"` nodes that the sitemap no longer lists, and sets `l2_at=now`.
+  - `merge_l2(root, nodes: Sequence[Node], now) -> int`. The caller builds the `source="sitemap"` nodes (titles, breadcrumbs, parents) with Task 6's `nodes_from_entries`, so the store derives nothing and imports nothing from `sites.py`. In one transaction it sets `lastmod` on existing nodes with the same key (keeping their title and source), inserts the others as given, deletes earlier `source="sitemap"` nodes (and their FTS rows) that `nodes` no longer lists, and sets `l2_at=now`. It returns the number of inserted nodes.
   - `touch(root, now)`.
 - Read methods:
   - `route(query, *, site, limit=3) -> list[GuideHit]`. Like `search`, it ORs the quoted terms, each as a prefix query (`"secrets"*` matches the token `secretsmanager`, `"api"*` matches `apigateway`). It orders by `bm25(guides_fts) - 2.0 * seeded` ascending (SQLite's bm25 is lower for better matches, so seeded guides move up), skips guides with `toc_kind="none"`, and returns `GuideHit.score = -(bm25 - 2.0 * seeded)` (higher is better). No match gives `[]`.
@@ -264,33 +259,33 @@ Search runs in two steps: it picks the guide from L0 by name tokens (seed names,
   - `find(key: str) -> tuple[str, NodeHit] | None` (guide root and hit; checks `aliases` too).
   - `guide_for(url) -> Guide | None`: the longest root with `key == root.rstrip("/") or key.startswith(root)`, where `key = canonical_key(url)` (D13).
   - `iter_nodes(root) -> Iterator[Node]`.
-- Discovery and crawl methods:
+- Robots and crawl methods:
   - `robots_get(host)` / `robots_put(host, text, fetched_at)` (the `RobotsCache` protocol).
-  - `known_children(fingerprint) -> dict[str, ChildState]`.
-  - `put_child_with_rows(child_url, fingerprint, lastmod_raw, now, *, root, entries: Sequence[SitemapEntry]) -> None`. In one transaction it writes the child's state, upserts its rows as `source="sitemap"` with `sitemap_url=child_url` (an existing toc row keeps its title and only gains `lastmod`), and deletes that child's `source="sitemap"` rows, with their FTS rows, that `entries` no longer lists.
   - `upsert_crawl_node(root, node: Node, *, etag, last_modified) -> None` (never overwrites a `source="toc"` title), `node_validators(key) -> tuple[str | None, str | None]`.
   - `put_alias(alias, key)`, `put_links(src, dsts: Sequence[str])` (replaces `src`'s rows), `links_of(src) -> list[str]`.
 - Housekeeping:
-  - `evict(max_bytes: int, *, keep: Sequence[str] = ()) -> list[str]`. While `(page_count - freelist_count) * page_size > max_bytes`, it deletes the least recently used guide tree that still has nodes, clears that guide's `toc_etag`, `toc_last_modified`, `toc_checked_at` and `l2_at`, sets `complete=0` (keeping `toc_hash` and `toc_changed_at`, so freshness survives), then runs `INSERT INTO nodes_fts(nodes_fts) VALUES('optimize')` (FTS5 deletes only add tombstones until segments merge) and `PRAGMA incremental_vacuum` before measuring again. It never deletes `guides` or `sites` rows and never evicts a root in `keep`. DocsMap calls `touch(root)` and then `evict(cap, keep=(root,))` after each load, so a guide just loaded is never the victim.
+  - `evict(max_bytes: int, *, keep: Sequence[str] = ()) -> list[str]`. While `(page_count - freelist_count) * page_size > max_bytes`, it deletes the least recently used guide tree that still has nodes, clears that guide's `toc_etag`, `toc_last_modified`, `toc_checked_at` and `l2_at`, sets `complete=0` (keeping `toc_hash` and `toc_changed_at`, so freshness survives), then runs `INSERT INTO nodes_fts(nodes_fts) VALUES('optimize')` (FTS5 deletes only add tombstones until segments merge) and `PRAGMA incremental_vacuum` before measuring again. After the last eviction it runs `PRAGMA wal_checkpoint(TRUNCATE)`. The cap covers the main file only; the `-wal` file is bounded by `journal_size_limit`. It never deletes `guides` or `sites` rows and never evicts a root in `keep`. DocsMap calls `touch(root)` and then `evict(cap, keep=(root,))` after each load, so a guide just loaded is never the victim.
   - `stats() -> dict[str, int]`, `close() -> None`.
 
 - [ ] **Step 1: Write the failing tests.**
   - `test_replace_guide_tree_is_atomic_and_dedups_fts`: replacing twice with the same nodes leaves 1 FTS row per url node; a changed tree drops the removed node from `search`.
-  - `test_unchanged_hash_writes_nothing`: with `complete=1`, the node rows and `toc_changed_at` stay the same and only `toc_checked_at` moves.
+  - `test_unchanged_hash_writes_nothing`: with `complete=1`, the node rows and `toc_changed_at` stay the same and only `toc_checked_at` moves; a call with the same nodes and a new `toc_url` returns False and `guide_state(root).toc_url` is the new URL.
   - `test_first_load_leaves_toc_changed_at_null_and_change_sets_it`: first load → `toc_changed_at is None`; a second load with a different hash → `toc_changed_at == now`.
   - `test_toc_change_keeps_l2_pages_and_resets_l2_at`: after `merge_l2` adds pages P and Q, a TOC change whose new tree includes Q (not P) succeeds without a UNIQUE error; `find(key(P))` still hits as `source="sitemap"`; Q has exactly one row, now `source="toc"` with the TOC title, and one FTS row; `guide_state(root).l2_at is None`.
   - `test_crawl_title_never_overwrites_toc_title`: a toc node "Configure memory" then `upsert_crawl_node` for the same key with title "Memory | AWS": the title stays "Configure memory", the etag is stored, and `search("memory")` returns 1 hit (one FTS row).
-  - `test_removed_sitemap_url_is_deleted_on_rebuild`: `put_child_with_rows` for child C with pages A and B, then again with only A: B is gone from `find` and from `search`; rows of another child D are untouched.
+  - `test_removed_sitemap_url_is_deleted_on_l2_remerge`: `merge_l2` with sitemap nodes A and B, then again with only A: B is gone from `find` and from `search`; the guide's toc rows and another guide's rows are untouched.
+  - `test_directory_refresh_keeps_seed_tokens`: a seeded guide `secretsmanager/latest/userguide/` with aliases, then `replace_directory` with an unseeded guide of the same root named "Secretsmanager": `name`, `tokens`, `areas` and `seeded` are the seed's, `index_lastmod` is the directory's, and `route("rotation")` still finds it.
+  - `test_generic_guide_sitemaps_roundtrip`: a `Guide` with two `sitemaps` and a joined `index_lastmod` reads back equal through `guide_by_root`.
   - `test_heading_nodes_are_parents_not_hits`: a heading `{root}#h0` with two children: `children_of(root, "{root}#h0")` gives both; `search` never returns the heading.
   - `test_l2_merge_keeps_toc_titles_and_removes_retired_sitemap_pages`.
   - `test_search_ranks_title_over_url_and_ors_terms`: `"configure lambda memory size limit"` returns hits, and the title match ranks first.
   - `test_route_prefers_seeded_guide_and_skips_toc_none`: `"lambda"` routes to `lambda/latest/dg/` (seeded) over `lambda/latest/api/`, and its score is higher; a `toc_kind="none"` guide `storage/` is never routed, its sub-guide `storage/blobs/` is.
-  - `test_route_ors_prefix_terms_and_uses_aliases`: guides with tokens from Task 6 (`secretsmanager` with name "AWS Secrets Manager", `AWSEC2` with alias `ec2 compute instance`): `"rotate secrets manager secret"` routes to `secretsmanager/latest/userguide/` first; `"api throttling"` matches a non-seeded guide with token `apigateway` by prefix; `"ec2 instance"` routes to `AWSEC2/latest/UserGuide/`; `"zzz qqq"` gives `[]`.
+  - `test_route_ors_prefix_terms_and_uses_aliases`: guides with literal token strings (no Task 6 import; `secretsmanager` with tokens `"aws secrets manager secrets rotation secretsmanager userguide"`, `AWSEC2` with tokens `"amazon ec2 ec2 compute instance aws ec2 user guide"`, a non-seeded guide with tokens `"apigateway api"`): `"rotate secrets manager secret"` routes to `secretsmanager/latest/userguide/` first; `"api throttling"` matches a non-seeded guide with token `apigateway` by prefix; `"ec2 instance"` routes to `AWSEC2/latest/UserGuide/`; `"zzz qqq"` gives `[]`.
   - `test_search_site_covers_loaded_guides_only`: two loaded guides and one with `complete=0`: hits come only from the loaded two, seeded first on a tie.
   - `test_children_of_pages`: a node with 40 children gives 15 then, with `offset=15`, the next 15, in `ord` order, with total 40.
   - `test_eviction_keeps_directory_and_drops_lru_guide`: three guides of about 2,000 nodes each, used at t1 < t2 < t3, cap set to fit two trees: only the t1 guide loses its nodes and gets `complete=0`; the t3 guide keeps every node; every `guides` row stays; `evict(cap, keep=(t1_root,))` evicts t2 instead.
   - `test_index_lastmod_change_marks_guide_incomplete`.
-  - `test_robots_cache_roundtrip`, `test_child_state_written_with_rows` (a failure inside `put_child_with_rows` leaves neither the state nor the rows), `test_crawl_writes_roundtrip` (`upsert_crawl_node`, `put_alias` → `find`, `put_links` → `links_of`, `node_validators`), `test_iter_guides_and_nodes`.
+  - `test_robots_cache_roundtrip`, `test_l2_merge_is_atomic` (a failure inside `merge_l2` leaves neither the rows nor `l2_at`), `test_crawl_writes_roundtrip` (`upsert_crawl_node`, `put_alias` → `find`, `put_links` → `links_of`, `node_validators`), `test_iter_guides_and_nodes`.
   - `test_store_usable_from_worker_thread`: `await asyncio.to_thread(store.search, ...)` works.
 - [ ] **Step 2:** Run the tests: FAIL.
 - [ ] **Step 3:** Implement. `url_tokens` is the URL path; the unicode61 tokenizer splits it on `/._-`. `guides_fts` is created with `prefix='2 3'` so prefix routing stays fast.
@@ -350,8 +345,9 @@ Search runs in two steps: it picks the guide from L0 by name tokens (seed names,
   - hrefs must be in scope and under the product prefix (the root's first path segment, e.g. `/monitoring/`), with `#…` stripped; the root itself and every lower-tab-bar href (`…/apis`, `…/samples`, `…/resources`, `…/quotas`) are dropped;
   - `l2_url` is `None`.
 - `GenericAdapter` (any other host, `toc_kind="sitemap"`):
-  - `directory` calls `list_children` (one request); guide = `dirname(child)`, or the scope root when the child names are opaque; `Guide.index_lastmod` is the child's `lastmod_raw`;
-  - `toc_url` is the guide's child sitemap URL (L1 = the L2 fetch, read with `read_sitemap`); `nodes_from_entries(guide, entries, scope) -> list[Node]` builds the tree with `path_hierarchy`; every node has `source="toc"` (the sitemap is this guide's TOC, so `replace_guide_tree` retires pages the sitemap drops), and each node's title is its de-slugged, title-cased last path segment (crawl, when on, replaces it with the page title);
+  - `directory` calls `list_children` (one request) and groups children by root (D5): root = `dirname(child)`, or the scope root when the child names are opaque; `Guide.sitemaps` holds the group's child URLs in index order and `Guide.index_lastmod` their `lastmod_raw` values joined with `|`;
+  - `toc_url(guide)` is `guide.sitemaps[0]`; `ensure_guide` reads every URL in `guide.sitemaps` with `read_sitemap` (L1 = the L2 fetch);
+  - `nodes_from_entries(guide, entries, scope, *, source: Literal["toc","sitemap"] = "toc") -> list[Node]` builds the tree with `path_hierarchy`; each node's title is its de-slugged, title-cased last path segment (crawl, when on, replaces it with the page title). Generic L1 uses `source="toc"` (the sitemap is this guide's TOC, so `replace_guide_tree` retires pages the sitemap drops); AWS L2 (Task 7) uses `source="sitemap"` and passes the result to `store.merge_l2`;
   - `l2_url` is `None`.
 - `path_hierarchy(urls, root) -> dict[str, tuple[str, ...]]`. It de-slugs and title-cases segments, and drops `{latest, docs, dg, ug, userguide, developerguide, devguide, en-us}` and the file name.
 - `adapter_for(host) -> SiteAdapter`.
@@ -367,6 +363,8 @@ Search runs in two steps: it picks the guide from L0 by name tokens (seed names,
   - `test_devsite_toc_followup_picks_guides_tab`: on the run root fixture it returns `https://docs.cloud.google.com/run/docs/overview/what-is-cloud-run` (the lower bar's second link, an absolute href).
   - `test_devsite_root_with_full_nav_needs_no_followup`: fixture `gcp_agent_platform_root.html` (≥ 20 book-nav links under `/gemini-enterprise-agent-platform/`): `toc_followup` is `None` and `parse_toc` on the root gives ≥ 20 url nodes.
   - `test_devsite_root_without_tab_bar_falls_back_to_book_nav`: a synthetic root with no lower `devsite-tabs` bar and book-nav links `/x/docs` and `/x/docs/intro`: `toc_followup` returns `/x/docs/intro`; with neither, it returns `None`.
+  - `test_devsite_root_with_only_its_tab_link_parses_to_zero_nodes`: a `sql/docs`-style root whose book-nav holds only `/sql/docs` and no lower bar: `toc_followup` is `None` and `parse_toc` gives 0 url nodes (Task 7 then sets `toc_kind="none"`).
+  - `test_generic_directory_groups_children_sharing_a_root`: an index with `https://example.test/sitemap-0.xml` and `sitemap-1.xml` (lastmods `a`, `b`) gives one guide with root `https://example.test/`, `sitemaps` both URLs and `index_lastmod == "a|b"`.
   - `test_devsite_leaf_nav_has_at_least_50_nodes`: the leaf fixture gives ≥ 50 url nodes under `/run/`, and none of `/run/docs`, `/run/docs/apis`, `/run/docs/samples`, `/run/docs/resources`.
   - `test_devsite_tree_keeps_sibling_prefixes`: fixture `gcp_monitoring_leaf.html` (from `/monitoring/docs/monitoring-overview`) keeps `/monitoring/alerts/…` and `/monitoring/agent/…` nodes, ≥ 150 url nodes in total.
   - `test_devsite_nav_headings_become_breadcrumbs`, `test_devsite_nav_ignores_product_switcher`: `/`, `/docs`, `//console.cloud.google.com/` and `/bigquery/docs` (another product) are absent.
@@ -387,23 +385,24 @@ Search runs in two steps: it picks the guide from L0 by name tokens (seed names,
 
 **Interfaces:**
 - `class DocsMap`, built with `__init__(self, store: MapStore, config: MapConfig, *, client: httpx.AsyncClient, fetcher: Fetcher | None = None, clock: Callable[[], datetime] = utcnow, seeds: Mapping[str, Sequence[Guide]] | None = None, scopes: Mapping[str, Scope] | None = None)`, where `scopes` is keyed by site; a site with no entry uses `Scope(root=f"https://{site}/", mode="domain")`. With `fetcher=None` it builds one `Fetcher(config, client, robots_cache=store)`; tests pass a fake-clock `Fetcher`. The caller owns and closes `client` and `store`.
-  - `async def ensure_directory(self, site) -> bool` (L0). It builds once, then re-reads after `directory_ttl_hours`, under the budget.
-  - `async def ensure_guide(self, root, *, budget_s: float | None = None, wait: bool = False) -> Literal["ready","loading","none"]` (L1):
+  - `async def ensure_directory(self, site) -> bool` (L0). It builds once, then re-reads after `directory_ttl_hours`, under the budget. It merges `seeds[site]` into the parsed guides before `replace_directory` (seed wins on a root collision, D5), and writes the seeds alone when the directory fetch fails or overruns.
+  - `async def ensure_guide(self, root, *, budget_s: float | None = None, wait: bool = False) -> Literal["ready","loading","none","failed"]` (L1):
     - which URL: when `GuideState.toc_url` is set (any earlier load, including an evicted guide), it is fetched directly and `toc_followup` is skipped (1 request). Only when no `toc_url` is stored does it fetch `adapter.toc_url(guide)` and then `toc_followup` if any (≤ 2 requests);
-    - a 404 on a stored devsite `toc_url` clears it and reruns root plus followup once (2 more requests); a 404 on the adapter's own TOC URL sets `toc_kind="none"` and returns `"none"`;
+    - a 404 on a stored devsite `toc_url` reruns root plus followup once (2 more requests), and the new leaf is written by `replace_guide_tree` (which stores `toc_url` even when the hash is unchanged, Task 4); a 404 on the adapter's own TOC URL, or a parse with 0 url nodes, sets `toc_kind="none"` and returns `"none"`;
+    - a transient failure (`Fetcher.get` returns `None` after retries, or the body does not parse) returns `"failed"`: it leaves `complete`, `toc_kind` and `toc_url` unchanged, so the next touch tries again. `build` lists failed roots in `BuildReport.failed`;
     - first touch is `guide_state` missing or `complete=0` (never loaded, evicted, or generic index lastmod changed): fetch as above, parse, `replace_guide_tree`;
-    - `toc_kind="sitemap"` (generic): read `toc_url` with `read_sitemap`, build with `nodes_from_entries`; guides with `index_lastmod` are never TTL-rechecked (D9);
+    - `toc_kind="sitemap"` (generic): read every URL in `guide.sitemaps` with `read_sitemap`, build with `nodes_from_entries`; guides with `index_lastmod` are never TTL-rechecked (D9);
     - other later touches recheck when `toc_checked_at` is older than `toc_ttl_hours`: conditional GET on the stored `toc_url` (304 → `set_checked`), else parse and `replace_guide_tree` (the parsed hash decides);
     - after each write it calls `store.touch(root)` and then `evict()`;
     - it runs in a shielded background task kept in `self._loads[root]` and waits at most `budget_s` (default `config.load_budget_s`), then returns `"loading"`; `wait=True` awaits completion (eval and CLI only).
-  - `async def ensure_pages(self, root) -> bool` (L2). It fetches `l2_url` when `l2_at` is NULL or older than `l2_ttl_days`; adapters without L2 return True.
+  - `async def ensure_pages(self, root) -> bool` (L2). With an `l2_url` (AWS) it fetches it when `l2_at` is NULL or older than `l2_ttl_days`, builds `source="sitemap"` nodes with `nodes_from_entries` and calls `store.merge_l2`. Without one (Learn, GCP, generic: L2 is L1, D7) it calls `ensure_guide(root)` under the budget. It returns True when the guide's page data is loaded.
   - `async def browse(self, site, query, *, guide: str | None = None, node: str | None = None, limit: int = 15, offset: int = 0) -> BrowseResult`:
-    - search mode routes with `store.route` (top guide, plus the second guide when the first gives fewer than 5 hits; on a host with `crawl_delay >= 1` the second guide is only loaded in the background unless already ready), then calls `store.search`. `limit` caps the total: the second guide is searched with `limit - len(first_hits)`;
-    - when `route` gives `[]`, it calls `store.search_site(query, site=site, limit=limit)` over the loaded guides, grouped by guide, and fetches nothing; with no loaded guide it starts `prewarm`-style background loads of up to 2 seeded guides and returns `"unverified"`;
+    - search mode routes with `store.route` and loads the top guide under the budget, then calls `store.search`. When the top guide gives fewer than 5 hits, the second routed guide is searched too if it is already ready; if not, its load starts in the background and this call does not wait (D10: one cold guide per browse). `limit` caps the total: the second guide is searched with `limit - len(first_hits)`. `offset` is ignored in search mode;
+    - when `route` gives `[]`, it calls `store.search_site(query, site=site, limit=limit)` over the loaded guides, grouped by guide, and fetches nothing; with no loaded guide it starts background loads of the 2 seeded guides of the site tagged with the most areas (ties by seed order; the framework seed first) and returns `"unverified"`;
     - tree mode (`query == ""` and `guide` set) returns one page of `children_of(guide, node, limit=limit, offset=offset)`;
-    - `BrowseResult.more` is `total - offset - len(hits)` in tree mode and 0 in search mode (ranked hits; the agent narrows the query or walks the tree instead of paging).
+    - `BrowseResult.more` is `total - offset - len(hits)` in tree mode and always 0 in search mode (search never pages; the agent narrows the query or walks the tree).
   - `def nearest(self, url_or_claim: str, *, site: str) -> str | None`: store only (`route` + `search` on loaded guides), never fetches.
-  - `async def is_real(self, url) -> Literal["mapped","head_ok","missing","unknown"]`. The ladder: `guide_for` (L0) → `find` in L1, then L2 after `ensure_pages` → one `fetcher.head` (200 → `head_ok`, 404/410 → `missing`). An official host (any `scopes` site or adapter host) with no guide still gets the HEAD. Only a non-official host or a budget overrun gives `"unknown"`.
+  - `async def is_real(self, url) -> Literal["mapped","head_ok","missing","unknown"]`. The ladder: `store.find(canonical_key(url))` over every loaded node (keys are unique per URL, so a GCP node under `/monitoring/alerts/` outside its guide root `/monitoring/docs/` is found here) → `guide_for` (L0) picks the guide to load, then `find` after `ensure_guide` and again after `ensure_pages` → one `fetcher.head` (200 → `head_ok`, 404/410 → `missing`). An official host (any `scopes` site or adapter host) with no guide still gets the HEAD. Only a non-official host or a budget overrun gives `"unknown"`. A HEAD on a renamed Learn folder (e.g. `azure/ai-foundry/`) returns 200 without redirecting, while a GET redirects to the new folder; `head_ok` is accepted there, since the URL still serves a page.
   - `def guide_changed_at(self, url) -> datetime | None`, from the store only, with no fetch.
   - `async def prewarm(self, site, areas: Iterable[str]) -> None`. It loads up to `prewarm_max_guides` seeded guides whose `areas` intersect, sequentially, and never raises.
   - `def start_prewarm(self, site, areas: Iterable[str]) -> None`: wraps `prewarm` in a task kept in `self._tasks` (a set; done tasks remove themselves), so it is never garbage-collected mid-run.
@@ -418,9 +417,13 @@ Search runs in two steps: it picks the guide from L0 by name tokens (seed names,
   - `test_slow_guide_load_returns_unverified_within_budget`: the TOC handler awaits an `asyncio.Event`; with `load_budget_s=0.2`, `browse` returns `status="unverified"` in under 0.5 s of wall time. The test then sets the event and awaits `self._loads[root]`; the next `browse` is `"ok"`.
   - `test_toc_recheck_respects_ttl_and_304`: within 24 h there is no request; after it, one conditional GET; a 304 leaves `toc_changed_at` unchanged.
   - `test_evicted_guide_reloads_on_next_touch`: load, `store.evict` to a tiny cap, then `browse` inside the TTL: the nodes are back, at the cost of 1 TOC request, and `toc_changed_at` is still NULL.
-  - `test_gcp_recheck_uses_stored_leaf_and_recovers_from_404`: a GCP guide loaded with 2 requests (root + Guides tab); after the TTL, the recheck requests only the stored leaf URL (1 request, never the root); after eviction, the reload is also 1 request to the leaf; when the leaf then returns 404, the root and the new Guides-tab page are requested (2 more) and the new leaf is stored as `toc_url`.
+  - `test_gcp_recheck_uses_stored_leaf_and_recovers_from_404`: a GCP guide loaded with 2 requests (root + Guides tab); after the TTL, the recheck requests only the stored leaf URL (1 request, never the root); after eviction, the reload is also 1 request to the leaf; when the leaf then returns 404, the root and the new Guides-tab page are requested (2 more), and although the new leaf's book-nav parses to the identical tree, the new leaf is stored as `toc_url` and the next recheck requests it.
+  - `test_transient_failure_returns_failed_and_retries_next_touch`: a TOC answering 500 for every retry gives `"failed"`; `toc_kind` is still `"json"`, `complete` is still 0, and the next touch with a 200 gives `"ready"`.
+  - `test_zero_node_guide_becomes_none`: a devsite root that parses to 0 url nodes gives `"none"`, `toc_kind="none"`, and a later `browse` routes past it with 0 requests to it.
+  - `test_second_guide_cold_loads_in_background`: the top guide has 2 hits, the second guide is cold: the browse makes ≤ 2 guide requests (only the top guide's), returns the top guide's hits, and `self._loads` holds the second guide; once it completes, the same browse returns both groups with 0 requests.
+  - `test_directory_refresh_keeps_seeds`: `seeds` holding `secretsmanager/latest/userguide/` with aliases, a directory listing the same root, and a directory that returns 500: in both cases `route("secrets rotation")` gives the seed with its aliases.
   - `test_unrouted_query_searches_loaded_guides`: with two loaded guides whose names share no word with `"set up paging for on-call"`, `route` gives `[]` and `browse` still returns `"ok"` hits from a loaded guide that has a node titled "Paging on-call responders", with 0 requests.
-  - `test_browse_caps_total_hits_across_two_guides`: the top guide has 3 matching nodes and the second 20, all with short titles: `browse(..., limit=15)` returns 2 groups with 15 hits in total.
+  - `test_browse_caps_total_hits_across_two_guides`: both guides loaded, the top guide has 3 matching nodes and the second 20, all with short titles: `browse(..., limit=15)` returns 2 groups with 15 hits in total.
   - `test_tree_mode_pages_children`: a node with 40 short children: `browse(site, "", guide=root, node=key)` gives 15 hits and `more == 25`; `offset=15` gives the next 15 and `more == 10`; `offset=30` gives 10 and `more == 0`.
   - `test_aclose_cancels_background_loads_and_prewarm`: with a hanging TOC handler, a `"loading"` browse and a `start_prewarm` leave tasks; `aclose()` returns, every task is done, the store still answers `stats()`, and a second `aclose()` is a no-op.
   - `test_site_without_scope_uses_domain_scope`: `DocsMap(scopes=None)` browsing `example.test` keeps nodes anywhere on `https://example.test/` and drops other hosts.
@@ -428,7 +431,7 @@ Search runs in two steps: it picks the guide from L0 by name tokens (seed names,
   - `test_generic_guide_refetched_only_when_index_lastmod_changes`: after 48 h with the same index lastmod, a browse re-reads the index only; with a changed lastmod for that child, the child is fetched again; other guides are not.
   - `test_results_never_off_site_or_other_locale`: TOC fixtures with `github.com`, `/de-de/` and `/ja_jp/` hrefs never appear in any `browse` output.
   - `test_tree_mode_returns_one_level`: `browse(site, "", guide=root)` gives the top-level nodes only, with `has_children` set, including heading nodes; `node="{root}#h0"` gives that heading's children.
-  - `test_is_real_ladder`: a mapped URL gives `"mapped"` with 0 requests; a guide's landing page (`.../azure-functions`, root `.../azure-functions/`) resolves to that guide through `guide_for`; a URL missing from the TOC but in L2 gives `"mapped"`; a URL missing from both with HEAD 200 gives `"head_ok"`; HEAD 404 gives `"missing"`; an official-host URL with no guide gets one HEAD; a non-official host gives `"unknown"` with 0 requests.
+  - `test_is_real_ladder`: a mapped URL gives `"mapped"` with 0 requests; a guide's landing page (`.../azure-functions`, root `.../azure-functions/`) resolves to that guide through `guide_for`; a URL missing from the TOC but in L2 gives `"mapped"`; a URL missing from both with HEAD 200 gives `"head_ok"`; HEAD 404 gives `"missing"`; an official-host URL with no guide gets one HEAD; a non-official host gives `"unknown"` with 0 requests; with the monitoring guide (root `/monitoring/docs/`) loaded, `/monitoring/alerts/x` gives `"mapped"` with 0 requests; for an unloaded Learn guide, a URL in its TOC gives `"mapped"` after 1 TOC request and no HEAD.
   - `test_nearest_never_fetches`: on an empty store it returns `None` with 0 requests.
   - `test_search_p95_under_50ms`: a module-scoped fixture seeds 200 guides × 250 nodes in one `executemany` transaction; the test times only `browse` over 50 varied queries on loaded guides: p95 under 50 ms, or under 150 ms when `sys.gettrace()` or coverage is active.
   - `test_prewarm_never_raises_and_caps_guides`.
@@ -484,36 +487,43 @@ Search runs in two steps: it picks the guide from L0 by name tokens (seed names,
 
 **Files:**
 - Create: `src/sitemapper/cli.py`, `src/sitemapper/build.py`
+- Modify: `pyproject.toml` (`[project.scripts] sitemapper = "sitemapper.cli:main"`, added here so no earlier commit installs a broken entry point), `uv.lock` (regenerated)
 - Test: `tests/sitemapper/test_build.py`, `tests/sitemapper/test_sitemapper_cli.py`
 
 **Interfaces:**
-- `async def build(scope, store, config, *, client, fetcher: Fetcher | None = None, all_guides: bool = False, guides: Sequence[str] = ()) -> BuildReport`:
-  - it builds L0, then L1 through `DocsMap.ensure_guide(..., wait=True)` for `guides` (or every guide with `all_guides`; for a generic site with neither, every guide in the directory, since L1 there is its sitemap), then L2 only with `all_guides` (through `discover(..., ttl=timedelta(days=config.l2_ttl_days), max_pages=config.max_pages)` with `store.known_children` / `put_child_with_rows`), and crawl only with `config.crawl`. It opens its own `DocsMap` over `store` and `aclose`s it before returning; `stats.capped` feeds `BuildReport.capped`;
-  - with `render` true and `crawl` false it logs a warning and does nothing more;
-  - `RenderUnavailable` propagates.
-- `BuildReport(guides: int, nodes: int, requests: int, failed: list[str], bad: list[str], capped: list[str], crawl: CrawlStats | None)` and `complete = not (failed or capped)`.
-- `estimate(scope, store, config) -> tuple[int, float]`: request count × the per-host interval (Crawl-delay aware).
+- `async def build(scope, store, config, *, client, fetcher: Fetcher | None = None, all_guides: bool = False, guides: Sequence[str] = ()) -> BuildReport`. It opens its own `DocsMap` over `store` and `aclose`s it before returning. Phases:
+  - L0: `ensure_directory` (robots.txt is fetched first, as for any request).
+  - L1 through `DocsMap.ensure_guide(..., wait=True)`, for: the `guides` given; else every directory guide with `all_guides`; else the guide containing ROOT (`store.guide_for(scope.root)`); else, for a generic site, every directory guide (L1 there is its sitemaps); else nothing (a cloud site root without `--guide`/`--all`: directory only, and the CLI prints `directory only: N guides; pass --guide URL or --all`).
+  - L2 only with `all_guides`: `ensure_pages` for every guide whose adapter has an `l2_url` (AWS, D7). Learn and GCP sitemap children are never read (D1).
+  - crawl only with `config.crawl`.
+  - Every `"failed"` outcome adds its root to `BuildReport.failed`; `requests` is `fetcher.requests`.
+  - With `render` true and `crawl` false it logs a warning and does nothing more. `RenderUnavailable` propagates.
+- `BuildReport(guides: int, nodes: int, requests: int, failed: list[str], capped: list[str], crawl: CrawlStats | None)` and `complete = not (failed or capped)`.
+- `estimate(guides: Sequence[Guide], adapter: SiteAdapter, interval_s: float) -> tuple[int, float]`: called after L0, so the guide list and the robots Crawl-delay are known. Requests = per guide not `complete`: 1 TOC request (devsite 2, generic `len(sitemaps)`), plus 1 for an `l2_url`; seconds = requests × `interval_s` (the per-host interval, `max(1/rate_per_host, crawl_delay)`).
 - CLI (argparse; the client and fetcher come from module-level `_client()` and `_fetcher(config, client)` factories that tests monkeypatch):
-  - `sitemapper map ROOT --db PATH [--guide URL]... [--all] [--mode …] [--include RE]... [--exclude RE]... [--locale L] [--crawl] [--render] [--dfs] [--max-pages N]`. `--all` prints `estimate: N requests, ~M min` before starting.
+  - `sitemapper map ROOT --db PATH [--guide URL]... [--all] [--mode …] [--include RE]... [--exclude RE]... [--locale L] [--crawl] [--render] [--dfs] [--max-pages N]`. `--all` builds L0, prints `estimate: N requests, ~M min`, then continues.
   - `sitemapper search QUERY --db PATH [--guide URL]` (`--guide` resolved with `store.guide_by_root`);
   - `sitemapper tree --db PATH --guide URL [--node KEY]`;
   - `sitemapper export --db PATH --format json|md --out FILE`, via `iter_guides`/`iter_nodes`. JSON is `{"guides": [...], "nodes": [n.model_dump(mode="json")...]}`; md is a nested bullet tree per guide with `[title](url)` leaves and `[`/`]` escaped;
   - `sitemapper stats --db PATH`.
-  - Exit codes: 0 complete, 3 partial, 1 when the store has 0 nodes, 2 on `RenderUnavailable`.
+  - Exit codes: 0 complete, 3 partial, 1 when the store has 0 guides, 2 on `RenderUnavailable`.
 
 - [ ] **Step 1: Write the failing tests.** All use a fake-clock fetcher.
   - `test_defaults_fetch_no_content_pages`: on AWS, Learn and GCP fixtures, the recorded GET URLs are a subset of {robots, sitemaps, `toc-contents.json`/`toc.json` (incl. Learn `bread/toc.json`), the devsite directory page `{origin}/docs`, devsite guide-root and guides-tab pages}. HEAD requests are not part of a build and are not checked here.
   - `test_generic_site_default_map_has_titles_and_hierarchy`: `sitemapper map https://example.test/docs/` on a 2-child index exits 0, and `export` shows titled nodes nested by path.
-  - `test_all_prints_estimate_with_crawl_delay`: with `Crawl-delay: 5` and 12 planned requests, the output contains `estimate: 12 requests, ~1 min`.
-  - `test_one_child_500_is_reported_and_retried_next_run`: the exit code is 3; the next run requests that child again and not the others (they have lastmod).
-  - `test_interrupted_build_resumes`: a transport raising a test-local `_Abort(BaseException)` after 3 requests (so no retry or `except Exception` swallows it); `pytest.raises(_Abort)` around the first build; then a rerun: no duplicate nodes, and the completed children are not refetched.
-  - `test_all_build_removes_dropped_sitemap_urls`: an `--all` build of a 1-child index listing A and B, then the child changes its lastmod and lists only A: after the rebuild B is gone from `export`.
+  - `test_map_cloud_guide_root_loads_that_guide`: `sitemapper map https://docs.aws.amazon.com/lambda/latest/dg/` requests the directory and that guide's `toc-contents.json` only, and exits 0 with nodes.
+  - `test_map_cloud_site_root_is_directory_only`: `sitemapper map https://docs.aws.amazon.com/` requests only the directory, prints the `directory only` hint and exits 0.
+  - `test_all_prints_estimate_with_crawl_delay`: an AWS-style fixture with `Crawl-delay: 5` and 6 directory guides (6 TOCs + 6 L2 = 12 planned requests): the output contains `estimate: 12 requests, ~1 min`, printed after the directory request and before any TOC request.
+  - `test_all_on_learn_and_gcp_reads_no_sitemap_children`: `--all` on Learn and GCP fixtures requests no sitemap URL (the mixed-product GCP `sitemap_N_of_80` child is never fetched) and loads every directory guide's L1.
+  - `test_one_guide_500_is_reported_and_retried_next_run`: a generic 3-child index (each with lastmod) where one child answers 500: the exit code is 3 and `failed` lists its guide; the next run requests the index and that child only.
+  - `test_interrupted_build_resumes`: a transport raising a test-local `_Abort(BaseException)` after 3 requests (so no retry or `except Exception` swallows it); `pytest.raises(_Abort)` around the first build; then a rerun: no duplicate nodes, and the completed guides are not refetched.
+  - `test_all_build_removes_dropped_sitemap_urls`: an AWS-style `--all` build whose `{guide}/sitemap.xml` lists A and B (neither in the TOC), then, after `l2_ttl_days`, lists only A: after the rebuild B is gone from `export`.
   - `test_render_without_crawl_warns_and_does_nothing`.
   - `test_export_json_roundtrips_and_md_nests`.
 - [ ] **Step 2:** Run the tests: FAIL.
-- [ ] **Step 3:** Implement. A child's state is written in the same transaction as its rows, and only after a successful parse.
-- [ ] **Step 4:** Tests and gate PASS.
-- [ ] **Step 5:** Commit `feat(sitemapper): cli, whole-site build with estimate, export`.
+- [ ] **Step 3:** Implement. A guide's rows and its `complete`/`l2_at` state are written in one transaction (`replace_guide_tree`, `merge_l2`), and only after a successful parse.
+- [ ] **Step 4:** Run `uv lock`. Tests and gate PASS; `uv run sitemapper --help` works.
+- [ ] **Step 5:** Commit `feat(sitemapper): cli, whole-site build with estimate, export` with `pyproject.toml` and `uv.lock`.
 
 ### Task 11: CTSR seeds, `browse_docs` and wiring
 
@@ -526,7 +536,8 @@ Search runs in two steps: it picks the guide from L0 by name tokens (seed names,
   - `src/csa/graph/build.py` (`production_context` passes the tools' DocsMap to `build_context`);
   - `src/csa/context.py` (`RunContext.docs_map: Any | None = None`);
   - `src/csa/cloud/design_agent.py` (`cloud_design_node` starts `prewarm` as a background task);
-  - `config/tool_policy.yaml`;
+  - `config/tool_policy.yaml` (`browse_docs` added to `gcp_lead`, `aws_lead` and `azure_lead` and every other role that has a `search_*_docs` tool);
+  - `tests/hooks/test_tool_policy_config.py` (`test_tool_policy_mirrors_gcp_for_each_cloud` must still pass: `browse_docs` carries no cloud name, so all three leads hold it);
   - `src/csa/cli.py` (`csa docs map`, with `_docs_client()` and `_docs_fetcher(config, client)` factories);
   - `.gitignore` (`.csa/`);
   - `tests/conftest.py` (the `s` fixture sets `paths.docs_map` to a `tmp_path` file);
@@ -539,10 +550,10 @@ Search runs in two steps: it picks the guide from L0 by name tokens (seed names,
   - `DocsMapConfig(Frozen)`: `crawl: bool = False`, `render: bool = False`, `site: str`, `root: str`, `mode: Literal["root_path","domain"]`, `locale: str | None = None`, `exclude: list[str] = []`, `seeds: list[DocsMapSeed] = []`; `scope() -> sitemapper.models.Scope` builds `Scope(root, mode, exclude=tuple(exclude), locale=locale)`. Values: AWS `root: https://docs.aws.amazon.com/`, `mode: domain`; Azure `root: https://learn.microsoft.com/en-us/azure/`, `mode: root_path` (so `/en-us/entra/…` and `/en-us/training/…` TOC links are dropped); GCP `root: https://docs.cloud.google.com/`, `mode: domain`. `GroundingTools.create_all` and `csa docs map` pass `scopes={cfg.site: cfg.scope()}` for all three clouds.
   - `SourceMap.docs_map: DocsMapConfig | None = None`.
   - The validator requires that `site`, `root`'s host and every seed root's host are in `official_hosts()`, that every seed area is a key of `areas`, and that every key of `areas` has at least one seed.
-- Seed names and aliases. Every seed has a `name` (the product's official name) and, where people use other words, `aliases`. Required aliases include: `AWSEC2` → `ec2 compute instance vm`; `AWSSimpleQueueService` → `sqs queue`; `AmazonElastiCache` → `elasticache redis valkey memcached cache`; `AmazonRDS/latest/UserGuide` → `rds postgres mysql relational`; `amazondynamodb` → `dynamodb nosql`; `apigateway` → `api gateway rest http websocket`; `secretsmanager` → `secrets rotation`; `awscloudtrail` → `cloudtrail audit`; `AmazonCloudWatch` → `cloudwatch metrics alarms logs`; `aks` → `kubernetes k8s cluster`; `cosmos-db` → `nosql document`; `key-vault/general` → `keys secrets certificates`; `foundry` → `ai foundry openai models agents`; `search` → `ai search vector index`; `azure-cache-for-redis` → `redis cache`; `postgresql`/`mysql` → `flexible server database`; `defender-for-cloud` → `security posture`; `sentinel` → `siem`; `reliability` → `availability zones resiliency`; `kubernetes-engine/docs` → `gke kubernetes k8s cluster`; `gemini-enterprise-agent-platform` → `vertex ai models agents`; `managed-spark/docs` → `dataproc spark hadoop`; `memorystore/docs/redis` → `redis cache`; `armor/docs` → `cloud armor waf ddos`.
+- Seed names and aliases. Every seed has a `name` (the product's official name) and, where people use other words, `aliases`. Required aliases include: `AWSEC2` → `ec2 compute instance vm`; `AWSSimpleQueueService` → `sqs queue`; `AmazonElastiCache` → `elasticache redis valkey memcached cache`; `AmazonRDS/latest/UserGuide` → `rds postgres mysql relational`; `amazondynamodb` → `dynamodb nosql`; `apigateway` → `api gateway rest http websocket`; `secretsmanager` → `secrets rotation`; `awscloudtrail` → `cloudtrail audit`; `AmazonCloudWatch` → `cloudwatch metrics alarms logs`; `aks` → `kubernetes k8s cluster`; `cosmos-db` → `nosql document`; `key-vault/general` → `keys secrets certificates`; `foundry` → `ai foundry openai models agents`; `search` → `ai search vector index`; `azure-cache-for-redis` → `redis cache`; `postgresql`/`mysql` → `flexible server database`; `defender-for-cloud` → `security posture`; `sentinel` → `siem`; `role-based-access-control` → `rbac role assignment access authorization`; `reliability` → `availability zones resiliency`; `kubernetes-engine/docs` → `gke kubernetes k8s cluster`; `gemini-enterprise-agent-platform` → `vertex ai models agents`; `managed-spark/docs` → `dataproc spark hadoop`; `memorystore/docs/redis` → `redis cache`; `armor/docs` → `cloud armor waf ddos`.
 - Seeds (verified 2026-12-05). The YAML stores full URLs built from the slugs below: AWS `https://docs.aws.amazon.com/{slug}/`, Azure `https://learn.microsoft.com/en-us/azure/{slug}/`, GCP `https://docs.cloud.google.com/{slug}/`.
   - **AWS** (`site: docs.aws.amazon.com`, `locale: en-us`; every root was found in `sitemap_index.xml`): `lambda/latest/dg`, `AmazonS3/latest/userguide`, `bedrock/latest/userguide`, `bedrock-agentcore/latest/devguide`, `amazondynamodb/latest/developerguide`, `AWSEC2/latest/UserGuide`, `AmazonECS/latest/developerguide`, `eks/latest/userguide`, `AmazonRDS/latest/UserGuide`, `AmazonRDS/latest/AuroraUserGuide`, `AWSSimpleQueueService/latest/SQSDeveloperGuide`, `sns/latest/dg`, `eventbridge/latest/userguide`, `step-functions/latest/dg`, `apigateway/latest/developerguide`, `AmazonCloudFront/latest/DeveloperGuide`, `cognito/latest/developerguide`, `IAM/latest/UserGuide`, `kms/latest/developerguide`, `secretsmanager/latest/userguide`, `waf/latest/developerguide`, `AmazonCloudWatch/latest/monitoring`, `vpc/latest/userguide`, `Route53/latest/DeveloperGuide`, `sagemaker/latest/dg`, `wellarchitected/latest/framework`, `general/latest/gr`, `streams/latest/dev`, `redshift/latest/mgmt`, `opensearch-service/latest/developerguide`, `AmazonElastiCache/latest/dg`, `awscloudtrail/latest/userguide`, `efs/latest/ug`, `ebs/latest/userguide`, `apprunner/latest/dg`, `msk/latest/developerguide`, `athena/latest/ug`, `glue/latest/dg`.
-  - **Azure** (`site: learn.microsoft.com`, `locale: en-us`, exclude per D14; 38 `{root}toc.json` return 200, and `azure-sql/toc.json` 301s to `?view=azuresql`, D6): `azure-functions`, `app-service`, `aks`, `container-apps`, `virtual-machines`, `azure-monitor`, `cosmos-db`, `azure-sql`, `storage/blobs`, `key-vault/general`, `event-hubs`, `service-bus-messaging`, `event-grid`, `logic-apps`, `api-management`, `frontdoor`, `application-gateway`, `firewall`, `ddos-protection`, `governance/policy`, `virtual-network`, `foundry`, `search`, `well-architected`, `architecture`, `azure-resource-manager/management`, `backup`, `site-recovery`, `azure-cache-for-redis`, `postgresql`, `mysql`, `defender-for-cloud`, `sentinel`, `data-factory`, `synapse-analytics`, `private-link`, `dns`, `cost-management-billing`, `reliability`. The bare `storage`, `key-vault`, `service-bus`, `governance`, `azure-resource-manager`, `ai-services` and `ai-foundry` folders have no `toc.json` (404); the `ai-foundry/` folder page 301s to `foundry/`.
+  - **Azure** (`site: learn.microsoft.com`, `locale: en-us`, exclude per D14; 38 `{root}toc.json` return 200, and `azure-sql/toc.json` 301s to `?view=azuresql`, D6): `azure-functions`, `app-service`, `aks`, `container-apps`, `virtual-machines`, `azure-monitor`, `cosmos-db`, `azure-sql`, `storage/blobs`, `key-vault/general`, `event-hubs`, `service-bus-messaging`, `event-grid`, `logic-apps`, `api-management`, `frontdoor`, `application-gateway`, `firewall`, `ddos-protection`, `governance/policy`, `virtual-network`, `foundry`, `search`, `well-architected`, `architecture`, `azure-resource-manager/management`, `backup`, `site-recovery`, `azure-cache-for-redis`, `postgresql`, `mysql`, `defender-for-cloud`, `sentinel`, `data-factory`, `synapse-analytics`, `private-link`, `dns`, `cost-management-billing`, `reliability`, `role-based-access-control` (added in round 3 for the auth areas; not yet checked live, so `test_live_every_seed_loads_a_real_tree` is its check). Entra ID pages (`/en-us/entra/…`, which hold managed identities and Conditional Access) are outside the Azure map scope: `is_real` answers them with one HEAD, and the Azure auth golden questions use in-scope pages (RBAC, Key Vault). The bare `storage`, `key-vault`, `service-bus`, `governance`, `azure-resource-manager`, `ai-services` and `ai-foundry` folders have no `toc.json` (404); a GET on the `ai-foundry/` folder page redirects to `foundry/`, while a HEAD returns 200 without redirecting (Task 7 `is_real`).
   - **GCP** (`site: docs.cloud.google.com`, exclude per D14; every root returned 200 with a book-nav; tree sizes per D6 are checked by `test_live_every_seed_loads_a_real_tree`, Task 13): `run/docs`, `gemini-enterprise-agent-platform` (`vertex-ai/docs` now 301s here), `bigquery/docs`, `spanner/docs`, `kubernetes-engine/docs`, `pubsub/docs`, `firestore/native/docs`, `bigtable/docs`, `sql/docs/postgres`, `sql/docs/mysql` (D6: `sql/docs` has no Guides tab), `alloydb/docs`, `memorystore/docs/redis`, `dataflow/docs`, `managed-spark/docs` (formerly `dataproc`), `storage/docs`, `iam/docs`, `secret-manager/docs`, `kms/docs`, `armor/docs`, `cdn/docs`, `load-balancing/docs`, `vpc/docs`, `api-gateway/docs`, `apigee/docs`, `functions/docs`, `compute/docs`, `monitoring/docs`, `logging/docs`, `architecture/framework`, `resource-manager/docs`, `billing/docs`, `workflows/docs`, `eventarc/docs`, `composer/docs`, `datastream/docs`, `looker/docs`.
 - Seed areas. The three clouds share the same 62 `areas` keys. Each row tags its seeds (AWS / Azure / GCP); every key not named in a row is tagged on the cloud's framework seed (`wellarchitected/latest/framework` / `well-architected` / `architecture/framework`), which is also tagged with every `availability_slo`, `disaster_recovery` and `multizone_failover` area:
 
@@ -560,7 +571,7 @@ Search runs in two steps: it picks the guide from L0 by name tokens (seed names,
   | `api_gateway`, `rate_limiting`, `api_integration` | apigateway | api-management | api-gateway, apigee |
   | `cdn`, `waf_ddos` | CloudFront, waf | frontdoor, application-gateway, firewall, ddos-protection | cdn, armor, load-balancing |
   | `networking`, `regions_residency` | vpc, Route53, general | virtual-network, private-link, dns | vpc, load-balancing |
-  | `authentication`, `authorization`, `access_control` | IAM, cognito | key-vault/general, governance/policy | iam |
+  | `authentication`, `authorization`, `access_control` | IAM, cognito | role-based-access-control, key-vault/general | iam |
   | `secrets`, `encryption`, `dlp` | secretsmanager, kms | key-vault/general | secret-manager, kms |
   | `monitoring`, `observability`, `alerting`, `audit_logging` | CloudWatch, cloudtrail | azure-monitor, sentinel | monitoring, logging |
   | `resource_hierarchy`, `org_policies`, `environments`, `compliance_mapping` | IAM, general | governance/policy, azure-resource-manager/management, defender-for-cloud | resource-manager, iam |
@@ -572,9 +583,9 @@ Search runs in two steps: it picks the guide from L0 by name tokens (seed names,
   - the site is `source_maps[self.cloud].docs_map.site`; with no `docs_map` block it returns UNVERIFIED;
   - it calls `DocsMap.browse(..., limit=15, offset=offset)`, so the 15-hit cap holds in total across groups and in tree mode;
   - on success it returns compact JSON `{"guides":[{"t": title, "base": root, "hits": [[title, path, url, lastmod?], …]}], "more": n}`, with `"more"` present only when `n > 0`, where `path` is the ancestors joined with `" › "`, `url` is relative to `base` when it is under `base` and absolute otherwise (Learn TOCs link across folders), lastmod is ISO-date and omitted when null, titles are cut at 80 characters and paths at 60;
-  - hits are dropped from the end while `sitemapper.models.approx_tokens(text) >= 600`, and each dropped hit adds 1 to `more`, so in tree mode `offset + len(hits)` is always the next page's offset;
+  - hits are dropped from the end while `sitemapper.models.approx_tokens(text) >= 600`. In tree mode each dropped hit adds 1 to `more`, so `offset + len(hits)` is always the next page's offset. In search mode there is no `more` and `offset` is ignored; when hits were dropped the JSON carries `"hint": "narrow the query"`;
   - otherwise it returns `status_json("UNVERIFIED", "<reason>; retry shortly or use search_<cloud>_docs")`.
-  - The tool description carries the hint: "Find the exact official page by guide, title and section; tree mode walks a guide one level at a time (pass offset to see `more`). Fetch only the page you pick."
+  - The tool description carries the hint: "Find the exact official page by guide, title and section; tree mode walks a guide one level at a time (pass offset to page through `more`); search results do not page, so narrow the query instead. Fetch only the page you pick."
 - Lifecycle: `GroundingTools.create_all` already creates the one shared `httpx.AsyncClient`, so it also opens the `MapStore` (`settings.paths.docs_map`) and one `DocsMap` on that client (`MapConfig` from `settings.grounding.docs_map`, `scopes` from the three `DocsMapConfig.scope()`, seeds from the YAML) and passes the same DocsMap to all three tool boxes. `GroundingTools.aclose()` calls `docs_map.aclose()` and `docs_map.store.close()` (`store` is a public DocsMap attribute; both are idempotent) before closing the client. `cloud_design_node` calls `docs_map.start_prewarm(...)`, never a bare `asyncio.create_task`. `csa docs map` closes its DocsMap, store and client in a `finally`.
   - It is deliberately in neither `EVIDENCE_TOOLS` nor `TOOL_KINDS`.
 - `docs_guide_changed_at(url) -> datetime | None`: delegates to `DocsMap.guide_changed_at`.
@@ -588,7 +599,8 @@ Search runs in two steps: it picks the guide from L0 by name tokens (seed names,
   - `test_browse_docs_caps_15_hits_and_600_tokens`, parametrised over three cases; in each the output parses, has ≤ 15 hits in total, and `ceil(len(out)/3) < 600`:
     - long: 40 matching nodes in one guide with 150-character titles and 4-deep breadcrumbs (the token rule binds);
     - two guides: the top guide has 3 short-titled matches and the second 20 (the hit cap binds across groups: exactly 15);
-    - tree: a node with 40 short-titled children: 15 hits and `"more": 25`; `offset=15` returns the next 15 with `"more": 10`.
+    - tree: a node with 40 short-titled children: 15 hits and `"more": 25`; `offset=15` returns the next 15 with `"more": 10`;
+    - search trim: the long case has no `"more"` key, carries `"hint": "narrow the query"`, and the same call with `offset=5` returns the same hits.
   - `test_browse_docs_token_trim_reports_more`: a tree node with 40 children whose titles are 80 characters and paths 60: fewer than 15 hits come back, `"more"` equals 40 minus the hits returned, and calling again with `offset=len(hits)` returns the next child in `ord` order.
   - `test_browse_docs_url_relative_under_base_absolute_across_folders`: a hit under `base` is relative; a cross-folder Learn hit (`functions` → `azure-monitor`) is absolute.
   - `test_browse_docs_without_a_map_is_unverified`: `docs_map=None` gives `{"status":"UNVERIFIED",…}`.
@@ -599,7 +611,7 @@ Search runs in two steps: it picks the guide from L0 by name tokens (seed names,
   - `test_seed_queries_route_to_seed`: on a store holding only the AWS, Azure and GCP seed guide rows, `route` sends `"rotate secrets manager secret"` to `secretsmanager/latest/userguide/`, `"sqs dead letter queue"` to `AWSSimpleQueueService/…`, `"aks node pool autoscaling"` to `aks/` and `"gke autopilot"` to `kubernetes-engine/docs/`.
   - `test_every_role_with_docs_search_has_browse_docs_and_framing_does_not`.
   - `test_browse_docs_is_not_evidence_or_cached`: `"browse_docs" not in EVIDENCE_TOOLS | set(TOOL_KINDS)`.
-  - `test_docs_map_cli_builds_seeds_only`: MockTransport via `_docs_client` and a fake-clock fetcher via `_docs_fetcher`; for AWS the requests are the directory plus one TOC per seed; for GCP, the directory plus two per seed.
+  - `test_docs_map_cli_builds_seeds_only`: MockTransport via `_docs_client` and a fake-clock fetcher via `_docs_fetcher`; for AWS the requests are the directory plus one TOC per seed; for GCP, the directory plus ≤ 2 per seed (1 for a full-nav root such as `gemini-enterprise-agent-platform`, D6).
   - `test_tests_never_read_the_real_map`: `s.paths.docs_map` is under `tmp_path`.
   - `test_grounding_tools_aclose_closes_docs_map`: after `GroundingTools.aclose()`, the DocsMap has no pending task and its store is closed.
 - [ ] **Step 2:** Run the tests: FAIL.
@@ -648,16 +660,16 @@ Search runs in two steps: it picks the guide from L0 by name tokens (seed names,
 
 - [ ] **Step 1: Write the offline test** `test_golden_files_are_well_formed`: exactly 30 entries per cloud, unique URLs, every host official for that cloud, every `area` a key of the cloud's `areas`.
 - [ ] **Step 2: Write the live tests** (`pytestmark = pytest.mark.live`):
-  - `test_live_golden_recall_at_5`: per cloud, a cold store; for each question, `browse(question)`; if it is `"unverified"`, await the routed guides (or, when nothing routed, the seeds tagged with the question's `area`) with `ensure_guide(..., wait=True)` and browse again. The top-5 `canonical_key`s contain the expected key for at least 27 of 30. It reports misses, request counts and budget overruns separately (overruns are not misses).
+  - `test_live_golden_recall_at_5`: per cloud, a cold store; for each question, `browse(question)`; if it is `"unverified"`, await the loads that `browse` itself started (the tasks in `DocsMap._loads`, so an unrouted question uses the same 2-seed fallback as production, never the question's `area` label) and browse again. The top-5 `canonical_key`s contain the expected key for at least 27 of 30. It reports misses, request counts and budget overruns separately (overruns are not misses).
   - `test_live_golden_pages_are_real`: `is_real(expected_url)` is in {`mapped`, `head_ok`} for all 90.
-  - `test_live_cold_cloud_costs`: per cloud, the first browse makes ≤ 1 directory and ≤ 2 guide requests, excluding robots.
-  - `test_live_every_seed_loads_a_real_tree`: for every seed of the three clouds, `ensure_guide(root, wait=True)` is `"ready"` and the guide has ≥ 20 url nodes; the report lists each seed's node count and request count (≤ 2), so a GCP seed whose Guides tab moved fails here rather than in recall.
+  - `test_live_cold_cloud_costs`: per cloud, the first browse makes ≤ 1 directory and ≤ 2 guide requests (`fetcher.requests`, robots excluded); a second guide it needs is loaded in the background and not counted against that browse (D10).
+  - `test_live_every_seed_loads_a_real_tree`: for every seed of the three clouds, `ensure_guide(root, wait=True)` is `"ready"` and the guide has ≥ 20 url nodes; the report lists each seed's node count and request count (≤ 2, from `fetcher.requests`), so a GCP seed whose Guides tab moved fails here rather than in recall.
   - `test_live_aws_lambda_guide`: `welcome.html` is titled "What is AWS Lambda?".
 - [ ] **Step 3:** Run `CSA_LIVE=1 uv run pytest tests/sitemapper/test_live.py -v`: PASS. Record recall per cloud, overruns and the runtimes in the commit body.
 - [ ] **Step 4:** Run the full gate offline: PASS, with the live tests skipped.
 - [ ] **Step 5:** Commit `test(sitemapper): golden recall eval, live smoke tests and docs`.
 
-**Order:** 1 → 2 → 3 → (4 ∥ 5, each in its own worktree) → 6 → 7 → 8 → 9 → 10 → 11 → 12 → 13. Task 6 uses `list_children` (3); Task 7 uses 3, 4 and 6; Task 11's `--all` uses Task 10's `build`.
+**Order:** 1 → 2 → 3 → (4 ∥ 5, each in its own worktree) → 6 → 7 → 8 → 9 → 10 → 11 → 12 → 13. Task 4 imports only `models.py` and `urls.py` (its tests use literal tokens and ready-made `Node`s); Task 6 uses `list_children` (3); Task 7 uses 3, 4 and 6; Task 11's `--all` uses Task 10's `build`.
 
 ## Review findings not applied
 
@@ -668,7 +680,7 @@ Search runs in two steps: it picks the guide from L0 by name tokens (seed names,
 - **Per-site locale regexes (AWS underscore only, Learn hyphen only, GCP allowlist):** not applied. One regex that requires a 2-letter language subtag rejects every product slug found live (`app-mesh`, `emr-on-eks`, `iot-mi`, `sdk-for-*`, `web-risk`, `app-hub`) and still accepts every real AWS and Learn locale; the negative test pins it.
 - **A second Azure L0 source (Learn sitemap child names):** not applied. Learn children are docset-wide (`azure_en-us_N`), so they name no guides; the gap is covered by seeds and documented in D5 and the README.
 - **Seed-by-seed area lists:** replaced by the area table in Task 11 plus the validator rule that every area has a seed.
-- **GCP per-service sitemap builds (`only_children`, the 80-child pass), the Learn 8-child download for CTSR, and AWS exclude-list tuning:** superseded by D5–D7 and D14. CTSR never reads those sitemaps by default. Child selection stays in Task 3 for `--all` and the crawl path.
+- **GCP per-service sitemap builds (`only_children`, the 80-child pass), the Learn 8-child download for CTSR, and AWS exclude-list tuning:** superseded by D5–D7 and D14. CTSR never reads those sitemaps, and since round 3 neither does `--all` (D1). Child selection stays in Task 3 for the generic directory.
 - **`--service` forcing `root_path`:** superseded by explicit guide roots (`--guide`).
 - **A read-only store mode and WAL-on-a-read-only-volume handling:** obsolete. Runs write lazily now.
 - **Map age hint (`docs_map_max_age_days`) and `--refresh-toc`:** superseded by the per-guide TTL recheck on use.
@@ -676,3 +688,7 @@ Search runs in two steps: it picks the guide from L0 by name tokens (seed names,
 - **Interactive confirmation above 500 requests:** not applied. The brief asks only that `--all` print an estimate, and the CLI stays non-interactive.
 - **401/403 on robots.txt means disallow:** not applied. RFC 9309 §2.3.1.3 treats 4xx as "unavailable" (allow all); only 429 joins 5xx as "unreachable" (Task 2).
 - **Routing by `areas` as a separate empty-route fallback:** not applied as a separate step. Area words are folded into each seed's `guides_fts` tokens (Task 6 `guide_tokens`), and an empty route searches every loaded guide of the site (Task 7), which covers the same case with one rule.
+- **Round 3, collapsing `?hl=` variants before `max_pages` counts in `discover`:** superseded. `discover`, its `children` table, `known_children` and `put_child_with_rows` are removed: `--all` now loads per guide (L1 for every guide, L2 only where a per-guide sitemap exists), so GCP's docset-wide children are never read and the duplicate-heavy count cannot arise. The crawler counts distinct `canonical_key`s, which already drop `hl`. This also resolves the "which guide do mixed-product child rows belong to" finding without a per-entry `guide_for` assignment.
+- **Round 3, a second Azure scope root `/en-us/entra/` for the auth areas:** not applied. `Scope` has one root, and a second root is new machinery for three areas. The auth areas are re-tagged to the in-scope `role-based-access-control` and `key-vault/general` seeds; Entra pages are documented as out of map scope and answered by one HEAD.
+- **Round 3, `Fetcher.head` falling back to GET when HEAD returns 200 at the same URL:** not applied. A renamed Learn folder still serves a page (GET redirects), so `head_ok` is not a false positive for "is this URL real"; the note in Task 11 is reworded instead.
+- **Round 3, dropping the GCP language-SDK `…/docs` roots from the directory:** not applied. They stay routable; one that parses to 0 nodes becomes `toc_kind="none"` (D6) and is not fetched again.
