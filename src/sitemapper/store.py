@@ -145,6 +145,22 @@ class MapStore:
             for guide in guides:
                 self._upsert_guide(db, guide)
 
+    def upsert_guides(self, guides: Iterable[Guide]) -> None:
+        """Write guides without marking the site's directory as read."""
+        with self._tx() as db:
+            for guide in guides:
+                self._upsert_guide(db, guide)
+
+    def directory_at(self, site: str) -> datetime | None:
+        rows = self._query("SELECT directory_at FROM sites WHERE site = ?", (site,))
+        return _dt(rows[0][0]) if rows else None
+
+    def loaded_roots(self, site: str) -> list[str]:
+        rows = self._query(
+            "SELECT root FROM guides WHERE site = ? AND complete = 1 ORDER BY id", (site,)
+        )
+        return [r[0] for r in rows]
+
     def _upsert_guide(self, db: sqlite3.Connection, guide: Guide) -> None:
         row = db.execute(
             "SELECT id, seeded, index_lastmod FROM guides WHERE root = ?", (guide.root,)

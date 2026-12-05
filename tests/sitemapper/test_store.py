@@ -385,3 +385,19 @@ def test_store_usable_from_worker_thread(store: MapStore) -> None:
     load(store, LAMBDA, [node(LAMBDA, "a", "Alpha")])
     got = asyncio.run(asyncio.to_thread(store.search, "alpha", guide_root=LAMBDA))
     assert [h.title for h in got] == ["Alpha"]
+
+
+def test_upsert_guides_does_not_mark_directory_read(store: MapStore) -> None:
+    store.upsert_guides([guide(LAMBDA, seeded=True)])
+    assert store.directory_at(SITE) is None
+    assert store.guide_by_root(LAMBDA) is not None
+    seed(store, guide(SECRETS))
+    assert store.directory_at(SITE) == T0
+
+
+def test_loaded_roots_lists_complete_guides_of_the_site(store: MapStore) -> None:
+    seed(store, guide(LAMBDA), guide(SECRETS))
+    assert store.loaded_roots(SITE) == []
+    load(store, SECRETS, [node(SECRETS, "a", "Alpha")])
+    assert store.loaded_roots(SITE) == [SECRETS]
+    assert store.loaded_roots("other.test") == []
