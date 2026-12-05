@@ -157,6 +157,56 @@ Research order for every fact is the official source, then `config/vendors.yaml`
 third-party picks, then community sources; a decision-critical fact backed only by community
 evidence is marked `community_unverified`, and the official source wins on a conflict.
 
+## Site mapper
+
+`src/sitemapper/` is a standalone package that maps a documentation site: URLs with titles,
+hierarchy, breadcrumbs and last-modified dates. It never imports `csa` and uses no LLM. CTSR uses
+it for the `browse_docs` tool, which finds the exact official AWS, Azure or GCP page for an agent
+without fetching whole sites.
+
+```bash
+uv run sitemapper map https://docs.example.com/ --db map.sqlite    # directory, then each --guide
+uv run sitemapper map https://docs.example.com/ --db map.sqlite --all   # every guide, prints an estimate first
+uv run sitemapper search "retry policy" --db map.sqlite
+uv run sitemapper tree --guide https://docs.example.com/guide/ --db map.sqlite
+uv run sitemapper export --format md --out map.md --db map.sqlite
+uv run csa docs map --cloud gcp [--guide URL]...                  # CTSR seeds, cached in .csa/docs_map.sqlite
+```
+
+A map has three lazy layers, each fetched only when first needed and cached in one SQLite file
+with FTS5:
+
+- **L0, guide directory**: one request per site, listing every guide root with its name tokens.
+- **L1, guide TOC tree**: one or two requests per guide, on first touch.
+- **L2, guide page list**: the guide's own sitemap, only when a check needs page-level data (AWS only;
+  Learn and GCP have none, so their L2 is their L1).
+
+Search first routes to a guide by name, then runs full-text search over that guide's titles and
+breadcrumbs. A load that overruns `load_budget_s` (10 s) returns `UNVERIFIED` and finishes in the
+background, so a run never blocks on the map.
+
+Crawling and JavaScript rendering are for sites without a usable sitemap or TOC. Both are opt-in and
+default to `false` (`--crawl`, `--render`, or `crawl`/`render` in a source map's `docs_map` block).
+Rendering needs the optional extra: `uv sync --extra render && playwright install chromium`.
+
+The cache is `paths.docs_map` (default `.csa/docs_map.sqlite`, git-ignored) with a 100 MB cap
+(`grounding.docs_map.cache_max_mb`). Guide trees are evicted least recently used first; the
+directory is kept and an evicted guide reloads on its next touch. Requests honour robots.txt and
+`Crawl-delay` (AWS asks for 5 s, so its map fills slowly).
+
+Known limit: the Azure directory comes from Learn's breadcrumb tree, which omits some products (for
+example `aks`, `cosmos-db` and `foundry`, which are seeded). A product that is neither seeded nor in that tree has no guide row, so it is
+not routable and a link check on it falls back to one HEAD request.
+
+Retrieval quality is measured against hand-checked golden sets in `tests/sitemapper/golden/`: 30
+questions per cloud, each with the official page that answers it. The questions were written before
+any search was run and are not edited to raise the score. The live eval needs network access and is
+slow (minutes per cloud, mostly the polite delay):
+
+```bash
+CSA_LIVE=1 uv run pytest tests/sitemapper/test_live.py -v -s
+```
+
 ## Review
 
 Each design is argued by agents, then reviewed by a board of stakeholder agents. Debate is bounded

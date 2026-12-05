@@ -1,0 +1,90 @@
+- question: How long can a function run before it gets cut off, and where do I change that limit?
+  expected_url: https://docs.aws.amazon.com/lambda/latest/dg/configuration-timeout.html
+  area: compute_model
+- question: How do I stop one function from using up all the concurrent executions in my account?
+  expected_url: https://docs.aws.amazon.com/lambda/latest/dg/configuration-concurrency.html
+  area: scale_capacity
+- question: Keep execution environments warm to avoid cold start delays
+  expected_url: https://docs.aws.amazon.com/lambda/latest/dg/provisioned-concurrency.html
+  area: latency
+- question: How should I categorise spending so costs can be attributed to teams?
+  expected_url: https://docs.aws.amazon.com/wellarchitected/latest/framework/fnd06-bp02.html
+  area: tagging_cost_governance
+- question: Automatically move S3 objects to cheaper storage after 30 days and expire them later
+  expected_url: https://docs.aws.amazon.com/AmazonS3/latest/userguide/object-lifecycle-mgmt.html
+  area: backup_retention
+- question: Which foundation models can I call in Bedrock?
+  expected_url: https://docs.aws.amazon.com/bedrock/latest/userguide/models-supported.html
+  area: models
+- question: Filter harmful or denied topics in model prompts and responses
+  expected_url: https://docs.aws.amazon.com/bedrock/latest/userguide/guardrails.html
+  area: guardrails
+- question: What is AgentCore and which services does it offer for running agents?
+  expected_url: https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/what-is-bedrock-agentcore.html
+  area: agent_framework
+- question: How should I pick a partition key so DynamoDB traffic spreads evenly?
+  expected_url: https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/bp-partition-key-design.html
+  area: operational_db
+- question: Can a DynamoDB read return stale data and how do I get the latest write?
+  expected_url: https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/HowItWorks.ReadConsistency.html
+  area: data_consistency
+- question: How does an RDS database fail over to a standby in another availability zone?
+  expected_url: https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/Concepts.MultiAZ.html
+  area: multizone_failover
+- question: What happens to SQS messages that keep failing processing?
+  expected_url: https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-dead-letter-queues.html
+  area: backpressure_queueing
+- question: How do I prevent duplicate messages in an SQS FIFO queue?
+  expected_url: https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/FIFO-queues-exactly-once-processing.html
+  area: idempotency_dedup
+- question: How do I retry or catch a failing state in a state machine?
+  expected_url: https://docs.aws.amazon.com/step-functions/latest/dg/concepts-error-handling.html
+  area: workflow_orchestration
+- question: Limit requests per second per client on a REST API
+  expected_url: https://docs.aws.amazon.com/apigateway/latest/developerguide/api-gateway-request-throttling.html
+  area: rate_limiting
+- question: Control how long CloudFront keeps cached copies of my content
+  expected_url: https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/ConfiguringCaching.html
+  area: cdn
+- question: Block an IP address that sends too many requests in five minutes
+  expected_url: https://docs.aws.amazon.com/waf/latest/developerguide/waf-rule-statement-type-rate-based.html
+  area: waf_ddos
+- question: Let users sign up and sign in to my app with a managed user directory
+  expected_url: https://docs.aws.amazon.com/cognito/latest/developerguide/cognito-user-pools.html
+  area: authentication
+- question: When two policies disagree, how does AWS decide to allow or deny a request?
+  expected_url: https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_evaluation-logic.html
+  area: authorization
+- question: Rotate database credentials automatically on a schedule
+  expected_url: https://docs.aws.amazon.com/secretsmanager/latest/userguide/rotating-secrets.html
+  area: secrets
+- question: Turn on yearly automatic rotation for a customer managed encryption key
+  expected_url: https://docs.aws.amazon.com/kms/latest/developerguide/rotate-keys.html
+  area: encryption
+- question: Send an email when a metric crosses a threshold
+  expected_url: https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/CloudWatch_Alarms.html
+  area: monitoring
+- question: Record who made which API call in my account for auditing
+  expected_url: https://docs.aws.amazon.com/awscloudtrail/latest/userguide/cloudtrail-user-guide.html
+  area: audit_logging
+- question: Give instances in a private subnet outbound internet access
+  expected_url: https://docs.aws.amazon.com/vpc/latest/userguide/vpc-nat-gateway.html
+  area: networking
+- question: What are the endpoint addresses for each Region?
+  expected_url: https://docs.aws.amazon.com/general/latest/gr/rande.html
+  area: regions_residency
+- question: Where can I look up default service limits across AWS?
+  expected_url: https://docs.aws.amazon.com/general/latest/gr/aws_service_limits.html
+  area: quotas_limits
+- question: Which recovery strategies meet a given RTO and RPO?
+  expected_url: https://docs.aws.amazon.com/wellarchitected/latest/framework/rel13-bp02.html
+  area: disaster_recovery
+- question: How do I roll out a change gradually so a bad release can be caught early?
+  expected_url: https://docs.aws.amazon.com/wellarchitected/latest/framework/ops04-bp01.html
+  area: release_strategy
+- question: Run chaos experiments to prove my workload survives failures
+  expected_url: https://docs.aws.amazon.com/wellarchitected/latest/framework/rel12-bp04.html
+  area: testing_strategy
+- question: Store embeddings and run nearest neighbour search
+  expected_url: https://docs.aws.amazon.com/opensearch-service/latest/developerguide/knn.html
+  area: vector_db

@@ -1,0 +1,90 @@
+- question: How long can a request to my service take before it is terminated?
+  expected_url: https://docs.cloud.google.com/run/docs/configuring/request-timeout
+  area: compute_model
+- question: Keep instances idle and ready so the first request is not slow
+  expected_url: https://docs.cloud.google.com/run/docs/configuring/min-instances
+  area: latency
+- question: Add more pod replicas automatically when CPU rises
+  expected_url: https://docs.cloud.google.com/kubernetes-engine/docs/concepts/horizontalpodautoscaler
+  area: scale_capacity
+- question: Choose primary keys that avoid hotspots in a globally distributed database
+  expected_url: https://docs.cloud.google.com/spanner/docs/schema-design
+  area: operational_db
+- question: How does Spanner order transactions across regions?
+  expected_url: https://docs.cloud.google.com/spanner/docs/true-time-external-consistency
+  area: data_consistency
+- question: Standby instance in another zone with automatic failover for PostgreSQL
+  expected_url: https://docs.cloud.google.com/sql/docs/postgres/high-availability
+  area: multizone_failover
+- question: Build an approximate nearest neighbour index over embeddings in a PostgreSQL-compatible database
+  expected_url: https://docs.cloud.google.com/alloydb/docs/ai/create-scann-index
+  area: vector_db
+- question: Split a large table by date to scan less data and spend less
+  expected_url: https://docs.cloud.google.com/bigquery/docs/partitioned-tables
+  area: analytical_db
+- question: Process an unbounded stream with windows and triggers
+  expected_url: https://docs.cloud.google.com/dataflow/docs/concepts/streaming-pipelines
+  area: etl_elt
+- question: Forward messages that cannot be processed after several delivery attempts
+  expected_url: https://docs.cloud.google.com/pubsub/docs/dead-letter-topics
+  area: messaging_eventing
+- question: Avoid redelivery of an acknowledged message
+  expected_url: https://docs.cloud.google.com/pubsub/docs/exactly-once-delivery
+  area: idempotency_dedup
+- question: Redis standby replica and failover behaviour
+  expected_url: https://docs.cloud.google.com/memorystore/docs/redis/high-availability-for-memorystore-for-redis
+  area: caching
+- question: Create an identity for my application rather than a person
+  expected_url: https://docs.cloud.google.com/iam/docs/service-accounts-create
+  area: authentication
+- question: Predefined, custom and basic roles explained
+  expected_url: https://docs.cloud.google.com/iam/docs/roles-overview
+  area: authorization
+- question: Schedule notifications to rotate a stored credential
+  expected_url: https://docs.cloud.google.com/secret-manager/docs/secret-rotation
+  area: secrets
+- question: Why encrypt data keys with a master key?
+  expected_url: https://docs.cloud.google.com/kms/docs/envelope-encryption
+  area: encryption
+- question: Throttle or ban clients that exceed a request rate at the edge
+  expected_url: https://docs.cloud.google.com/armor/docs/rate-limiting-overview
+  area: waf_ddos
+- question: What decides whether Cloud CDN serves a response from cache?
+  expected_url: https://docs.cloud.google.com/cdn/docs/caching
+  area: cdn
+- question: Create an alerting policy and notification channel
+  expected_url: https://docs.cloud.google.com/monitoring/alerts/using-alerting-ui
+  area: monitoring
+- question: Who did what, where and when in my project
+  expected_url: https://docs.cloud.google.com/logging/docs/audit
+  area: audit_logging
+- question: Block a principal from an action even when a role would allow it
+  expected_url: https://docs.cloud.google.com/iam/docs/deny-overview
+  area: org_policies
+- question: How do organisations, folders and projects inherit settings?
+  expected_url: https://docs.cloud.google.com/resource-manager/docs/cloud-platform-resource-hierarchy
+  area: resource_hierarchy
+- question: Alert me when a billing account crosses a spending threshold
+  expected_url: https://docs.cloud.google.com/billing/docs/how-to/budgets
+  area: cost
+- question: Retry a failed step with backoff in a serverless workflow
+  expected_url: https://docs.cloud.google.com/workflows/docs/reference/syntax/retrying
+  area: timeouts_retries
+- question: Which Gemini and partner models can I use?
+  expected_url: https://docs.cloud.google.com/gemini-enterprise-agent-platform/models
+  area: models
+- question: Where do I publish and discover reusable agent skills?
+  expected_url: https://docs.cloud.google.com/gemini-enterprise-agent-platform/build/skill-registry
+  area: skill_registry
+- question: Score my agent's behaviour before and after changes
+  expected_url: https://docs.cloud.google.com/gemini-enterprise-agent-platform/optimize/evaluation/agent-evaluation
+  area: ai_evaluation
+- question: How should changes be automated and managed safely?
+  expected_url: https://docs.cloud.google.com/architecture/framework/operational-excellence/automate-and-manage-change
+  area: release_strategy
+- question: Rehearse failure scenarios to prove the system recovers
+  expected_url: https://docs.cloud.google.com/architecture/framework/reliability/perform-testing-for-recovery-from-failures
+  area: testing_strategy
+- question: Verify I can restore after losing data
+  expected_url: https://docs.cloud.google.com/architecture/framework/reliability/perform-testing-for-recovery-from-data-loss
+  area: disaster_recovery
