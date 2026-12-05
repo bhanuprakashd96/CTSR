@@ -24,6 +24,7 @@ from tests.fakes import FakeAgentRunner
 
 PAGE = "https://cloud.google.com/architecture/{}"
 AWS_PAGE = "https://aws.amazon.com/architecture/{}"
+AZURE_PAGE = "https://learn.microsoft.com/azure/architecture/{}"
 
 
 class Tools:
@@ -46,7 +47,10 @@ def case(
 
 def ctx_for(s: Settings, runner: FakeAgentRunner) -> Any:
     return build_context(
-        s, runner=runner, prompts=PromptRegistry(), tools={"gcp": Tools(), "aws": Tools()}
+        s,
+        runner=runner,
+        prompts=PromptRegistry(),
+        tools={"gcp": Tools(), "aws": Tools(), "azure": Tools()},
     )
 
 
@@ -131,6 +135,35 @@ async def test_build_golden_for_aws_reads_aws_pages_and_labels_cases(s: Settings
         ("aws", AWS_PAGE.format("c")),
     ]
     assert "AWS" in runner.calls[0][1] and "aws.amazon.com" in runner.calls[0][2]
+
+
+async def test_build_golden_for_azure_reads_azure_pages_and_labels_cases(s: Settings) -> None:
+    runner = FakeAgentRunner(
+        {
+            "eval_builder": [
+                Candidates(
+                    urls=[AZURE_PAGE.format("a"), AWS_PAGE.format("b"), AZURE_PAGE.format("c")]
+                ),
+                case("a", "simple"),
+                case("c", "complex"),
+            ]
+        }
+    )
+    cases = await build_golden(ctx_for(s, runner), "azure", 2)
+    assert [(c.cloud, c.reference_url) for c in cases] == [
+        ("azure", AZURE_PAGE.format("a")),
+        ("azure", AZURE_PAGE.format("c")),
+    ]
+    assert "Azure" in runner.calls[0][1]
+    assert "learn.microsoft.com/azure/architecture/" in runner.calls[0][2]
+
+
+def test_main_accepts_the_azure_cloud(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    monkeypatch.delenv("CSA_LIVE", raising=False)
+    assert bg.main(["--cloud", "azure", "--out", str(tmp_path / "g.json")]) == 0
+    assert "SKIPPED" in capsys.readouterr().out
 
 
 async def test_build_golden_requires_a_simple_and_a_complex_case(s: Settings) -> None:

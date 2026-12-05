@@ -100,6 +100,32 @@ async def test_case_runs_on_its_cloud(
     assert any("AWS" in user for user in runner.users[:2])
 
 
+async def test_case_runs_on_the_azure_cloud(
+    make_ctx: MakeCtx, stubs: Stubs, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def azure_design(state: Any, *, ctx: Any) -> Command[Any]:
+        design = CloudDesign(cloud=state["cloud"], records=stubs.design_records())
+        return Command(goto="cost_review", update={"design": design})
+
+    monkeypatch.setitem(build.NODES, "cloud_design", azure_design)
+    case = golden().model_copy(update={"cloud": "azure"})
+    framing = framed(brief_over={"named_clouds": ["azure"]})
+    runner = SchemaRunner({"framing": [framing], "refine": [answer(RUN)] * 6})
+    azure_map = SourceMap.load(REPO_ROOT / "config" / "sources" / "azure.yaml")
+    ctx = make_ctx(
+        runner,
+        tools={"gcp": FakeTools(), "azure": FakeTools()},
+        source_maps={
+            "gcp": SourceMap.load(REPO_ROOT / "config" / "sources" / "gcp.yaml"),
+            "azure": azure_map,
+        },
+    )
+    outcome = await run_case_live(ctx, case, None)
+    assert outcome.design is not None and outcome.design.cloud == "azure"
+    assert outcome.source_map is azure_map
+    assert any("Azure" in user for user in runner.users[:2])
+
+
 async def test_run_case_live_answers_missing_facts_and_runs_on(
     make_ctx: MakeCtx, stubs: Stubs
 ) -> None:

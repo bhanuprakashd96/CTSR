@@ -4,7 +4,7 @@ An eval-builder agent (role `eval_builder`, docs MCP and official-page tools) pi
 architectures, reverse-derives the business requirement each one solves and keeps the published
 design as the reference answer. Run live with `CSA_LIVE=1`:
 
-    uv run python -m evals.build_golden --count 15 [--cloud gcp|aws]
+    uv run python -m evals.build_golden --count 15 [--cloud gcp|aws|azure]
 """
 
 from __future__ import annotations
