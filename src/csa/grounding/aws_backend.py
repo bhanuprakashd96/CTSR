@@ -36,7 +36,11 @@ PRICING_SUFFIX = "_pricing"
 def client_config(tool_timeout_s: float) -> Config:
     """No botocore retries: `with_fallback` is the only retry layer."""
     seconds = tool_timeout_s * CLIENT_TIMEOUT_SHARE
-    return Config(retries={"max_attempts": 1}, connect_timeout=seconds, read_timeout=seconds)
+    return Config(
+        retries={"total_max_attempts": 1, "mode": "standard"},
+        connect_timeout=seconds,
+        read_timeout=seconds,
+    )
 
 
 def price_pages(source_map: SourceMap) -> dict[str, str]:

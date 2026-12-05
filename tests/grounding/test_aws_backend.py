@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import httpx
+import pytest
 import respx
 from botocore.exceptions import NoCredentialsError
 from langchain_core.tools import BaseTool, StructuredTool
@@ -300,6 +301,23 @@ async def test_aws_boto3_calls_time_out_into_unverified(
     assert await tools.service_names() is None
 
 
+async def test_aws_catalog_models_time_out_into_none(
+    s: Settings, client: httpx.AsyncClient
+) -> None:
+    class SlowBedrock(StubBedrock):
+        def list_foundation_models(self, **_: Any) -> dict[str, Any]:
+            time.sleep(0.5)
+            return super().list_foundation_models()
+
+    tools = box(s, client, bedrock=SlowBedrock(), timeout_s=0.05)
+    assert await tools.catalog_models() is None
+    backend = AwsBackend(
+        docs_tools=[], pricing=StubPricing(), bedrock=SlowBedrock(), timeout_s=0.05
+    )
+    with pytest.raises(TimeoutError):
+        await backend.catalog_models(None)
+
+
 async def test_aws_service_codes_are_described_once_per_backend(
     s: Settings, client: httpx.AsyncClient
 ) -> None:
@@ -316,9 +334,9 @@ async def test_aws_service_codes_are_described_once_per_backend(
     assert Counting.calls == 1
 
 
-def test_aws_clients_do_not_retry_and_time_out_inside_the_tool_timeout() -> None:
+def test_aws_clients_do_not_retry() -> None:
     config = client_config(30.0)
-    assert config.retries == {"max_attempts": 1}
+    assert config.retries == {"total_max_attempts": 1, "mode": "standard"}
     assert config.connect_timeout == config.read_timeout == 15.0
 
 
