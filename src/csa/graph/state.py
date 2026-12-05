@@ -10,6 +10,7 @@ from langgraph.graph.message import add_messages
 
 from csa.schemas.base import Frozen
 from csa.schemas.brief import Approach, RequirementBrief, ScopeAssessment
+from csa.schemas.cloud import DEFAULT_CLOUD, Cloud
 from csa.schemas.decision import DecisionRecord
 from csa.schemas.design import (
     AcceptedRisk,
@@ -76,6 +77,7 @@ class DesignState(TypedDict, total=False):
     profile: OrgProfile
     requirements: list[Any]
     # Framing and gates
+    cloud: Cloud
     brief: RequirementBrief
     scope: ScopeAssessment
     approved_decomposition: Any
@@ -128,6 +130,11 @@ class DesignState(TypedDict, total=False):
     stage_notes: Annotated[list[str], append_or_reset]
     package_path: str
     manifest: Any
+
+
+def design_cloud(state: DesignState) -> Cloud:
+    """The cloud this run designs for; GCP until framing has picked one."""
+    return state.get("cloud") or DEFAULT_CLOUD
 
 
 def effective_profile(state: DesignState) -> OrgProfile:

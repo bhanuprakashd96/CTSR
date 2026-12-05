@@ -16,7 +16,7 @@ from csa.config import config_hash
 from csa.context import RunContext
 from csa.deliverables.export import export_package
 from csa.deliverables.package import all_records, write_package
-from csa.graph.state import DesignState, effective_profile
+from csa.graph.state import DesignState, design_cloud, effective_profile
 from csa.memory.store import NS
 from csa.memory.versions import (
     DesignVersion,
@@ -224,7 +224,7 @@ async def composer_node(state: DesignState, *, ctx: RunContext) -> dict[str, Any
         "manifest": draft.manifest,
     }
     if program is not None:
-        base = state.get("design") or CloudDesign(cloud="gcp", records=[])
+        base = state.get("design") or CloudDesign(cloud=design_cloud(state), records=[])
         views = [*base.views, program_view(program, project)]
         packaged = {**packaged, "design": base.model_copy(update={"views": views})}
     write_package(packaged, out)

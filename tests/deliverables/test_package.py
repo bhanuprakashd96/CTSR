@@ -13,7 +13,7 @@ from csa.deliverables.render import NOTE_FILE
 from csa.schemas.decision import COVERAGE_GROUPS, UNVERIFIED, CoverageArea
 from csa.schemas.diagram import DiagramEdge, DiagramView
 from csa.schemas.manifest import RunManifest
-from tests.deliverables.conftest import MANIFEST, make_design, make_state, rec
+from tests.deliverables.conftest import BRIEF, MANIFEST, make_design, make_state, rec
 from tests.grounding.conftest import evidence
 
 ARC42_HEADINGS = [
@@ -266,3 +266,13 @@ def test_not_needed_record_does_not_break_the_adr_section(package: Path) -> None
 
 def test_stack_rows_link_to_their_adr(package: Path) -> None:
     assert "[rec-api_gateway](#adr-rec-api_gateway)" in (package / "design.md").read_text()
+
+
+def test_aws_run_never_falls_back_to_gcp(tmp_path: Path) -> None:
+    brief = BRIEF.model_copy(update={"named_clouds": ["aws"]})
+    state = make_state(manifest=MANIFEST, cloud="aws", brief=brief)
+    del state["design"]
+
+    out = write_package(state, tmp_path / "pkg")
+
+    assert "GCP design" not in (out / "design.md").read_text("utf-8")

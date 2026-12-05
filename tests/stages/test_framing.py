@@ -48,18 +48,28 @@ async def test_missing_facts_pause_does_not_rerun_framing_until_answered(
 
 
 async def test_aws_named_note_emitted_at_framing(make_ctx: MakeCtx, store: InMemoryStore) -> None:
+    runner = FakeAgentRunner({"framing": [framed(brief_over={"named_clouds": ["aws", "gcp"]})]})
+    graph = build_graph(make_ctx(runner), store)
+
+    result = await graph.ainvoke(human("Build it on AWS"), cfg())
+
+    assert cloud_note(["aws", "gcp"]) in result["stage_notes"]
+
+
+async def test_framing_picks_the_named_cloud(make_ctx: MakeCtx, store: InMemoryStore) -> None:
     runner = FakeAgentRunner({"framing": [framed(brief_over={"named_clouds": ["aws"]})]})
     graph = build_graph(make_ctx(runner), store)
 
     result = await graph.ainvoke(human("Build it on AWS"), cfg())
 
-    assert cloud_note(["aws"]) in result["stage_notes"]
+    assert result["cloud"] == "aws"
+    assert cloud_note(["aws"]) is None
 
 
 async def test_cloud_note_not_duplicated_when_framing_reruns(
     make_ctx: MakeCtx, store: InMemoryStore
 ) -> None:
-    named = {"named_clouds": ["aws"]}
+    named = {"named_clouds": ["aws", "gcp"]}
     runner = FakeAgentRunner(
         {"framing": [framed(brief_over={**named, **MISSING}), framed(brief_over=named)]}
     )
@@ -69,7 +79,7 @@ async def test_cloud_note_not_duplicated_when_framing_reruns(
 
     result = await graph.ainvoke(Command(resume="no"), config)
 
-    assert result["stage_notes"].count(cloud_note(["aws"])) == 1
+    assert result["stage_notes"].count(cloud_note(["aws", "gcp"])) == 1
 
 
 async def test_named_product_captured_in_brief(make_ctx: MakeCtx, store: InMemoryStore) -> None:

@@ -12,7 +12,7 @@ from langgraph.store.base import BaseStore
 from langgraph.types import Command
 
 from csa.context import RunContext
-from csa.graph.routing import cloud_note
+from csa.graph.routing import cloud_note, select_cloud
 from csa.graph.state import DesignState, effective_profile
 from csa.memory.store import NS
 from csa.requirements.model import RequirementKind
@@ -123,7 +123,12 @@ async def framing_node(state: DesignState, *, ctx: RunContext) -> Command[Any]:
     )
     brief = out.brief if asking or not out.brief.missing_critical else _at_cap(out.brief)
     block = _compliance_block(out, profile, state)
-    update: dict[str, Any] = {"brief": brief, "scope": out.scope, "compliance_block": block}
+    update: dict[str, Any] = {
+        "brief": brief,
+        "scope": out.scope,
+        "compliance_block": block,
+        "cloud": select_cloud(brief.named_clouds),
+    }
     note = cloud_note(brief.named_clouds)
     if note and note not in state.get("stage_notes", []):
         update["stage_notes"] = [note]

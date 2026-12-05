@@ -38,6 +38,6 @@ Rules:
 - The organisation profile and the guardrails are requirements, not suggestions.
 - Past designs are context to learn from, never a template to copy. Do not carry their decisions
   over unless this requirement states the same need.
-- Stage 1 designs for GCP only. Record any other cloud the requester names in `named_clouds` and
-  carry on; do not ask about it.
+- Record every cloud the requester names in `named_clouds`; do not ask which to use. One cloud is
+  designed per run: the first named cloud with a design profile (GCP or AWS), else GCP.
 - Never invent a number the requester did not give.

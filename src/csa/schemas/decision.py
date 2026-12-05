@@ -190,11 +190,11 @@ class DecisionRecord(Frozen):
     layer: CoverageArea | None
     question: str
     chosen: str
-    provider: Literal["gcp", "third_party", "oss", "none"]
+    provider: Literal["gcp", "aws", "azure", "third_party", "oss", "none"]
     vendor: str | None = None
     catalog_ids: list[str] = []
     launch_stage: Literal["ga", "preview", "n/a"] = "n/a"
-    model_surface: Literal["vertex_ai", "gemini_api"] | None = None
+    model_surface: Literal["vertex_ai", "gemini_api", "bedrock", "azure_foundry"] | None = None
     why: str
     alternatives: list[Alternative]
     flips_when: str

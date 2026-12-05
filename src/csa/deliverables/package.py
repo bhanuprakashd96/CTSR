@@ -15,7 +15,7 @@ from csa.deliverables.mermaid import to_mermaid, view_stem
 from csa.deliverables.minutes import write_minutes
 from csa.deliverables.render import NOTE_FILE, render_views
 from csa.graph.routing import cloud_note
-from csa.graph.state import DesignState, effective_profile
+from csa.graph.state import DesignState, design_cloud, effective_profile
 from csa.memory.versions import DECISIONS_FILE
 from csa.requirements.trace import TraceIndex
 from csa.schemas.decision import COVERAGE_GROUPS, UNVERIFIED, DecisionRecord, Evidence
@@ -639,7 +639,7 @@ def write_package(state: DesignState, out_dir: str | Path) -> Path:
     package that carries its error. `state["manifest"]` is required."""
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
-    design = state.get("design") or CloudDesign(cloud="gcp", records=[])
+    design = state.get("design") or CloudDesign(cloud=design_cloud(state), records=[])
     manifest: RunManifest = state["manifest"]
     views, dropped = _drop_dangling_edges(design.views)
     design = design.model_copy(update={"views": views})

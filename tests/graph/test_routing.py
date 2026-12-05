@@ -88,8 +88,7 @@ def test_next_stage_rejects_terminal_and_unknown() -> None:
 def test_cloud_note_cases() -> None:
     assert cloud_note(["gcp"]) is None
     assert "no cloud" in (cloud_note([]) or "").lower()
-    aws = cloud_note(["aws"]) or ""
-    assert "aws" in aws.lower() and "GCP" in aws
+    assert cloud_note(["aws"]) is None
     both = cloud_note(["gcp", "azure"]) or ""
     assert "azure" in both.lower() and "gcp design" in both.lower()
 

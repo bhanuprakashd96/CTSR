@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 from csa.graph.state import ConstraintDelta, DesignState, RefinementKind
+from csa.schemas.cloud import DEFAULT_CLOUD, DESIGNABLE_CLOUDS, Cloud
 
 STAGES = (
     "framing",
@@ -51,12 +52,28 @@ def next_stage(current: str, state: DesignState) -> str:
     return STAGES[STAGES.index(current) + 1]
 
 
-def cloud_note(named_clouds: Sequence[str]) -> str | None:
-    """Visible note when the requirement doesn't ask for GCP only (Stage 1 designs GCP)."""
-    if not named_clouds:
-        return "No cloud was named; this is a GCP design (Stage 1 supports GCP only)."
-    others = [c for c in named_clouds if c != "gcp"]
-    if not others:
+_CLOUD_NAMES: dict[Cloud, str] = {"gcp": "GCP", "aws": "AWS", "azure": "Azure"}
+_THREE_CLOUD_TAIL = "(three-cloud mode arrives in Stage 3)"
+
+
+def select_cloud(named: Sequence[str]) -> Cloud:
+    """First named cloud that has a profile; GCP when none qualifies."""
+    return next((c for c in named if c in DESIGNABLE_CLOUDS), DEFAULT_CLOUD)
+
+
+def cloud_note(named: Sequence[str]) -> str | None:
+    """Visible note when the cloud picked is not simply the one cloud the requester named."""
+    chosen = select_cloud(named)
+    label = _CLOUD_NAMES[chosen]
+    if not named:
+        return f"No cloud was named; this is a GCP design {_THREE_CLOUD_TAIL}."
+    if chosen not in named:
+        return "Azure designs arrive in a later step; this is a GCP design."
+    if len(named) == 1:
         return None
-    named = ", ".join(c.upper() if c == "aws" else c.capitalize() for c in others)
-    return f"You named {named}; Stage 1 supports GCP only, so this is a GCP design."
+    names = ", ".join(_CLOUD_NAMES[c] for c in named)  # type: ignore[index]
+    article = "an" if label[0] in "AEIOU" else "a"
+    return (
+        f"You named {names}; Stage 2 designs one cloud per run, "
+        f"so this is {article} {label} design {_THREE_CLOUD_TAIL}."
+    )

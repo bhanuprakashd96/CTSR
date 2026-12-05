@@ -6,6 +6,7 @@ from datetime import datetime
 from typing import Literal
 
 from csa.schemas.base import Frozen
+from csa.schemas.cloud import Cloud
 from csa.schemas.decision import CoverageArea, DecisionRecord, Evidence
 from csa.schemas.diagram import DiagramView
 from csa.schemas.failure import (
@@ -44,7 +45,7 @@ class PillarFinding(Frozen):
 
 
 class CloudDesign(Frozen):
-    cloud: Literal["gcp"]
+    cloud: Cloud
     records: list[DecisionRecord]
     views: list[DiagramView] = []
     failure_modes: list[FailureMode] = []
