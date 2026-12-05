@@ -688,6 +688,60 @@ async def test_ensure_pages_fetches_l2_once_per_ttl(make: Make) -> None:
     assert env.urls().count(LAMBDA + "sitemap.xml") == 2
 
 
+async def test_ensure_pages_touches_guide_and_evicts_keeping_it(make: Make) -> None:
+    env = aws_env(make, LAMBDA)
+    env.serve(LAMBDA + "toc-contents.json", aws_toc(*LAMBDA_PAGES))
+    env.serve(LAMBDA + "sitemap.xml", urlset(LAMBDA + "extra-page.html"))
+    kept: list[Sequence[str]] = []
+    original = env.dm.evict
+    env.dm.evict = lambda keep=(): (kept.append(tuple(keep)), original(keep))[1]  # type: ignore[method-assign]
+    await env.dm.ensure_directory(AWS)
+    await env.dm.ensure_guide(LAMBDA, wait=True)
+    kept.clear()
+    env.clock.advance(1)
+    assert await env.dm.ensure_pages(LAMBDA) is True
+    assert kept == [(LAMBDA,)]
+    rows = env.store._query("SELECT last_used_at FROM guides WHERE root = ?", (LAMBDA,))
+    assert rows[0][0].startswith(env.clock.now.strftime("%Y-%m-%dT%H"))
+
+
+async def test_failed_recheck_serves_stored_tree_and_reports_stale(make: Make) -> None:
+    env = aws_env(make, LAMBDA)
+    env.serve(LAMBDA + "toc-contents.json", aws_toc(*LAMBDA_PAGES))
+    fresh = await env.dm.browse(AWS, "lambda memory")
+    assert fresh.status == "ok" and fresh.reason is None
+    env.clock.advance(25)
+    env.serve(LAMBDA + "toc-contents.json", status=500)
+    result = await env.dm.browse(AWS, "lambda memory")
+    assert result.status == "ok" and result.reason is not None
+    assert result.reason.startswith("stale")
+    assert titles(result.groups) == titles(fresh.groups)
+    tree = await env.dm.browse(AWS, "", guide=LAMBDA)
+    assert tree.status == "ok" and tree.reason is not None and tree.reason.startswith("stale")
+    assert await env.dm.is_real(LAMBDA + "welcome.html") == "mapped"
+    env.serve(LAMBDA + "toc-contents.json", aws_toc(*LAMBDA_PAGES))
+    assert (await env.dm.browse(AWS, "lambda memory")).reason is None
+
+
+async def test_slow_recheck_serves_stored_tree_within_budget(make: Make) -> None:
+    env = aws_env(make, LAMBDA, config=MapConfig(load_budget_s=0.2))
+    env.serve(LAMBDA + "toc-contents.json", aws_toc(*LAMBDA_PAGES))
+    await env.dm.browse(AWS, "lambda memory")
+    env.clock.advance(25)
+    gate = asyncio.Event()
+
+    async def slow(_request: httpx.Request) -> httpx.Response:
+        await gate.wait()
+        return httpx.Response(200, content=aws_toc(*LAMBDA_PAGES))
+
+    env.world.routes[LAMBDA + "toc-contents.json"] = slow
+    result = await env.dm.browse(AWS, "lambda memory")
+    assert result.status == "ok" and result.reason is not None and result.reason.startswith("stale")
+    assert titles(result.groups)
+    gate.set()
+    await env.dm._loads[LAMBDA]
+
+
 async def test_nearest_never_fetches(make: Make) -> None:
     env = make()
     assert env.dm.nearest("lambda memory", site=AWS) is None

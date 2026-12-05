@@ -35,6 +35,7 @@ TOUCH_INTERVAL_S = 60.0
 MAX_ROUTE_ATTEMPTS = 2
 BACKGROUND_SEED_LOADS = 2
 BYTES_PER_MB = 1024 * 1024
+STALE_REASON = "stale: guide recheck is pending or failing, showing the stored tree"
 
 
 def utcnow() -> datetime:
@@ -196,13 +197,21 @@ class DocsMap:
             self._touch(root)
             return "ready"
         task = self._task_for(root, lambda: self._load_guide(root))
+        # A loaded guide whose recheck is slow or failing keeps serving its stored tree.
+        fallback: LoadStatus = "ready" if state.complete else "loading"
         if wait:
-            return await asyncio.shield(task)
+            status = await asyncio.shield(task)
+            return "ready" if state.complete and status == "failed" else status
         budget = self._config.load_budget_s if budget_s is None else budget_s
         try:
-            return await asyncio.wait_for(asyncio.shield(task), budget)
+            status = await asyncio.wait_for(asyncio.shield(task), budget)
         except TimeoutError:
-            return "loading"
+            return fallback
+        return "ready" if state.complete and status == "failed" else status
+
+    def _is_stale(self, root: str) -> bool:
+        state = self._store.guide_state(root)
+        return state is not None and state.complete and self._recheck_due(state)
 
     async def _load_guide(self, root: str) -> LoadStatus:
         try:
@@ -211,10 +220,14 @@ class DocsMap:
             log.warning("guide load failed for %s", root, exc_info=True)
             return "failed"
         if status == "ready":
-            self._store.touch(root, self._clock())
-            self._touched[root] = self._clock()
+            self._touch_now(root)
             self.evict(keep=[root])
         return status
+
+    def _touch_now(self, root: str) -> None:
+        now = self._clock()
+        self._touched[root] = now
+        self._store.touch(root, now)
 
     async def _load_toc(self, root: str) -> LoadStatus:
         guide = self._store.guide_by_root(root)
@@ -345,6 +358,8 @@ class DocsMap:
                 return "failed"
             nodes = nodes_from_entries(guide, entries, self._scope(guide.site), source="sitemap")
             self._store.merge_l2(guide.root, nodes, self._clock())
+            self._touch_now(guide.root)
+            self.evict(keep=[guide.root])
         except Exception:
             log.warning("page list load failed for %s", guide.root, exc_info=True)
             return "failed"
@@ -370,8 +385,12 @@ class DocsMap:
 
         await self.ensure_directory(site, budget_s=remaining())
         if query == "" and guide is not None:
-            return await self._tree(guide, node, limit, offset, remaining())
-        return await self._search(site, query, limit, remaining)
+            result = await self._tree(guide, node, limit, offset, remaining())
+        else:
+            result = await self._search(site, query, limit, remaining)
+        if result.status == "ok" and any(self._is_stale(g.base) for g in result.groups):
+            return result.model_copy(update={"reason": STALE_REASON})
+        return result
 
     async def _tree(
         self, root: str, node: str | None, limit: int, offset: int, budget_s: float
