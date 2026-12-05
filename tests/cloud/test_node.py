@@ -9,7 +9,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.store.memory import InMemoryStore
 
 from csa.cloud.collector import collect, file_text
-from csa.cloud.gcp_agent import cloud_design_node
+from csa.cloud.design_agent import cloud_design_node
 from csa.context import RunContext
 from csa.graph.state import DesignState
 from csa.grounding.source_map import SourceMap
@@ -38,8 +38,8 @@ class Factory:
         self.agent = agent
         self.calls: list[tuple[Any, dict[str, Any]]] = []
 
-    def __call__(self, ctx: RunContext, areas: Any, **kw: Any) -> FakeDesignAgent:
-        self.calls.append((areas, kw))
+    def __call__(self, ctx: RunContext, cloud: str, areas: Any, **kw: Any) -> FakeDesignAgent:
+        self.calls.append((areas, {"cloud": cloud, **kw}))
         return self.agent
 
 
@@ -286,3 +286,15 @@ async def test_design_stage_builds_the_agent_and_design_for_the_state_cloud(
     out = await run(ctx, cloud="aws")
     assert factory.calls[0][1]["cloud"] == "aws"
     assert out["design"].cloud == "aws"
+
+
+async def test_aws_node_uses_the_aws_lead_and_tools(
+    make_ctx: Callable[..., RunContext], gcp_map: SourceMap
+) -> None:
+    factory = Factory(FakeDesignAgent(design_files([rec("D-db", "operational_db")])))
+    ctx = make_ctx(design_agent_factory=factory, source_maps={"aws": gcp_map})
+    out = await run(ctx, cloud="aws")
+    assert out["design"].cloud == "aws"
+    files = factory.agent.inputs[0]["files"]
+    assert "/skills/aws_lead/official-source-research/SKILL.md" in files
+    assert not any(p.startswith("/skills/gcp_lead/") for p in files)

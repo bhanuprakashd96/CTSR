@@ -77,7 +77,7 @@ class Designer:
         self.agent = FakeDesignAgent(design_files(records))
         self.calls = 0
 
-    def __call__(self, ctx: Any, areas: Any, **_: Any) -> FakeDesignAgent:
+    def __call__(self, ctx: Any, cloud: Any, areas: Any, **_: Any) -> FakeDesignAgent:
         self.calls += 1
         return self.agent
 

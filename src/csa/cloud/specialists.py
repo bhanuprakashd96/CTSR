@@ -1,4 +1,4 @@
-"""Coverage-group specialists of the GCP design Deep Agent, and the pieces they share with the
+"""Coverage-group specialists of the cloud design Deep Agent, and the pieces they share with the
 lead: prompt sections, skills as virtual files, and the per-role middleware stack."""
 
 from __future__ import annotations
@@ -11,7 +11,7 @@ from typing import Any
 from deepagents import SubAgent
 from langchain.agents.middleware import AgentMiddleware
 
-from csa.cloud.profiles import source_map_for, tools_for
+from csa.cloud.profiles import cloud_section, profile_for, source_map_for, tools_for
 from csa.config import model_for
 from csa.context import RunContext
 from csa.grounding.evidence import all_vendor_hosts, load_vendors
@@ -132,9 +132,9 @@ def design_sections(
 
 def specialist_specs(
     ctx: RunContext,
+    cloud: Cloud,
     areas: Iterable[CoverageArea | str] | None,
     *,
-    cloud: Cloud,
     profile: OrgProfile,
     library: Sequence[StandardsPack],
     shared: Sequence[Any] = (),
@@ -142,11 +142,13 @@ def specialist_specs(
     """One Deep Agents subagent per coverage group touching `areas` (all groups when None)."""
     source_map = source_map_for(ctx, cloud)
     tools = tools_for(ctx, cloud)
+    display_name = profile_for(cloud).display_name
     specs: list[SubAgent] = []
     for group in groups_for(areas):
         members = COVERAGE_GROUPS[group]
         sections = [
             ctx.prompts.get("specialist").text,
+            cloud_section(cloud),
             f"## Your coverage group: {group}\nAreas: {', '.join(a.value for a in members)}",
             sources_section(source_map, members),
             *design_sections(ctx, members, profile=profile, library=library, shared=shared),
@@ -154,7 +156,7 @@ def specialist_specs(
         specs.append(
             {
                 "name": group,
-                "description": f"GCP specialist for the {group} coverage group: designs "
+                "description": f"{display_name} specialist for the {group} coverage group: designs "
                 f"{', '.join(a.value for a in members)} and writes their decision records.",
                 "system_prompt": "\n\n".join(s for s in sections if s),
                 "tools": tools.as_langchain_tools(group),

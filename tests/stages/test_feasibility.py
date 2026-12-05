@@ -63,7 +63,7 @@ async def test_tools_match_the_role_policy_and_skills_are_offered(
     _, runner = await run(make_grounded_ctx, run_node, output())
     [(role, system, _, schema, tools)] = runner.calls
     assert (role, schema) == ("feasibility", FeasibilityOutput)
-    assert set(tools) == set(s.hooks.tool_policy["feasibility"])
+    assert set(tools) == {t for t in s.hooks.tool_policy["feasibility"] if "aws" not in t}
     assert "oss-evaluation" in system and "right-sizing" in system
 
 

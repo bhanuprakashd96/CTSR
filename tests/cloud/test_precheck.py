@@ -7,7 +7,7 @@ from typing import Any
 from langgraph.store.memory import InMemoryStore
 
 from csa.cloud.collector import collect
-from csa.cloud.gcp_agent import precheck
+from csa.cloud.design_agent import precheck
 from csa.context import RunContext
 from csa.schemas.decision import DecisionRecord
 from csa.schemas.profile import OrgProfile

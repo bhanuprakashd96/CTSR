@@ -31,7 +31,8 @@ async def test_tools_match_the_role_policy(
     await run_node(ideation_node, ctx)
     [(role, _, _, schema, tools)] = runner.calls
     assert (role, schema) == ("ideation", IdeationOutput)
-    assert set(tools) == set(s.hooks.tool_policy["ideation"]) - {"load_skill"}
+    gcp_policy = {t for t in s.hooks.tool_policy["ideation"] if "aws" not in t}
+    assert set(tools) == gcp_policy - {"load_skill"}
     assert set(tools) == {
         "search_gcp_docs", "source_map_lookup", "fetch_official_page",
         "oss_project_info", "search_documents", "search_standards",

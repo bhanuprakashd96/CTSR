@@ -1,4 +1,4 @@
-"""The GCP design stage: a Deep Agent lead with one specialist per coverage group, a
+"""The cloud design stage: a Deep Agent lead with one specialist per coverage group, a
 deterministic precheck, one re-ask, and the merge into the run's design."""
 
 from __future__ import annotations
@@ -15,7 +15,7 @@ from langgraph.store.base import BaseStore
 from langgraph.types import Command
 
 from csa.cloud.collector import CollectResult, collect, seed_files
-from csa.cloud.profiles import source_map_for, tools_for
+from csa.cloud.profiles import profile_for, source_map_for, tools_for
 from csa.cloud.specialists import (
     SPECIALIST_SKILLS,
     STAGE,
@@ -40,7 +40,6 @@ from csa.schemas.profile import OrgProfile
 from csa.standards.guardrails import check_hard_guardrails
 from csa.standards.model import StandardsPack
 
-LEAD = "gcp_lead"
 LEAD_SKILLS = (*SPECIALIST_SKILLS, "c4-diagramming", "fmea", "stride-threat-modelling")
 COMPLIANCE_GATE = "compliance_gate"
 PREVIEW = "preview"
@@ -58,6 +57,7 @@ def _areas(areas: Iterable[CoverageArea | str] | None) -> list[CoverageArea] | N
 
 def lead_prompt(
     ctx: RunContext,
+    cloud: Cloud,
     areas: Sequence[CoverageArea] | None,
     *,
     profile: OrgProfile,
@@ -67,7 +67,7 @@ def lead_prompt(
     groups = groups_for(areas)
     scope = list(CoverageArea) if areas is None else list(areas)
     sections = [
-        ctx.prompts.get(LEAD).text,
+        ctx.prompts.get(profile_for(cloud).lead_role).text,
         "## Specialists to run\n" + "\n".join(f"- {g}" for g in groups),
         *design_sections(ctx, scope, profile=profile, library=library, shared=shared),
     ]
@@ -76,9 +76,9 @@ def lead_prompt(
 
 def default_design_agent_factory(
     ctx: RunContext,
+    cloud: Cloud,
     areas: Iterable[CoverageArea | str] | None,
     *,
-    cloud: Cloud,
     profile: OrgProfile,
     library: Sequence[StandardsPack],
     shared: Sequence[Any] = (),
@@ -86,22 +86,28 @@ def default_design_agent_factory(
     """The lead Deep Agent over the specialists touching `areas`. It has no checkpointer: each
     invocation is self-contained and the calling graph node is the unit of durability."""
     scope = _areas(areas)
+    lead = profile_for(cloud).lead_role
     return create_deep_agent(
-        model=role_model(ctx, LEAD, "reasoning"),
-        tools=tools_for(ctx, cloud).as_langchain_tools(LEAD),
-        system_prompt=lead_prompt(ctx, scope, profile=profile, library=library, shared=shared),
-        subagents=specialist_specs(
-            ctx, scope, cloud=cloud, profile=profile, library=library, shared=shared
+        model=role_model(ctx, lead, "reasoning"),
+        tools=tools_for(ctx, cloud).as_langchain_tools(lead),
+        system_prompt=lead_prompt(
+            ctx, cloud, scope, profile=profile, library=library, shared=shared
         ),
-        skills=[skill_source(LEAD)],
-        middleware=agent_middleware(ctx, LEAD, "reasoning"),
+        subagents=specialist_specs(
+            ctx, cloud, scope, profile=profile, library=library, shared=shared
+        ),
+        skills=[skill_source(lead)],
+        middleware=agent_middleware(ctx, lead, "reasoning"),
         checkpointer=False,
     )
 
 
-def agent_skill_files(ctx: RunContext, areas: Sequence[CoverageArea] | None) -> dict[str, str]:
-    """Skill files for the lead and each specialist that runs over `areas`."""
-    skills = {LEAD: role_skills(ctx, LEAD, LEAD_SKILLS)}
+def agent_skill_files(
+    ctx: RunContext, cloud: Cloud, areas: Sequence[CoverageArea] | None
+) -> dict[str, str]:
+    """Skill files for the cloud's lead and each specialist that runs over `areas`."""
+    lead = profile_for(cloud).lead_role
+    skills = {lead: role_skills(ctx, lead, LEAD_SKILLS)}
     skills |= {g: role_skills(ctx, g, SPECIALIST_SKILLS) for g in groups_for(areas)}
     return skill_files(skills)
 
@@ -251,9 +257,9 @@ async def cloud_design_node(state: DesignState, *, ctx: RunContext) -> Command[s
     found = ctx.shared_decisions_for(state, ctx)
     shared = await found if inspect.isawaitable(found) else found
     agent = ctx.design_agent_factory(
-        ctx, areas, cloud=cloud, profile=profile, library=library, shared=shared
+        ctx, cloud, areas, profile=profile, library=library, shared=shared
     )
-    seed = {**agent_skill_files(ctx, areas), **(seed_files(previous) if previous else {})}
+    seed = {**agent_skill_files(ctx, cloud, areas), **(seed_files(previous) if previous else {})}
     task = HumanMessage(_task_message(state, areas, previous is not None))
     known = {r.id for r in state.get("requirements") or []}
 

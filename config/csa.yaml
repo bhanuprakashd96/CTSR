@@ -57,6 +57,7 @@ roles:
   - ideation
   - feasibility
   - gcp_lead
+  - aws_lead
   - non_functional_targets
   - identity_access
   - edge

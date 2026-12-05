@@ -1,88 +1,98 @@
 # Default tool policy: role -> the only tools that role may use (deny by default).
 # Loaded from beside csa.yaml and merged under hooks.tool_policy; a role set in csa.yaml
 # (or via CSA__HOOKS__TOOL_POLICY__<ROLE>) replaces its entry here.
-# Deep Agent roles (gcp_lead and one specialist per coverage group) get the deepagents
-# built-ins; only gcp_lead gets `task`. Every other role gets `load_skill`.
+# Deep Agent roles (gcp_lead, aws_lead and one specialist per coverage group) get the deepagents
+# built-ins; only the leads get `task`. Every other role gets `load_skill`.
 # Critics and stakeholders are read-only.
 framing: [load_skill, search_documents, search_standards]
-ideation: [load_skill, search_gcp_docs, source_map_lookup, fetch_official_page, oss_project_info, search_documents,
-  search_standards]
-feasibility: [load_skill, search_gcp_docs, source_map_lookup, fetch_official_page, oss_project_info, search_documents,
-  search_standards, gcp_price_lookup, web_search, fetch_community_page, verify_claim]
-gcp_lead: [write_todos, ls, read_file, write_file, edit_file, glob, grep, task, search_gcp_docs, fetch_official_page,
-  source_map_lookup, oss_project_info, web_search, fetch_community_page, verify_claim, search_documents,
-  search_standards, gcp_price_lookup, gcp_model_catalog]
-non_functional_targets: [write_todos, ls, read_file, write_file, edit_file, glob, grep, search_gcp_docs,
-  fetch_official_page, source_map_lookup, oss_project_info, web_search, fetch_community_page, verify_claim,
-  search_documents, search_standards, gcp_price_lookup]
-identity_access: [write_todos, ls, read_file, write_file, edit_file, glob, grep, search_gcp_docs, fetch_official_page,
-  source_map_lookup, oss_project_info, web_search, fetch_community_page, verify_claim, search_documents,
-  search_standards, gcp_price_lookup]
-edge: [write_todos, ls, read_file, write_file, edit_file, glob, grep, search_gcp_docs, fetch_official_page,
-  source_map_lookup, oss_project_info, web_search, fetch_community_page, verify_claim, search_documents,
-  search_standards, gcp_price_lookup]
-foundation: [write_todos, ls, read_file, write_file, edit_file, glob, grep, search_gcp_docs, fetch_official_page,
-  source_map_lookup, oss_project_info, web_search, fetch_community_page, verify_claim, search_documents,
-  search_standards, gcp_price_lookup]
-compute_infra: [write_todos, ls, read_file, write_file, edit_file, glob, grep, search_gcp_docs, fetch_official_page,
-  source_map_lookup, oss_project_info, web_search, fetch_community_page, verify_claim, search_documents,
-  search_standards, gcp_price_lookup]
-ai_platform: [write_todos, ls, read_file, write_file, edit_file, glob, grep, search_gcp_docs, fetch_official_page,
-  source_map_lookup, oss_project_info, web_search, fetch_community_page, verify_claim, search_documents,
-  search_standards, gcp_price_lookup, gcp_model_catalog]
-data: [write_todos, ls, read_file, write_file, edit_file, glob, grep, search_gcp_docs, fetch_official_page,
-  source_map_lookup, oss_project_info, web_search, fetch_community_page, verify_claim, search_documents,
-  search_standards, gcp_price_lookup]
-integration: [write_todos, ls, read_file, write_file, edit_file, glob, grep, search_gcp_docs, fetch_official_page,
-  source_map_lookup, oss_project_info, web_search, fetch_community_page, verify_claim, search_documents,
-  search_standards, gcp_price_lookup]
-security_compliance: [write_todos, ls, read_file, write_file, edit_file, glob, grep, search_gcp_docs,
-  fetch_official_page, source_map_lookup, oss_project_info, web_search, fetch_community_page, verify_claim,
-  search_documents, search_standards, gcp_price_lookup]
-delivery: [write_todos, ls, read_file, write_file, edit_file, glob, grep, search_gcp_docs, fetch_official_page,
-  source_map_lookup, oss_project_info, web_search, fetch_community_page, verify_claim, search_documents,
-  search_standards, gcp_price_lookup]
-operations: [write_todos, ls, read_file, write_file, edit_file, glob, grep, search_gcp_docs, fetch_official_page,
-  source_map_lookup, oss_project_info, web_search, fetch_community_page, verify_claim, search_documents,
-  search_standards, gcp_price_lookup]
-quality: [write_todos, ls, read_file, write_file, edit_file, glob, grep, search_gcp_docs, fetch_official_page,
-  source_map_lookup, oss_project_info, web_search, fetch_community_page, verify_claim, search_documents,
-  search_standards, gcp_price_lookup]
-output: [write_todos, ls, read_file, write_file, edit_file, glob, grep, search_gcp_docs, fetch_official_page,
-  source_map_lookup, oss_project_info, web_search, fetch_community_page, verify_claim, search_documents,
-  search_standards, gcp_price_lookup]
-resilience: [write_todos, ls, read_file, write_file, edit_file, glob, grep, search_gcp_docs, fetch_official_page,
-  source_map_lookup, oss_project_info, web_search, fetch_community_page, verify_claim, search_documents,
-  search_standards, gcp_price_lookup]
-finops: [load_skill, search_documents, search_standards, source_map_lookup, search_gcp_docs, fetch_official_page,
-  gcp_price_lookup, verify_claim]
-business_sponsor: [load_skill, search_documents, search_standards, source_map_lookup, search_gcp_docs,
-  fetch_official_page]
-enterprise_architect: [load_skill, search_documents, search_standards, source_map_lookup, search_gcp_docs,
-  fetch_official_page]
-solution_architect: [load_skill, search_documents, search_standards, source_map_lookup, search_gcp_docs,
-  fetch_official_page]
-ciso: [load_skill, search_documents, search_standards, source_map_lookup, search_gcp_docs, fetch_official_page]
-compliance_dpo: [load_skill, search_documents, search_standards, source_map_lookup, search_gcp_docs, fetch_official_page]
-sre: [load_skill, search_documents, search_standards, source_map_lookup, search_gcp_docs, fetch_official_page]
-platform_devops: [load_skill, search_documents, search_standards, source_map_lookup, search_gcp_docs,
-  fetch_official_page]
-data_architect: [load_skill, search_documents, search_standards, source_map_lookup, search_gcp_docs, fetch_official_page]
-engineering_lead: [load_skill, search_documents, search_standards, source_map_lookup, search_gcp_docs,
-  fetch_official_page]
-qa_lead: [load_skill, search_documents, search_standards, source_map_lookup, search_gcp_docs, fetch_official_page]
-ux_advocate: [load_skill, search_documents, search_standards, source_map_lookup, search_gcp_docs, fetch_official_page]
-project_manager: [load_skill, search_documents, search_standards, source_map_lookup, search_gcp_docs,
-  fetch_official_page]
-ai_ml_lead: [load_skill, search_documents, search_standards, source_map_lookup, search_gcp_docs, fetch_official_page,
-  gcp_model_catalog]
-procurement: [load_skill, search_documents, search_standards, source_map_lookup, search_gcp_docs, fetch_official_page,
-  oss_project_info]
-arbiter: [load_skill, search_documents, search_standards, source_map_lookup, search_gcp_docs, fetch_official_page,
+ideation: [load_skill, search_gcp_docs, search_aws_docs, source_map_lookup, fetch_official_page, oss_project_info,
+  search_documents, search_standards]
+feasibility: [load_skill, search_gcp_docs, search_aws_docs, source_map_lookup, fetch_official_page, oss_project_info,
+  search_documents, search_standards, gcp_price_lookup, aws_price_lookup, web_search, fetch_community_page,
   verify_claim]
-devils_advocate: [load_skill, search_documents, search_standards, source_map_lookup, search_gcp_docs,
+gcp_lead: [write_todos, ls, read_file, write_file, edit_file, glob, grep, task, search_gcp_docs, search_aws_docs,
+  fetch_official_page, source_map_lookup, oss_project_info, web_search, fetch_community_page, verify_claim,
+  search_documents, search_standards, gcp_price_lookup, aws_price_lookup, gcp_model_catalog, aws_model_catalog]
+aws_lead: [write_todos, ls, read_file, write_file, edit_file, glob, grep, task, search_aws_docs, fetch_official_page,
+  source_map_lookup, oss_project_info, web_search, fetch_community_page, verify_claim, search_documents,
+  search_standards, aws_price_lookup, aws_model_catalog]
+non_functional_targets: [write_todos, ls, read_file, write_file, edit_file, glob, grep, search_gcp_docs,
+  search_aws_docs, fetch_official_page, source_map_lookup, oss_project_info, web_search, fetch_community_page,
+  verify_claim, search_documents, search_standards, gcp_price_lookup, aws_price_lookup]
+identity_access: [write_todos, ls, read_file, write_file, edit_file, glob, grep, search_gcp_docs, search_aws_docs,
+  fetch_official_page, source_map_lookup, oss_project_info, web_search, fetch_community_page, verify_claim,
+  search_documents, search_standards, gcp_price_lookup, aws_price_lookup]
+edge: [write_todos, ls, read_file, write_file, edit_file, glob, grep, search_gcp_docs, search_aws_docs,
+  fetch_official_page, source_map_lookup, oss_project_info, web_search, fetch_community_page, verify_claim,
+  search_documents, search_standards, gcp_price_lookup, aws_price_lookup]
+foundation: [write_todos, ls, read_file, write_file, edit_file, glob, grep, search_gcp_docs, search_aws_docs,
+  fetch_official_page, source_map_lookup, oss_project_info, web_search, fetch_community_page, verify_claim,
+  search_documents, search_standards, gcp_price_lookup, aws_price_lookup]
+compute_infra: [write_todos, ls, read_file, write_file, edit_file, glob, grep, search_gcp_docs, search_aws_docs,
+  fetch_official_page, source_map_lookup, oss_project_info, web_search, fetch_community_page, verify_claim,
+  search_documents, search_standards, gcp_price_lookup, aws_price_lookup]
+ai_platform: [write_todos, ls, read_file, write_file, edit_file, glob, grep, search_gcp_docs, search_aws_docs,
+  fetch_official_page, source_map_lookup, oss_project_info, web_search, fetch_community_page, verify_claim,
+  search_documents, search_standards, gcp_price_lookup, aws_price_lookup, gcp_model_catalog, aws_model_catalog]
+data: [write_todos, ls, read_file, write_file, edit_file, glob, grep, search_gcp_docs, search_aws_docs,
+  fetch_official_page, source_map_lookup, oss_project_info, web_search, fetch_community_page, verify_claim,
+  search_documents, search_standards, gcp_price_lookup, aws_price_lookup]
+integration: [write_todos, ls, read_file, write_file, edit_file, glob, grep, search_gcp_docs, search_aws_docs,
+  fetch_official_page, source_map_lookup, oss_project_info, web_search, fetch_community_page, verify_claim,
+  search_documents, search_standards, gcp_price_lookup, aws_price_lookup]
+security_compliance: [write_todos, ls, read_file, write_file, edit_file, glob, grep, search_gcp_docs, search_aws_docs,
+  fetch_official_page, source_map_lookup, oss_project_info, web_search, fetch_community_page, verify_claim,
+  search_documents, search_standards, gcp_price_lookup, aws_price_lookup]
+delivery: [write_todos, ls, read_file, write_file, edit_file, glob, grep, search_gcp_docs, search_aws_docs,
+  fetch_official_page, source_map_lookup, oss_project_info, web_search, fetch_community_page, verify_claim,
+  search_documents, search_standards, gcp_price_lookup, aws_price_lookup]
+operations: [write_todos, ls, read_file, write_file, edit_file, glob, grep, search_gcp_docs, search_aws_docs,
+  fetch_official_page, source_map_lookup, oss_project_info, web_search, fetch_community_page, verify_claim,
+  search_documents, search_standards, gcp_price_lookup, aws_price_lookup]
+quality: [write_todos, ls, read_file, write_file, edit_file, glob, grep, search_gcp_docs, search_aws_docs,
+  fetch_official_page, source_map_lookup, oss_project_info, web_search, fetch_community_page, verify_claim,
+  search_documents, search_standards, gcp_price_lookup, aws_price_lookup]
+output: [write_todos, ls, read_file, write_file, edit_file, glob, grep, search_gcp_docs, search_aws_docs,
+  fetch_official_page, source_map_lookup, oss_project_info, web_search, fetch_community_page, verify_claim,
+  search_documents, search_standards, gcp_price_lookup, aws_price_lookup]
+resilience: [write_todos, ls, read_file, write_file, edit_file, glob, grep, search_gcp_docs, search_aws_docs,
+  fetch_official_page, source_map_lookup, oss_project_info, web_search, fetch_community_page, verify_claim,
+  search_documents, search_standards, gcp_price_lookup, aws_price_lookup]
+finops: [load_skill, search_documents, search_standards, source_map_lookup, search_gcp_docs, search_aws_docs,
+  fetch_official_page, gcp_price_lookup, aws_price_lookup, verify_claim]
+business_sponsor: [load_skill, search_documents, search_standards, source_map_lookup, search_gcp_docs,
+  search_aws_docs, fetch_official_page]
+enterprise_architect: [load_skill, search_documents, search_standards, source_map_lookup, search_gcp_docs,
+  search_aws_docs, fetch_official_page]
+solution_architect: [load_skill, search_documents, search_standards, source_map_lookup, search_gcp_docs,
+  search_aws_docs, fetch_official_page]
+ciso: [load_skill, search_documents, search_standards, source_map_lookup, search_gcp_docs, search_aws_docs,
+  fetch_official_page]
+compliance_dpo: [load_skill, search_documents, search_standards, source_map_lookup, search_gcp_docs, search_aws_docs,
+  fetch_official_page]
+sre: [load_skill, search_documents, search_standards, source_map_lookup, search_gcp_docs, search_aws_docs,
+  fetch_official_page]
+platform_devops: [load_skill, search_documents, search_standards, source_map_lookup, search_gcp_docs, search_aws_docs,
+  fetch_official_page]
+data_architect: [load_skill, search_documents, search_standards, source_map_lookup, search_gcp_docs, search_aws_docs,
+  fetch_official_page]
+engineering_lead: [load_skill, search_documents, search_standards, source_map_lookup, search_gcp_docs,
+  search_aws_docs, fetch_official_page]
+qa_lead: [load_skill, search_documents, search_standards, source_map_lookup, search_gcp_docs, search_aws_docs,
+  fetch_official_page]
+ux_advocate: [load_skill, search_documents, search_standards, source_map_lookup, search_gcp_docs, search_aws_docs,
+  fetch_official_page]
+project_manager: [load_skill, search_documents, search_standards, source_map_lookup, search_gcp_docs, search_aws_docs,
+  fetch_official_page]
+ai_ml_lead: [load_skill, search_documents, search_standards, source_map_lookup, search_gcp_docs, search_aws_docs,
+  fetch_official_page, gcp_model_catalog, aws_model_catalog]
+procurement: [load_skill, search_documents, search_standards, source_map_lookup, search_gcp_docs, search_aws_docs,
+  fetch_official_page, oss_project_info]
+arbiter: [load_skill, search_documents, search_standards, source_map_lookup, search_gcp_docs, search_aws_docs,
+  fetch_official_page, verify_claim]
+devils_advocate: [load_skill, search_documents, search_standards, source_map_lookup, search_gcp_docs, search_aws_docs,
   fetch_official_page, oss_project_info, web_search, fetch_community_page, verify_claim]
 refine: [load_skill, search_documents, search_standards]
 requirements_analyst: [load_skill, search_documents, search_standards]
 document_extractor: [load_skill]
-eval_builder: [load_skill, search_gcp_docs, fetch_official_page, source_map_lookup]
+eval_builder: [load_skill, search_gcp_docs, search_aws_docs, fetch_official_page, source_map_lookup]

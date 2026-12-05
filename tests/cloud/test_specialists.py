@@ -3,18 +3,22 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
+import httpx
 import pytest
 from langgraph.graph.state import CompiledStateGraph
 
-from csa.cloud import gcp_agent
-from csa.cloud.gcp_agent import LEAD, agent_skill_files, default_design_agent_factory
+from csa.cloud import design_agent
+from csa.cloud.design_agent import agent_skill_files, default_design_agent_factory
 from csa.cloud.specialists import specialist_specs
 from csa.config import Settings
 from csa.context import RunContext
+from csa.grounding.source_map import SourceMap
 from csa.hooks.audit import AuditMiddleware
 from csa.runtime.attempts import AttemptBudgetMiddleware
 from csa.schemas.decision import COVERAGE_GROUPS, CoverageArea
 from csa.schemas.profile import OrgProfile
+from tests.conftest import REPO_ROOT
+from tests.grounding.test_aws_backend import box
 from tests.standards.conftest import control, pack
 
 PROFILE = OrgProfile(approved_regions=["europe-west1"], banned_services=["Cloud Functions"])
@@ -22,7 +26,7 @@ LIBRARY = [pack("wa", [control("wa:db", "must", applies_to=["operational_db"])],
 
 
 def specs(ctx: RunContext, areas: Any = None, **kw: Any) -> list[dict[str, Any]]:
-    return specialist_specs(ctx, areas, cloud="gcp", profile=PROFILE, library=LIBRARY, **kw)
+    return specialist_specs(ctx, "gcp", areas, profile=PROFILE, library=LIBRARY, **kw)
 
 
 def test_one_specialist_per_group_with_fast_model_skills_sources_and_guardrails(
@@ -45,10 +49,10 @@ def test_one_specialist_per_group_with_fast_model_skills_sources_and_guardrails(
     assert "wa:db" in prompt and "europe-west1" in prompt and "Cloud Functions" in prompt
     assert "program uses Cloud Run everywhere" in prompt
     assert "Model memory is never evidence" in prompt
-    skill_paths = agent_skill_files(ctx, None)
+    skill_paths = agent_skill_files(ctx, "gcp", None)
     for group in COVERAGE_GROUPS:
         assert f"/skills/{group}/official-source-research/SKILL.md" in skill_paths
-    assert f"/skills/{LEAD}/fmea/SKILL.md" in skill_paths
+    assert "/skills/gcp_lead/fmea/SKILL.md" in skill_paths
 
 
 def test_models_specialist_prompt_lists_vertex_and_gemini_api_pages(
@@ -69,18 +73,18 @@ def test_rerun_limits_specialists_to_affected_groups(
     ctx = make_ctx()
     found = specs(ctx, [CoverageArea.vector_db, "monitoring", "operational_db"])
     assert [sp["name"] for sp in found] == ["data", "operations"]
-    skill_paths = agent_skill_files(ctx, [CoverageArea.vector_db])
-    assert {p.split("/")[2] for p in skill_paths} == {LEAD, "data"}
+    skill_paths = agent_skill_files(ctx, "gcp", [CoverageArea.vector_db])
+    assert {p.split("/")[2] for p in skill_paths} == {"gcp_lead", "data"}
 
 
 def test_factory_builds_lead_without_checkpointer_and_with_budget_first(
     make_ctx: Callable[..., RunContext], s: Settings, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     seen: dict[str, Any] = {}
-    monkeypatch.setattr(gcp_agent, "create_deep_agent", lambda **kw: seen.update(kw) or "agent")
+    monkeypatch.setattr(design_agent, "create_deep_agent", lambda **kw: seen.update(kw) or "agent")
     ctx = make_ctx()
     assert (
-        default_design_agent_factory(ctx, ["cdn"], cloud="gcp", profile=PROFILE, library=LIBRARY)
+        default_design_agent_factory(ctx, "gcp", ["cdn"], profile=PROFILE, library=LIBRARY)
         == "agent"
     )
     assert seen["checkpointer"] is False
@@ -94,7 +98,41 @@ def test_factory_builds_lead_without_checkpointer_and_with_budget_first(
 
 
 def test_factory_compiles_a_real_deep_agent(make_ctx: Callable[..., RunContext]) -> None:
-    agent = default_design_agent_factory(
-        make_ctx(), None, cloud="gcp", profile=PROFILE, library=LIBRARY
-    )
+    agent = default_design_agent_factory(make_ctx(), "gcp", None, profile=PROFILE, library=LIBRARY)
     assert isinstance(agent, CompiledStateGraph)
+
+
+def aws_ctx(make_ctx: Callable[..., RunContext], s: Settings) -> RunContext:
+    aws_map = SourceMap.load(REPO_ROOT / "config" / "sources" / "aws.yaml")
+    return make_ctx(
+        tools={"aws": box(s, httpx.AsyncClient())},
+        source_maps={"aws": aws_map},
+    )
+
+
+def test_specialist_cloud_section_names_the_provider(
+    make_ctx: Callable[..., RunContext], s: Settings
+) -> None:
+    ctx = aws_ctx(make_ctx, s)
+    found = specialist_specs(ctx, "aws", ["models"], profile=PROFILE, library=LIBRARY)
+    [ai] = found
+    assert ai["description"].startswith("AWS specialist for the ai_platform")
+    prompt = ai["system_prompt"]
+    assert 'provider="aws"' in prompt and "bedrock" in prompt
+    assert "Google" not in prompt and "vertex" not in prompt.lower()
+    names = {t.name for t in ai["tools"]}
+    assert {"search_aws_docs", "aws_price_lookup", "aws_model_catalog"} <= names
+    assert not any("gcp" in n for n in names)
+
+
+def test_aws_factory_builds_the_aws_lead(
+    make_ctx: Callable[..., RunContext], s: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: dict[str, Any] = {}
+    monkeypatch.setattr(design_agent, "create_deep_agent", lambda **kw: seen.update(kw) or "agent")
+    ctx = aws_ctx(make_ctx, s)
+    default_design_agent_factory(ctx, "aws", ["cdn"], profile=PROFILE, library=LIBRARY)
+    assert seen["skills"] == ["/skills/aws_lead/"]
+    assert "lead AWS solution architect" in seen["system_prompt"]
+    assert "Google" not in seen["system_prompt"]
+    assert "aws_model_catalog" in {t.name for t in seen["tools"]}

@@ -11,7 +11,7 @@ import pytest
 from langgraph.graph import END, START, StateGraph
 from langgraph.store.memory import InMemoryStore
 
-from csa.cloud.gcp_agent import cloud_design_node, default_design_agent_factory
+from csa.cloud.design_agent import cloud_design_node, default_design_agent_factory
 from csa.config import load_settings
 from csa.context import build_context
 from csa.graph.state import DesignState

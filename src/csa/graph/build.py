@@ -21,7 +21,7 @@ from langgraph.graph.state import CompiledStateGraph
 from langgraph.store.base import BaseStore
 from langgraph.types import Command
 
-from csa.cloud.gcp_agent import cloud_design_node, default_design_agent_factory
+from csa.cloud.design_agent import cloud_design_node, default_design_agent_factory
 from csa.config import Settings, load_settings
 from csa.context import RunContext, build_context
 from csa.deliverables.package import all_records
