@@ -13,7 +13,7 @@ jobs:
       - run: uv sync --python 3.11 --locked
       - run: uv run ruff check .
       - run: uv run mypy --strict src
-      - run: uv run pytest -m "not live and not integration" --cov=csa --cov-fail-under=80
+      - run: uv run pytest -m "not live and not integration" --cov=csa --cov=sitemapper --cov-fail-under=80
       - name: Coverage >= 95% per critical-path file
         run: |
           for f in src/csa/review/*.py src/csa/requirements/trace.py \

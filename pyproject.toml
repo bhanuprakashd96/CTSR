@@ -24,6 +24,9 @@ dependencies = [
 [project.scripts]
 csa = "csa.cli:main"
 
+[project.optional-dependencies]
+render = ["playwright>=1.48"]
+
 [dependency-groups]
 dev = [
   "pytest==9.2.0",
@@ -42,7 +45,7 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/csa"]
+packages = ["src/csa", "src/sitemapper"]
 
 [tool.ruff]
 line-length = 100
@@ -60,6 +63,10 @@ mypy_path = "src"
 module = ["diagrams", "diagrams.*", "pypandoc"]
 ignore_missing_imports = true
 
+[[tool.mypy.overrides]]
+module = ["playwright", "playwright.*"]
+ignore_missing_imports = true
+
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
@@ -70,4 +77,4 @@ markers = [
 ]
 
 [tool.coverage.run]
-source = ["csa"]
+source = ["csa", "sitemapper"]
