@@ -55,11 +55,13 @@ def test_parse_sets_reads_yaml_values() -> None:
         cli.parse_sets(["no-equals"])
 
 
+@pytest.mark.parametrize("cloud", ["gcp", "aws"])
 @pytest.mark.parametrize(("bad", "code"), [(False, 0), (True, 1)])
 def test_sources_check_reports_broken_links(
     s: Settings,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
+    cloud: str,
     bad: bool,
     code: int,
 ) -> None:
@@ -71,7 +73,7 @@ def test_sources_check_reports_broken_links(
         return {u: ("404" if bad and i == 0 else "ok") for i, u in enumerate(found)}
 
     monkeypatch.setattr(cli, "check_links", fake_check)
-    assert cli.main(["sources", "check", "--cloud", "gcp"], s) == code
+    assert cli.main(["sources", "check", "--cloud", cloud], s) == code
     assert checked and all(u.startswith("https://") for u in checked)
     printed = capsys.readouterr().out
     assert ("BROKEN 404" in printed) is bad

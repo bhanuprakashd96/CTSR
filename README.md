@@ -1,7 +1,7 @@
 # CSA: cloud solution architect agents
 
 A LangGraph + LangChain v1 + Deep Agents multi-agent chatbot that turns business requirements into
-defended, evidence-grounded cloud designs. Stage 1 designs for **GCP only**. This is a local,
+defended, evidence-grounded cloud designs on **GCP or AWS** (Azure is coming next). This is a local,
 single-user POC: security (auth, multi-org isolation, SSRF guards, PII masking, prompt-injection
 defence) is deferred, so do not expose it to a network.
 
@@ -24,6 +24,15 @@ cp .env.example .env         # secrets and the required model ids; see below
    `LANGFUSE_SECRET_KEY`, `LANGFUSE_HOST`. The model ids ship empty and are required at startup:
    set `CSA__MODELS__REASONING`, `CSA__MODELS__FAST`, `CSA__MODELS__EMBEDDING_MODEL` and
    `CSA__MODELS__EMBEDDING_DIMS` (or the matching keys under `models:` in `config/csa.yaml`).
+   **AWS designs** read live prices and the Bedrock model catalog through boto3's default
+   credential chain: set `AWS_PROFILE` (or `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY`) and
+   optionally `AWS_REGION` (Bedrock defaults to `us-east-1`). The identity needs
+   `pricing:GetProducts`, `pricing:DescribeServices` and `bedrock:ListFoundationModels`. Without
+   credentials those lookups report `UNVERIFIED` and the run still completes. GCP needs no AWS
+   setup; Azure designs are not built yet.
+   **Cloud selection.** One cloud is designed per run: the one the requirement names; if it names
+   several, the first one named (with a note); if it names none, GCP (with a note). A requirement
+   that names only Azure gets a GCP design with the note that Azure designs arrive in a later step.
 2. **Postgres + pgvector (optional).** With `CSA_POSTGRES_URI` set, threads (checkpoints) and the
    semantic store persist in Postgres; without it both are in memory and vanish on restart.
    Locally:
@@ -143,7 +152,7 @@ anchor where one fits, then link-check:
 uv run csa sources check [--cloud gcp|aws|azure]    # non-zero exit if any link is broken
 ```
 
-The AWS and Azure files ship roots only and are link-checked but not used in Stage 1. Research
+The Azure file ships roots only and is link-checked but not used yet. Research
 order for every fact is the official source, then `config/vendors.yaml` domains for third-party
 picks, then community sources; a decision-critical fact backed only by community evidence is marked
 `community_unverified`, and the official source wins on a conflict.
@@ -242,8 +251,8 @@ uv run pytest -m "not live and not integration" --cov=csa --cov-fail-under=80
 
 ## Stage-1 limits
 
-- **GCP only.** A requirement that names AWS or Azure, or no cloud, gets a GCP design and a visible
-  note at framing. The AWS and Azure source maps are roots only.
+- **GCP and AWS only.** A requirement that names only Azure, or no cloud, gets a GCP design and a
+  visible note at framing. The Azure source map is roots only.
 - **Single user, local.** `org_id` comes from config and `user_id` from
   `config["configurable"]`; there is no authentication, authorization, multi-org isolation, SSRF
   guard, PII masking or prompt-injection scanning.
