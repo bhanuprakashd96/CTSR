@@ -110,6 +110,28 @@ def test_aws_and_azure_maps_have_roots_and_entry_points(
         assert all(is_official(u, smap) for u in smap.entry_points.values())
 
 
+@pytest.mark.parametrize("cloud", ["gcp", "aws"])
+def test_every_cloud_maps_every_coverage_area(
+    source_maps: dict[str, SourceMap], cloud: str
+) -> None:
+    assert set(source_maps[cloud].areas) == set(CoverageArea)
+
+
+def test_aws_map_pins_the_bedrock_page_and_official_tools(
+    source_maps: dict[str, SourceMap],
+) -> None:
+    aws = source_maps["aws"]
+    (bedrock,) = [e for e in aws.entries_for("models") if e.name == "bedrock_models"]
+    assert bedrock.url_pattern == (
+        "https://docs.aws.amazon.com/bedrock/latest/userguide/models-supported.html"
+    )
+    assert (bedrock.tool, bedrock.evidence_kind) == ("fetch", "model")
+    assert {e.tool for e in aws.entries_for("cost")} >= {"pricing_api"}
+    assert {e.tool for e in aws.entries_for("models")} >= {"model_catalog"}
+    assert aws.google_model_families == []
+    assert not any("{" in t for t in aws.link_targets())
+
+
 def test_entry_point_off_the_roots_is_rejected(tmp_path: Path) -> None:
     bad = tmp_path / "x.yaml"
     bad.write_text(

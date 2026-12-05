@@ -1,6 +1,8 @@
-# AWS source roots. Stage 1 records and link-checks them; the per-area map is seeded in Stage 2.
+# AWS source map. Official sources are consulted first; every area lists the pages, tools and
+# query templates a specialist must use. {product} is the service slug shared by docs.aws.amazon.com
+# and aws.amazon.com/<product>/pricing; the agent resolves it (link-checked with link_samples).
 cloud: aws
-version: "2026-12-04"
+version: "2026-12-05"
 
 roots:
   - docs.aws.amazon.com
@@ -11,11 +13,191 @@ entry_points:
   architecture_center: https://aws.amazon.com/architecture/
   well_architected: https://docs.aws.amazon.com/wellarchitected/latest/framework/welcome.html
   pricing: https://aws.amazon.com/pricing/
+  price_list_api: https://docs.aws.amazon.com/awsaccountbilling/latest/aboutv2/using-price-list-query-api.html
   bedrock_models: https://docs.aws.amazon.com/bedrock/latest/userguide/models-supported.html
+  sla_index: https://aws.amazon.com/legal/service-level-agreements/
+  locations: https://aws.amazon.com/about-aws/global-infrastructure/regions_az/
   whats_new: https://aws.amazon.com/new/
   security_bulletins: https://aws.amazon.com/security/security-bulletins/
+  compliance: https://aws.amazon.com/compliance/services-in-scope/
+
+link_samples:
+  product: lambda
+  package: langchain
+  owner_repo: langchain-ai/langchain
+
+native_markers: [aws, amazon, bedrock, lambda, dynamodb, s3, ec2, ecs, eks, fargate, aurora, rds,
+  redshift, kinesis, sqs, sns, eventbridge, step functions, cloudfront, cognito, opensearch,
+  athena, glue, api gateway, elasticache, memorydb, sagemaker, msk, documentdb, neptune, kms,
+  secrets manager, waf, shield, cloudwatch, x-ray, codepipeline, app runner, lake formation,
+  agentcore, appsync, "iam ", route 53, vpc, efs, ebs, backup, config, cloudtrail]
+
+x-entries:
+  docs: &docs
+    name: product_docs
+    url_pattern: https://docs.aws.amazon.com/{product}/
+    holds: capabilities, concepts, how-to guides, limitations
+    tool: docs_mcp
+    when: [always]
+    queries: ["{product} overview", "{product} limitations"]
+    evidence_kind: docs
+    max_age_days: 30
+  quotas: &quotas
+    name: service_quotas
+    url_pattern: https://docs.aws.amazon.com/general/latest/gr/aws_service_information.html
+    holds: default quotas, hard limits, adjustable limits (per service quota page)
+    tool: fetch
+    when: [scale_sensitive]
+    queries: ["{product} service quotas"]
+    evidence_kind: quota
+    max_age_days: 30
+  pricing: &pricing
+    name: product_pricing
+    url_pattern: https://aws.amazon.com/{product}/pricing/
+    holds: pricing dimensions, free tier, savings plans and reserved capacity
+    tool: fetch
+    when: [billable]
+    queries: ["{product} pricing"]
+    evidence_kind: price
+    max_age_days: 7
+  price_list: &price_list
+    name: price_list_api
+    url_pattern: https://docs.aws.amazon.com/awsaccountbilling/latest/aboutv2/using-price-list-query-api.html
+    holds: public list-price SKUs per service and region
+    tool: pricing_api
+    when: [billable]
+    queries: ["{product}"]
+    evidence_kind: price
+    max_age_days: 7
+  sla: &sla
+    name: sla_index
+    url_pattern: https://aws.amazon.com/legal/service-level-agreements/
+    holds: monthly uptime commitments per service
+    tool: fetch
+    when: [availability_claim]
+    queries: ["{product} SLA"]
+    evidence_kind: sla
+    max_age_days: 30
+  rn_product: &rn_product
+    name: product_whats_new
+    url_pattern: https://aws.amazon.com/new/
+    holds: launches, deprecations, breaking changes announced per service
+    tool: fetch
+    when: [always]
+    queries: ["{product} what's new deprecation"]
+    evidence_kind: release_notes
+    max_age_days: 7
+  rn_global: &rn_global
+    name: global_whats_new
+    url_pattern: https://aws.amazon.com/new/
+    holds: cross-service launches and deprecations
+    tool: fetch
+    when: [always]
+    queries: ["what's new"]
+    evidence_kind: release_notes
+    max_age_days: 7
+  launch: &launch
+    name: launch_status
+    url_pattern: https://aws.amazon.com/new/
+    holds: preview vs generally-available announcements per service
+    tool: fetch
+    when: [always]
+    queries: ["{product} preview generally available"]
+    evidence_kind: launch_stage
+    max_age_days: 30
+  loc_product: &loc_product
+    name: regional_product_services
+    url_pattern: https://aws.amazon.com/about-aws/global-infrastructure/regional-product-services/
+    holds: regions where each service is available
+    tool: fetch
+    when: [residency]
+    queries: ["{product} regional availability"]
+    evidence_kind: region
+    max_age_days: 30
+  loc_global: &loc_global
+    name: global_regions
+    url_pattern: https://aws.amazon.com/about-aws/global-infrastructure/regions_az/
+    holds: AWS regions, Availability Zones and Local Zones
+    tool: fetch
+    when: [residency]
+    queries: ["AWS regions and Availability Zones"]
+    evidence_kind: region
+    max_age_days: 30
+  arch: &arch
+    name: architecture_center
+    url_pattern: https://aws.amazon.com/architecture/
+    holds: reference architectures and design guides
+    tool: fetch
+    when: [always]
+    queries: ["{product} reference architecture"]
+    evidence_kind: docs
+    max_age_days: 30
+  framework: &framework
+    name: well_architected
+    url_pattern: https://docs.aws.amazon.com/wellarchitected/latest/framework/welcome.html
+    holds: Well-Architected pillars and best practices
+    tool: docs_mcp
+    when: [always]
+    queries: ["Well-Architected {product}"]
+    evidence_kind: docs
+    max_age_days: 30
+  bulletins: &bulletins
+    name: security_bulletins
+    url_pattern: https://aws.amazon.com/security/security-bulletins/
+    holds: security bulletins and vulnerabilities
+    tool: fetch
+    when: [security_sensitive]
+    queries: ["{product} security bulletin"]
+    evidence_kind: docs
+    max_age_days: 7
+  compliance: &compliance
+    name: compliance_offerings
+    url_pattern: https://aws.amazon.com/compliance/services-in-scope/
+    holds: certifications and compliance programs per service
+    tool: fetch
+    when: [compliance]
+    queries: ["{product} compliance certifications"]
+    evidence_kind: docs
+    max_age_days: 30
+  oss_pypi: &oss_pypi
+    name: pypi_project
+    url_pattern: https://pypi.org/project/{package}/
+    holds: latest release, release date, licence
+    tool: oss
+    when: [open_source_pick]
+    queries: ["{package}"]
+    evidence_kind: oss
+    max_age_days: 30
+  oss_github: &oss_github
+    name: github_project
+    url_pattern: https://github.com/{owner_repo}
+    holds: last commit, stars, open issues, licence
+    tool: oss
+    when: [open_source_pick]
+    queries: ["{owner_repo}"]
+    evidence_kind: oss
+    max_age_days: 30
 
 areas:
+  scale_capacity: [*docs, *quotas, *framework]
+  latency: [*docs, *framework]
+  availability_slo: [*docs, *sla, *rn_product, *framework]
+  cost: [*pricing, *price_list, *framework]
+  resource_hierarchy: [*docs, *arch, *framework]
+  org_policies: [*docs, *arch, *bulletins]
+  environments: [*docs, *arch, *framework]
+  tagging_cost_governance: [*docs, *price_list, *framework]
+  authentication: [*docs, *quotas, *bulletins, *launch]
+  authorization: [*docs, *quotas, *bulletins]
+  access_control: [*docs, *bulletins, *framework]
+  secrets: [*docs, *quotas, *pricing, *bulletins]
+  api_gateway: [*docs, *quotas, *pricing, *sla, *launch, *rn_product]
+  rate_limiting: [*docs, *quotas, *rn_product]
+  waf_ddos: [*docs, *quotas, *pricing, *bulletins]
+  cdn: [*docs, *quotas, *pricing, *sla, *loc_product]
+  compute_model: [*docs, *quotas, *pricing, *sla, *launch, *loc_product, *rn_product]
+  networking: [*docs, *quotas, *pricing, *sla, *loc_product]
+  regions_residency: [*loc_global, *loc_product, *compliance, *docs]
   models:
     - name: bedrock_models
       url_pattern: https://docs.aws.amazon.com/bedrock/latest/userguide/models-supported.html
@@ -26,3 +208,81 @@ areas:
       evidence_kind: model
       max_age_days: 7
       surface: bedrock
+    - name: bedrock_model_lifecycle
+      url_pattern: https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle.html
+      holds: model versions, legacy and end-of-life dates
+      tool: fetch
+      when: [always]
+      queries: ["Amazon Bedrock model lifecycle end-of-life"]
+      evidence_kind: model
+      max_age_days: 7
+      surface: bedrock
+    - name: bedrock_quotas
+      url_pattern: https://docs.aws.amazon.com/bedrock/latest/userguide/quotas.html
+      holds: on-demand token and request quotas per model
+      tool: fetch
+      when: [always]
+      queries: ["Amazon Bedrock quotas"]
+      evidence_kind: model
+      max_age_days: 7
+      surface: bedrock
+    - name: bedrock_pricing
+      url_pattern: https://aws.amazon.com/bedrock/pricing/
+      holds: per-token and provisioned-throughput pricing
+      tool: fetch
+      when: [always]
+      queries: ["Amazon Bedrock pricing"]
+      evidence_kind: model
+      max_age_days: 7
+      surface: bedrock
+    - name: bedrock_foundation_models
+      url_pattern: https://docs.aws.amazon.com/bedrock/latest/APIReference/API_ListFoundationModels.html
+      holds: ListFoundationModels catalog with provider, modalities and lifecycle status
+      tool: model_catalog
+      when: [always]
+      queries: ["ListFoundationModels"]
+      evidence_kind: model
+      max_age_days: 7
+      surface: bedrock
+  agent_framework: [*docs, *oss_pypi, *oss_github, *arch]
+  tool_mcp_layer: [*docs, *oss_pypi, *oss_github]
+  skill_registry: [*docs, *oss_github]
+  prompt_model_versioning: [*docs, *quotas, *pricing]
+  ai_evaluation: [*docs, *pricing, *oss_pypi]
+  guardrails: [*docs, *pricing, *quotas, *launch]
+  operational_db: [*docs, *quotas, *pricing, *sla, *loc_product, *launch]
+  analytical_db: [*docs, *quotas, *pricing, *sla, *loc_product, *launch]
+  vector_db: [*docs, *quotas, *pricing, *launch, *oss_pypi, *oss_github]
+  caching: [*docs, *quotas, *pricing, *sla, *oss_github]
+  etl_elt: [*docs, *quotas, *pricing, *launch, *oss_pypi]
+  storage: [*docs, *quotas, *pricing, *sla, *loc_product]
+  data_catalog_lineage: [*docs, *pricing, *launch]
+  backup_retention: [*docs, *quotas, *pricing, *sla]
+  messaging_eventing: [*docs, *quotas, *pricing, *sla, *oss_github]
+  api_integration: [*docs, *quotas, *pricing]
+  workflow_orchestration: [*docs, *quotas, *pricing, *oss_github]
+  encryption: [*docs, *compliance, *bulletins]
+  dlp: [*docs, *quotas, *pricing]
+  audit_logging: [*docs, *quotas, *pricing, *compliance]
+  compliance_mapping: [*compliance, *docs, *bulletins]
+  ci_cd: [*docs, *quotas, *pricing, *oss_github]
+  versioning: [*docs, *rn_global]
+  release_strategy: [*docs, *framework, *rn_product]
+  rollback: [*docs, *framework]
+  monitoring: [*docs, *quotas, *pricing, *oss_pypi]
+  observability: [*docs, *quotas, *pricing, *oss_github]
+  alerting: [*docs, *quotas, *pricing]
+  incident_management: [*docs, *arch, *framework]
+  runbooks: [*docs, *framework]
+  disaster_recovery: [*docs, *sla, *loc_product, *framework]
+  testing_strategy: [*docs, *framework, *oss_pypi]
+  evaluation: [*docs, *framework, *oss_pypi]
+  output_delivery: [*docs, *quotas, *pricing]
+  timeouts_retries: [*docs, *quotas, *framework]
+  circuit_breaking: [*docs, *framework, *oss_github]
+  idempotency_dedup: [*docs, *framework]
+  backpressure_queueing: [*docs, *quotas, *framework]
+  graceful_degradation: [*docs, *framework]
+  quotas_limits: [*quotas, *docs, *rn_product]
+  data_consistency: [*docs, *sla, *framework]
+  multizone_failover: [*docs, *sla, *loc_product, *framework]

@@ -154,6 +154,32 @@ async def test_third_party_pick_needs_the_gcp_alternative(
     assert await defects(has, gcp_map, s, store) == []
 
 
+async def test_third_party_pick_needs_the_native_alternative(
+    source_maps: dict[str, SourceMap], s: Settings, store: InMemoryStore
+) -> None:
+    await ledger(store, RUN_PAGE, LAUNCH)
+    base: dict[str, Any] = {
+        "provider": "third_party",
+        "vendor": "qdrant",
+        "chosen": "Qdrant",
+        "evidence": full_evidence(),
+    }
+    lacking = record(
+        **base,
+        alternatives=[Alternative(name="Pinecone", why_rejected="a"),
+                      Alternative(name="Vertex AI Vector Search", why_rejected="b")],
+    )  # fmt: skip
+    assert await defects(lacking, source_maps["aws"], s, store) == [
+        "r1: third-party pick 'Qdrant' lacks the AWS alternative"
+    ]
+    has = record(
+        **base,
+        alternatives=[Alternative(name="Amazon OpenSearch Service", why_rejected="a"),
+                      Alternative(name="Weaviate", why_rejected="b")],
+    )  # fmt: skip
+    assert await defects(has, source_maps["aws"], s, store) == []
+
+
 def model_record(chosen: str, surfaces: list[str], surface: str = "vertex_ai") -> Any:
     ev = [evidence(MODEL_PAGE, "model", surface=x) for x in surfaces]
     return record(layer="models", chosen=chosen, model_surface=surface, evidence=ev)

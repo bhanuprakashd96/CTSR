@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 from datetime import UTC, date, datetime
+from typing import cast
 
 from langgraph.store.base import BaseStore
 
+from csa.cloud.profiles import profile_for
 from csa.config import Settings
 from csa.grounding.source_map import SourceMap
 from csa.hooks.evidence import cited_ok
+from csa.schemas.cloud import Cloud
 from csa.schemas.decision import CoverageArea, DecisionRecord, Evidence, EvidenceKind
 from csa.schemas.profile import OrgProfile
 
@@ -23,8 +26,8 @@ def _community_only_kinds(evidence: list[Evidence]) -> list[EvidenceKind]:
     return [k for k in kinds if all(e.tier == "community" for e in evidence if e.kind == k)]
 
 
-def _lacks_gcp_alternative(record: DecisionRecord, source_map: SourceMap) -> bool:
-    markers = [m.lower() for m in source_map.gcp_markers]
+def _lacks_native_alternative(record: DecisionRecord, source_map: SourceMap) -> bool:
+    markers = [m.lower() for m in source_map.native_markers]
     return bool(markers) and not any(
         any(m in alt.name.lower() for m in markers) for alt in record.alternatives
     )
@@ -69,8 +72,9 @@ async def evidence_defects(
         for e in record.evidence
         if e.verification == "conflicts_official"
     ]
-    if record.provider in ("third_party", "oss") and _lacks_gcp_alternative(record, source_map):
-        defects.append(f"{rid}: third-party pick {record.chosen!r} lacks the GCP alternative")
+    if record.provider in ("third_party", "oss") and _lacks_native_alternative(record, source_map):
+        cloud = profile_for(cast(Cloud, source_map.cloud)).display_name
+        defects.append(f"{rid}: third-party pick {record.chosen!r} lacks the {cloud} alternative")
     for e in record.evidence:
         if not await cited_ok(e, store, org_id, project_id):
             defects.append(f"{rid}: citation not in the evidence ledger: {e.source_url}")

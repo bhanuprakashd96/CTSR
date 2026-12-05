@@ -60,7 +60,7 @@ class SourceMap(Frozen):
     areas: dict[CoverageArea, list[SourceEntry]] = {}
     link_samples: dict[str, str] = {}
     google_model_families: list[str] = []
-    gcp_markers: list[str] = []
+    native_markers: list[str] = []
 
     @model_validator(mode="after")
     def _entry_points_are_on_roots(self) -> Self:

@@ -41,7 +41,7 @@ link_samples:
 
 google_model_families: [gemini, gemma, imagen, veo, lyria, chirp]
 
-gcp_markers: [google, gcp, "cloud ", bigquery, vertex, spanner, gke, bigtable, firestore, pub/sub,
+native_markers: [google, gcp, "cloud ", bigquery, vertex, spanner, gke, bigtable, firestore, pub/sub,
   pubsub, dataflow, dataproc, alloydb, memorystore, apigee, gemini, looker, composer, datastream,
   eventarc, workflows, anthos, "agent engine"]
 
