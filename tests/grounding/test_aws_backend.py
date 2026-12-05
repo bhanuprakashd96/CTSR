@@ -13,13 +13,13 @@ from langchain_core.tools import BaseTool, StructuredTool
 from csa.cloud.profiles import AWS_MODEL_PAGE_CHARS, AWS_UNFILTERED_MODEL_CAP
 from csa.config import Settings
 from csa.grounding.aws_backend import (
-    DOCS_RESULT_LIMIT,
     MAX_PRICE_PAGES,
     AwsBackend,
     client_config,
     price_pages,
 )
 from csa.grounding.backend import MAX_PRICE_RESULTS
+from csa.grounding.docs_search import DOCS_RESULT_LIMIT
 from csa.grounding.source_map import SourceMap
 from csa.grounding.tools import GroundingTools
 from csa.review.critics import _catalog_defects

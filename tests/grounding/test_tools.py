@@ -347,12 +347,14 @@ async def test_create_builds_client_and_survives_missing_mcp(
         raise ConnectionError("mcp down")
 
     monkeypatch.setattr(tools_module, "load_gcp_docs_tools", unreachable)
+    monkeypatch.setattr(tools_module, "load_azure_docs_tools", unreachable_aws)
     monkeypatch.setattr(tools_module, "load_aws_docs_tools", unreachable_aws)
     boxes = await GroundingTools.create_all(s, source_maps=source_maps, vendors={})
     tools = boxes["gcp"]
-    assert set(boxes) == {"gcp", "aws"}
+    assert set(boxes) == {"gcp", "aws", "azure"}
     assert "UNVERIFIED" in await call(tools, "ciso", "search_gcp_docs", query="q")
     assert "UNVERIFIED" in str(await boxes["aws"]["search_aws_docs"].ainvoke({"query": "q"}))
+    assert "UNVERIFIED" in str(await boxes["azure"]["search_azure_docs"].ainvoke({"query": "q"}))
     await tools.aclose()
 
 

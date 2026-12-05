@@ -20,6 +20,7 @@ if TYPE_CHECKING:
 COST_ROLE = "finops"
 AWS_UNFILTERED_MODEL_CAP = 25
 AWS_MODEL_PAGE_CHARS = 4000
+AZURE_MODEL_PAGE_CHARS = 4000
 
 
 class CloudProfile(Frozen):
@@ -83,7 +84,34 @@ PROFILES: Mapping[Cloud, CloudProfile] = {
         unfiltered_model_cap=AWS_UNFILTERED_MODEL_CAP,
         model_page_chars=AWS_MODEL_PAGE_CHARS,
     ),
+    "azure": CloudProfile(
+        cloud="azure",
+        display_name="Azure",
+        lead_role="azure_lead",
+        docs_tool="search_azure_docs",
+        price_tool="azure_price_lookup",
+        model_tool="azure_model_catalog",
+        framework_pack="azure-well-architected",
+        cost_skill="azure-cost-estimation",
+        framework_name="Azure Well-Architected Framework",
+        model_surfaces=("azure_foundry",),
+        price_catalog="retail price list",
+        model_catalog="Foundry model catalog",
+        model_page_entry="foundry_models",
+        model_id_rule=(
+            "For a model decision, put the exact Foundry model name from the Foundry models page "
+            "in `chosen` (for example `gpt-4o`), not a marketing name."
+        ),
+        catalog_id_rule=(
+            "Put each billed service's Azure Retail Prices `serviceName` in `catalog_ids` "
+            "(`Virtual Machines`, `Functions`, `Azure Cosmos DB`), not a SKU or a feature."
+        ),
+        model_page_chars=AZURE_MODEL_PAGE_CHARS,
+    ),
 }
+
+# Clouds that have a profile and backend; a cloud outside this tuple is never selected.
+DESIGNABLE_CLOUDS: tuple[Cloud, ...] = tuple(PROFILES)
 
 
 def profile_for(cloud: Cloud) -> CloudProfile:

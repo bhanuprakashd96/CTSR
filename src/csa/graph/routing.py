@@ -4,8 +4,9 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
+from csa.cloud.profiles import DESIGNABLE_CLOUDS
 from csa.graph.state import ConstraintDelta, DesignState, RefinementKind
-from csa.schemas.cloud import DEFAULT_CLOUD, DESIGNABLE_CLOUDS, Cloud
+from csa.schemas.cloud import DEFAULT_CLOUD, Cloud
 
 STAGES = (
     "framing",
@@ -67,8 +68,6 @@ def cloud_note(named: Sequence[str]) -> str | None:
     label = _CLOUD_NAMES[chosen]
     if not named:
         return f"No cloud was named; this is a GCP design {_THREE_CLOUD_TAIL}."
-    if chosen not in named:
-        return "Azure designs arrive in a later step; this is a GCP design."
     if len(named) == 1:
         return None
     names = ", ".join(_CLOUD_NAMES[c] for c in named)  # type: ignore[index]

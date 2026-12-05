@@ -37,3 +37,16 @@ async def load_aws_docs_tools() -> list[BaseTool]:
         {AWS_SERVER_NAME: {"transport": "streamable_http", "url": AWS_SERVER_URL}}
     )
     return await client.get_tools()
+
+
+AZURE_SERVER_URL = "https://learn.microsoft.com/api/mcp"
+AZURE_SERVER_NAME = "azure_docs"
+
+
+async def load_azure_docs_tools() -> list[BaseTool]:
+    """The Microsoft Learn MCP server's tools (remote, no auth); `AzureBackend` picks the one
+    whose name contains `docs_search`."""
+    client = MultiServerMCPClient(
+        {AZURE_SERVER_NAME: {"transport": "streamable_http", "url": AZURE_SERVER_URL}}
+    )
+    return await client.get_tools()

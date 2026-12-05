@@ -11,10 +11,16 @@ import httpx
 import pytest
 
 from csa.grounding.aws_backend import AwsBackend
+from csa.grounding.azure_backend import AzureBackend
 from csa.grounding.fetch import check_links
 from csa.grounding.gcp_models import GcpModelCatalog, adc_token_provider
 from csa.grounding.gcp_pricing import GcpPricingClient
-from csa.grounding.mcp_tools import SEARCH_TOOL, load_aws_docs_tools, load_gcp_docs_tools
+from csa.grounding.mcp_tools import (
+    SEARCH_TOOL,
+    load_aws_docs_tools,
+    load_azure_docs_tools,
+    load_gcp_docs_tools,
+)
 from csa.grounding.source_map import SourceMap
 from tests.conftest import REPO_ROOT
 
@@ -76,3 +82,16 @@ async def test_every_root_and_entry_point_resolves(cloud: str) -> None:
     async with httpx.AsyncClient(timeout=30, headers={"user-agent": "csa-link-check"}) as client:
         results = await check_links(targets, client)
     assert {u: r for u, r in results.items() if r != "ok"} == {}
+
+
+async def test_live_azure_learn_mcp_search() -> None:
+    async with httpx.AsyncClient(timeout=30) as client:
+        backend = AzureBackend(client, docs_tools=await load_azure_docs_tools())
+        assert await backend.search_docs("Azure Functions scale limits")
+
+
+async def test_live_azure_retail_prices_functions_westeurope() -> None:
+    async with httpx.AsyncClient(timeout=30) as client:
+        backend = AzureBackend(client)
+        prices = json.loads(await backend.price_lookup("Functions", "westeurope", None, 5))
+    assert prices["items"] and prices["items"][0]["currencyCode"] == "USD"

@@ -20,6 +20,7 @@ from csa.cloud.profiles import profile_for
 from csa.config import Settings
 from csa.grounding import fetch as fetching
 from csa.grounding.aws_backend import AwsBackend, client_config, price_pages
+from csa.grounding.azure_backend import AzureBackend
 from csa.grounding.backend import (
     DEFAULT_PRICE_LIMIT,
     MAX_CATALOG_MODELS,
@@ -38,7 +39,11 @@ from csa.grounding.evidence import (
 )
 from csa.grounding.fetch import FetchedPage, page_json
 from csa.grounding.gcp_backend import GcpBackend
-from csa.grounding.mcp_tools import load_aws_docs_tools, load_gcp_docs_tools
+from csa.grounding.mcp_tools import (
+    load_aws_docs_tools,
+    load_azure_docs_tools,
+    load_gcp_docs_tools,
+)
 from csa.grounding.oss import OssClient
 from csa.grounding.resilient import GroundedResult, with_fallback
 from csa.grounding.source_map import SourceMap
@@ -169,7 +174,8 @@ class GroundingTools:
     ) -> dict[Cloud, GroundingTools]:
         """Production wiring: one tool box per cloud with a backend, sharing an HTTP client
         with the configured tool timeout. When a docs MCP is unreachable its search tool
-        reports `UNVERIFIED`. AWS credentials come from boto3's default chain."""
+        reports `UNVERIFIED`. AWS credentials come from boto3's default chain; Azure needs
+        none."""
         client = httpx.AsyncClient(timeout=settings.resilience.tool_timeout_s)
         docs_tools: list[BaseTool] = []
         api_key = settings.secrets.google_api_key.get_secret_value()
@@ -182,6 +188,11 @@ class GroundingTools:
             aws_docs_tools = await load_aws_docs_tools()
         except Exception:
             log.warning("AWS knowledge MCP unavailable; docs search disabled", exc_info=True)
+        azure_docs_tools: list[BaseTool] = []
+        try:
+            azure_docs_tools = await load_azure_docs_tools()
+        except Exception:
+            log.warning("Microsoft Learn MCP unavailable; docs search disabled", exc_info=True)
         timeout_s = settings.resilience.tool_timeout_s
         config = client_config(timeout_s)
         backends: dict[Cloud, CloudBackend] = {
@@ -193,6 +204,7 @@ class GroundingTools:
                 timeout_s=timeout_s,
                 price_page_urls=price_pages(source_maps["aws"]),
             ),
+            "azure": AzureBackend(client, docs_tools=azure_docs_tools, timeout_s=timeout_s),
         }
         return {
             cloud: cls(
@@ -352,7 +364,9 @@ class GroundingTools:
 
         async def model_catalog(model: str | None = None) -> str:
             async def catalog() -> str:
-                models = await self._backend.catalog_models(model) or []
+                models = await self._backend.catalog_models(model)
+                if models is None:
+                    raise LookupError(f"{profile.display_name} has no model catalog API")
                 shared = self._backend.catalog_source_url
                 entries = [
                     m.model_dump(exclude_none=True, exclude={"source_url"} if shared else set())

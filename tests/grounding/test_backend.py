@@ -5,6 +5,7 @@ from typing import Any
 
 import httpx
 import pytest
+import respx
 
 from csa.cloud.profiles import profile_for
 from csa.config import Settings
@@ -15,6 +16,7 @@ from csa.grounding.tools import GroundingTools
 from tests.conftest import REPO_ROOT
 from tests.grounding.conftest import MODEL_PAGE, NOW, VENDORS
 
+BEDROCK_PAGE = "https://docs.aws.amazon.com/bedrock/latest/userguide/models-supported.html"
 STAGE1_GCP_TOOLS = {
     "search_gcp_docs", "fetch_official_page", "gcp_price_lookup", "gcp_model_catalog",
     "oss_project_info", "source_map_lookup", "web_search", "fetch_community_page",
@@ -103,6 +105,18 @@ async def test_catalog_models_none_when_backend_has_no_catalog(
             return None
 
     assert await box(s, "aws", NoCatalog(), client).catalog_models(model) is None
+
+
+async def test_model_tool_without_a_catalog_reads_the_fallback_page_not_an_empty_list(
+    s: Settings, client: httpx.AsyncClient, router: respx.MockRouter
+) -> None:
+    class NoCatalog(FakeBackend):
+        async def catalog_models(self, model: str | None) -> list[PublisherModel] | None:
+            return None
+
+    router.get(BEDROCK_PAGE).respond(200, text="<html><body>Bedrock models page</body></html>")
+    out = await box(s, "aws", NoCatalog(), client)["aws_model_catalog"].ainvoke({})
+    assert "Bedrock models page" in out and out != "[]"
 
 
 def test_cache_and_evidence_hooks_cover_every_profiled_cloud_tool() -> None:

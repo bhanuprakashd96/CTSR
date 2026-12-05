@@ -15,13 +15,11 @@ from botocore.config import Config
 from langchain_core.tools import BaseTool
 
 from csa.grounding.backend import PublisherModel, status_json
+from csa.grounding.docs_search import find_search_tool, search_with_tool
 from csa.grounding.source_map import SourceMap
 from csa.schemas.cloud import Cloud
 
 SEARCH_TOOL_MARKER = "search_documentation"
-DOCS_RESULT_LIMIT = 5
-DOCS_SNIPPET_CHARS = 300
-MAX_DOCS_TEXT_CHARS = 2000
 PRICE_PAGE_SIZE = 100
 MAX_PRICE_PAGES = 5
 MAX_PRICE_DIMENSIONS = 3
@@ -30,7 +28,6 @@ KEY_PRICE_ATTRIBUTES = (
     "volumeType", "databaseEngine", "deploymentOption", "group", "groupDescription",
 )  # fmt: skip
 BEDROCK_MODELS_URL = "https://docs.aws.amazon.com/bedrock/latest/userguide/models-supported.html"
-QUERY_ARGUMENTS = ("search_phrase", "query")
 DEFAULT_TOOL_TIMEOUT_S = 30.0
 CLIENT_TIMEOUT_SHARE = 0.5  # one boto3 call must end well inside the whole-tool timeout
 PRICING_SUFFIX = "_pricing"
@@ -56,42 +53,6 @@ def price_pages(source_map: SourceMap) -> dict[str, str]:
 def _normalised(name: str) -> str:
     """`AWSLambda`, `Amazon EC2` and `lambda` compare equal to `lambda`, `ec2`, `lambda`."""
     return re.sub(r"^(aws|amazon)", "", re.sub(r"[^a-z0-9]", "", name.lower()))
-
-
-def _result_text(result: Any) -> str:
-    if isinstance(result, str):
-        return result
-    if isinstance(result, list) and all(isinstance(b, dict) and "text" in b for b in result):
-        return "".join(str(b["text"]) for b in result)
-    return json.dumps(result, default=str)
-
-
-def _find_hits(data: Any) -> list[dict[str, Any]] | None:
-    if isinstance(data, list):
-        return data if data and all(isinstance(h, dict) for h in data) else None
-    if isinstance(data, dict):
-        return next((h for v in data.values() if (h := _find_hits(v))), None)
-    return None
-
-
-def compact_docs_hits(text: str) -> str:
-    """Title, url and a short snippet for the first hits; plain text is cut to a fixed size."""
-    try:
-        hits = _find_hits(json.loads(text))
-    except ValueError:
-        hits = None
-    if hits is None:
-        return text[:MAX_DOCS_TEXT_CHARS]
-    return json.dumps(
-        [
-            {
-                "title": h.get("title"),
-                "url": h.get("url"),
-                "snippet": str(h.get("context") or h.get("snippet") or "")[:DOCS_SNIPPET_CHARS],
-            }
-            for h in hits[:DOCS_RESULT_LIMIT]
-        ]
-    )
 
 
 def project_product(item: dict[str, Any]) -> dict[str, Any]:
@@ -129,7 +90,7 @@ class AwsBackend:
         timeout_s: float = DEFAULT_TOOL_TIMEOUT_S,
         price_page_urls: Mapping[str, str] | None = None,
     ) -> None:
-        self._docs_search = next((t for t in docs_tools if SEARCH_TOOL_MARKER in t.name), None)
+        self._docs_search = find_search_tool(docs_tools, SEARCH_TOOL_MARKER)
         self._pricing = pricing
         self._bedrock = bedrock
         self._timeout_s = timeout_s
@@ -138,13 +99,7 @@ class AwsBackend:
 
     async def search_docs(self, query: str) -> str | None:
         tool = self._docs_search
-        if tool is None:
-            return None
-        key = next((k for k in QUERY_ARGUMENTS if k in tool.args), QUERY_ARGUMENTS[0])
-        arguments: dict[str, Any] = {key: query}
-        if "limit" in tool.args:
-            arguments["limit"] = DOCS_RESULT_LIMIT
-        return compact_docs_hits(_result_text(await tool.ainvoke(arguments)))
+        return None if tool is None else await search_with_tool(tool, query)
 
     async def _service_codes(self) -> list[str]:
         if self._codes is None:
