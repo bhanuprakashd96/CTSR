@@ -85,8 +85,9 @@ def test_model_for_role_override_else_tier(default_yaml: Path, full_env: dict[st
 
 
 def test_config_hash_ignores_secrets_and_changes_with_config(
-    default_yaml: Path, full_env: dict[str, str], s: Settings
+    default_yaml: Path, full_env: dict[str, str]
 ) -> None:
+    s = load_settings(default_yaml, full_env)
     other_secret = load_settings(default_yaml, {**full_env, "GOOGLE_API_KEY": "different"})
     assert config_hash(s) == config_hash(other_secret)
     changed = load_settings(default_yaml, {**full_env, "CSA__REVIEW__MAX_DEBATE_ROUNDS": "4"})

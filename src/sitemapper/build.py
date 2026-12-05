@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Literal
@@ -135,6 +135,7 @@ async def build(
     strategy: Literal["bfs", "dfs"] = "bfs",
     on_estimate: Callable[[int, float], None] | None = None,
     clock: Callable[[], datetime] = utcnow,
+    seeds: Mapping[str, Sequence[Guide]] | None = None,
 ) -> BuildReport:
     """Build the map for `scope`'s site: directory, guide trees, optional page lists and crawl.
 
@@ -144,7 +145,13 @@ async def build(
     site = site_of(scope.root)
     adapter = adapter_for(site)
     docs_map = DocsMap(
-        store, config, client=client, fetcher=fetcher, clock=clock, scopes={site: site_scope(scope)}
+        store,
+        config,
+        client=client,
+        fetcher=fetcher,
+        clock=clock,
+        seeds=seeds,
+        scopes={site: site_scope(scope)},
     )
     failed: list[str] = []
     capped: list[str] = []

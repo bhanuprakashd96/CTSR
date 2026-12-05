@@ -307,3 +307,172 @@ areas:
   quotas_limits: [*quotas, *docs, *rn_product]
   data_consistency: [*docs, *sla, *framework]
   multizone_failover: [*docs, *sla, *loc_product, *framework]
+
+# Lazy docs map (sitemapper): official site, scope and the seed guides loaded first.
+docs_map:
+  site: docs.cloud.google.com
+  root: https://docs.cloud.google.com/
+  mode: domain
+  crawl: false
+  render: false
+  exclude:
+    - /cpp/docs/reference/
+    - /dotnet/docs/reference/
+    - /go/docs/reference/
+    - /java/docs/reference/
+    - /nodejs/docs/reference/
+    - /php/docs/reference/
+    - /python/docs/reference/
+    - /ruby/docs/reference/
+    - /rust/docs/reference/
+    - /sdk/gcloud/reference/
+  seeds:
+    - root: https://docs.cloud.google.com/run/docs/
+      name: Cloud Run
+      aliases: serverless containers
+      areas: [compute_model, scale_capacity, latency]
+    - root: https://docs.cloud.google.com/gemini-enterprise-agent-platform/
+      name: Gemini Enterprise Agent Platform
+      aliases: vertex ai models agents
+      areas: [models, agent_framework, tool_mcp_layer, skill_registry, prompt_model_versioning,
+              ai_evaluation, guardrails, vector_db]
+    - root: https://docs.cloud.google.com/bigquery/docs/
+      name: BigQuery
+      aliases: data warehouse sql analytics
+      areas: [analytical_db, etl_elt, data_catalog_lineage]
+    - root: https://docs.cloud.google.com/spanner/docs/
+      name: Cloud Spanner
+      aliases: globally distributed relational
+      areas: [operational_db, data_consistency]
+    - root: https://docs.cloud.google.com/kubernetes-engine/docs/
+      name: Google Kubernetes Engine
+      aliases: gke kubernetes k8s cluster
+      areas: [compute_model, scale_capacity, latency]
+    - root: https://docs.cloud.google.com/pubsub/docs/
+      name: Pub/Sub
+      aliases: messaging topic subscription
+      areas: [messaging_eventing, backpressure_queueing, idempotency_dedup]
+    - root: https://docs.cloud.google.com/firestore/native/docs/
+      name: Firestore
+      aliases: nosql document
+      areas: [operational_db, data_consistency]
+    - root: https://docs.cloud.google.com/bigtable/docs/
+      name: Cloud Bigtable
+      aliases: wide column nosql
+      areas: [operational_db, data_consistency]
+    - root: https://docs.cloud.google.com/sql/docs/postgres/
+      name: Cloud SQL for PostgreSQL
+      aliases: postgres relational
+      areas: [operational_db, data_consistency]
+    - root: https://docs.cloud.google.com/sql/docs/mysql/
+      name: Cloud SQL for MySQL
+      aliases: mysql relational
+      areas: [operational_db, data_consistency]
+    - root: https://docs.cloud.google.com/alloydb/docs/
+      name: AlloyDB for PostgreSQL
+      aliases: postgres vector
+      areas: [operational_db, data_consistency, vector_db]
+    - root: https://docs.cloud.google.com/memorystore/docs/redis/
+      name: Memorystore for Redis
+      aliases: redis cache
+      areas: [caching]
+    - root: https://docs.cloud.google.com/dataflow/docs/
+      name: Dataflow
+      aliases: beam streaming pipeline
+      areas: [analytical_db, etl_elt, data_catalog_lineage]
+    - root: https://docs.cloud.google.com/managed-spark/docs/
+      name: Managed Service for Apache Spark
+      aliases: dataproc spark hadoop
+      areas: [analytical_db, etl_elt, data_catalog_lineage]
+    - root: https://docs.cloud.google.com/storage/docs/
+      name: Cloud Storage
+      aliases: gcs bucket object
+      areas: [storage, backup_retention]
+    - root: https://docs.cloud.google.com/iam/docs/
+      name: Identity and Access Management
+      aliases: iam roles permissions service account
+      areas: [authentication, authorization, access_control, resource_hierarchy, org_policies,
+              environments, compliance_mapping]
+    - root: https://docs.cloud.google.com/secret-manager/docs/
+      name: Secret Manager
+      aliases: secrets rotation
+      areas: [secrets, encryption, dlp]
+    - root: https://docs.cloud.google.com/kms/docs/
+      name: Cloud Key Management Service
+      aliases: kms keys encryption cmek
+      areas: [secrets, encryption, dlp]
+    - root: https://docs.cloud.google.com/armor/docs/
+      name: Cloud Armor
+      aliases: cloud armor waf ddos
+      areas: [cdn, waf_ddos]
+    - root: https://docs.cloud.google.com/cdn/docs/
+      name: Cloud CDN
+      aliases: cdn edge cache
+      areas: [cdn, waf_ddos]
+    - root: https://docs.cloud.google.com/load-balancing/docs/
+      name: Cloud Load Balancing
+      aliases: load balancer
+      areas: [cdn, waf_ddos, networking, regions_residency]
+    - root: https://docs.cloud.google.com/vpc/docs/
+      name: Virtual Private Cloud
+      aliases: vpc network subnet firewall
+      areas: [networking, regions_residency]
+    - root: https://docs.cloud.google.com/api-gateway/docs/
+      name: API Gateway
+      aliases: api gateway
+      areas: [api_gateway, rate_limiting, api_integration]
+    - root: https://docs.cloud.google.com/apigee/docs/
+      name: Apigee
+      aliases: api management proxy
+      areas: [api_gateway, rate_limiting, api_integration]
+    - root: https://docs.cloud.google.com/functions/docs/
+      name: Cloud Run functions
+      aliases: serverless function
+      areas: [compute_model, scale_capacity, latency]
+    - root: https://docs.cloud.google.com/compute/docs/
+      name: Compute Engine
+      aliases: gce vm instance
+      areas: [compute_model, scale_capacity, latency]
+    - root: https://docs.cloud.google.com/monitoring/docs/
+      name: Cloud Monitoring
+      aliases: metrics alerting dashboards
+      areas: [monitoring, observability, alerting, audit_logging]
+    - root: https://docs.cloud.google.com/logging/docs/
+      name: Cloud Logging
+      aliases: logs audit
+      areas: [monitoring, observability, alerting, audit_logging]
+    - root: https://docs.cloud.google.com/architecture/framework/
+      name: Google Cloud Well-Architected Framework
+      aliases: pillars best practices
+      areas: [disaster_recovery, multizone_failover, availability_slo, ci_cd, versioning,
+              release_strategy, rollback, incident_management, runbooks, testing_strategy,
+              evaluation, output_delivery, circuit_breaking, graceful_degradation]
+    - root: https://docs.cloud.google.com/resource-manager/docs/
+      name: Resource Manager
+      aliases: organization folder project hierarchy
+      areas: [resource_hierarchy, org_policies, environments, compliance_mapping, cost,
+              tagging_cost_governance, quotas_limits]
+    - root: https://docs.cloud.google.com/billing/docs/
+      name: Cloud Billing
+      aliases: cost budget billing
+      areas: [cost, tagging_cost_governance, quotas_limits]
+    - root: https://docs.cloud.google.com/workflows/docs/
+      name: Workflows
+      aliases: orchestration
+      areas: [workflow_orchestration, timeouts_retries]
+    - root: https://docs.cloud.google.com/eventarc/docs/
+      name: Eventarc
+      aliases: events triggers
+      areas: [messaging_eventing, backpressure_queueing, idempotency_dedup]
+    - root: https://docs.cloud.google.com/composer/docs/
+      name: Cloud Composer
+      aliases: airflow orchestration
+      areas: [workflow_orchestration, timeouts_retries]
+    - root: https://docs.cloud.google.com/datastream/docs/
+      name: Datastream
+      aliases: cdc replication
+      areas: [analytical_db, etl_elt, data_catalog_lineage]
+    - root: https://docs.cloud.google.com/looker/docs/
+      name: Looker
+      aliases: bi dashboards semantic model
+      areas: [analytical_db, etl_elt, data_catalog_lineage]

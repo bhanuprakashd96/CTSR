@@ -118,10 +118,11 @@ def test_tools_follow_the_role_policy(make_tools: MakeTools) -> None:
     names = {t.name for t in tools.as_langchain_tools("gcp_lead")}
     assert {"search_gcp_docs", "fetch_official_page", "gcp_price_lookup", "gcp_model_catalog",
             "oss_project_info", "source_map_lookup", "web_search", "fetch_community_page",
-            "verify_claim", "search_documents", "search_standards"} == names  # fmt: skip
+            "verify_claim", "search_documents", "search_standards",
+            "browse_docs"} == names  # fmt: skip
     assert {t.name for t in tools.as_langchain_tools("ciso")} == {
         "search_documents", "search_standards", "source_map_lookup", "search_gcp_docs",
-        "fetch_official_page",
+        "fetch_official_page", "browse_docs",
     }  # fmt: skip
     assert tools.as_langchain_tools("no_such_role") == []
 

@@ -17,6 +17,8 @@ from tests.conftest import REPO_ROOT
 
 
 class NoTools:
+    docs_map = None
+
     @classmethod
     async def create_all(cls, *_: Any, **__: Any) -> dict[str, NoTools]:
         return {"gcp": cls()}

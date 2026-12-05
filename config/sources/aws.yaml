@@ -286,3 +286,174 @@ areas:
   quotas_limits: [*quotas, *docs, *rn_product]
   data_consistency: [*docs, *sla, *framework]
   multizone_failover: [*docs, *sla, *loc_product, *framework]
+
+# Lazy docs map (sitemapper): official site, scope and the seed guides loaded first.
+docs_map:
+  site: docs.aws.amazon.com
+  root: https://docs.aws.amazon.com/
+  mode: domain
+  locale: en-us
+  crawl: false
+  render: false
+  exclude: []
+  seeds:
+    - root: https://docs.aws.amazon.com/lambda/latest/dg/
+      name: AWS Lambda
+      aliases: serverless function
+      areas: [compute_model, scale_capacity, latency]
+    - root: https://docs.aws.amazon.com/AmazonS3/latest/userguide/
+      name: Amazon S3
+      aliases: bucket object storage
+      areas: [storage, backup_retention]
+    - root: https://docs.aws.amazon.com/bedrock/latest/userguide/
+      name: Amazon Bedrock
+      aliases: foundation models genai
+      areas: [models, agent_framework, tool_mcp_layer, skill_registry, prompt_model_versioning,
+              ai_evaluation, guardrails]
+    - root: https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/
+      name: Amazon Bedrock AgentCore
+      aliases: agents runtime gateway memory
+      areas: [models, agent_framework, tool_mcp_layer, skill_registry, prompt_model_versioning,
+              ai_evaluation, guardrails]
+    - root: https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/
+      name: Amazon DynamoDB
+      aliases: dynamodb nosql
+      areas: [operational_db, data_consistency]
+    - root: https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/
+      name: Amazon EC2
+      aliases: ec2 compute instance vm
+      areas: [compute_model, scale_capacity, latency]
+    - root: https://docs.aws.amazon.com/AmazonECS/latest/developerguide/
+      name: Amazon Elastic Container Service
+      aliases: ecs fargate containers
+      areas: [compute_model, scale_capacity, latency]
+    - root: https://docs.aws.amazon.com/eks/latest/userguide/
+      name: Amazon Elastic Kubernetes Service
+      aliases: eks kubernetes k8s
+      areas: [compute_model, scale_capacity, latency]
+    - root: https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/
+      name: Amazon RDS
+      aliases: rds postgres mysql relational
+      areas: [operational_db, data_consistency]
+    - root: https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/
+      name: Amazon Aurora
+      aliases: aurora postgres mysql relational
+      areas: [operational_db, data_consistency]
+    - root: https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/
+      name: Amazon Simple Queue Service
+      aliases: sqs queue
+      areas: [messaging_eventing, backpressure_queueing, idempotency_dedup]
+    - root: https://docs.aws.amazon.com/sns/latest/dg/
+      name: Amazon Simple Notification Service
+      aliases: sns topic pubsub
+      areas: [messaging_eventing, backpressure_queueing, idempotency_dedup]
+    - root: https://docs.aws.amazon.com/eventbridge/latest/userguide/
+      name: Amazon EventBridge
+      aliases: event bus rules scheduler
+      areas: [messaging_eventing, backpressure_queueing, idempotency_dedup]
+    - root: https://docs.aws.amazon.com/step-functions/latest/dg/
+      name: AWS Step Functions
+      aliases: state machine workflow
+      areas: [workflow_orchestration, timeouts_retries]
+    - root: https://docs.aws.amazon.com/apigateway/latest/developerguide/
+      name: Amazon API Gateway
+      aliases: api gateway rest http websocket
+      areas: [api_gateway, rate_limiting, api_integration]
+    - root: https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/
+      name: Amazon CloudFront
+      aliases: cdn edge cache
+      areas: [cdn, waf_ddos]
+    - root: https://docs.aws.amazon.com/cognito/latest/developerguide/
+      name: Amazon Cognito
+      aliases: user pool identity login
+      areas: [authentication, authorization, access_control]
+    - root: https://docs.aws.amazon.com/IAM/latest/UserGuide/
+      name: AWS Identity and Access Management
+      aliases: iam roles policies
+      areas: [authentication, authorization, access_control, resource_hierarchy, org_policies,
+              environments, compliance_mapping]
+    - root: https://docs.aws.amazon.com/kms/latest/developerguide/
+      name: AWS Key Management Service
+      aliases: kms keys encryption
+      areas: [secrets, encryption, dlp]
+    - root: https://docs.aws.amazon.com/secretsmanager/latest/userguide/
+      name: AWS Secrets Manager
+      aliases: secrets rotation
+      areas: [secrets, encryption, dlp]
+    - root: https://docs.aws.amazon.com/waf/latest/developerguide/
+      name: AWS WAF
+      aliases: web application firewall
+      areas: [cdn, waf_ddos]
+    - root: https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/
+      name: Amazon CloudWatch
+      aliases: cloudwatch metrics alarms logs
+      areas: [monitoring, observability, alerting, audit_logging]
+    - root: https://docs.aws.amazon.com/vpc/latest/userguide/
+      name: Amazon VPC
+      aliases: network subnet security group
+      areas: [networking, regions_residency]
+    - root: https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/
+      name: Amazon Route 53
+      aliases: dns routing health check
+      areas: [networking, regions_residency]
+    - root: https://docs.aws.amazon.com/sagemaker/latest/dg/
+      name: Amazon SageMaker
+      aliases: ml training inference
+      areas: [models, agent_framework, tool_mcp_layer, skill_registry, prompt_model_versioning,
+              ai_evaluation, guardrails]
+    - root: https://docs.aws.amazon.com/wellarchitected/latest/framework/
+      name: AWS Well-Architected Framework
+      aliases: pillars best practices
+      areas: [disaster_recovery, multizone_failover, availability_slo, ci_cd, versioning,
+              release_strategy, rollback, incident_management, runbooks, testing_strategy,
+              evaluation, output_delivery, circuit_breaking, graceful_degradation]
+    - root: https://docs.aws.amazon.com/general/latest/gr/
+      name: AWS General Reference
+      aliases: service quotas endpoints
+      areas: [networking, regions_residency, resource_hierarchy, org_policies, environments,
+              compliance_mapping, cost, tagging_cost_governance, quotas_limits]
+    - root: https://docs.aws.amazon.com/streams/latest/dev/
+      name: Amazon Kinesis Data Streams
+      aliases: kinesis streaming
+      areas: [analytical_db, etl_elt, data_catalog_lineage]
+    - root: https://docs.aws.amazon.com/redshift/latest/mgmt/
+      name: Amazon Redshift
+      aliases: data warehouse
+      areas: [analytical_db, etl_elt, data_catalog_lineage]
+    - root: https://docs.aws.amazon.com/opensearch-service/latest/developerguide/
+      name: Amazon OpenSearch Service
+      aliases: opensearch search vector
+      areas: [vector_db]
+    - root: https://docs.aws.amazon.com/AmazonElastiCache/latest/dg/
+      name: Amazon ElastiCache
+      aliases: elasticache redis valkey memcached cache
+      areas: [caching]
+    - root: https://docs.aws.amazon.com/awscloudtrail/latest/userguide/
+      name: AWS CloudTrail
+      aliases: cloudtrail audit
+      areas: [monitoring, observability, alerting, audit_logging]
+    - root: https://docs.aws.amazon.com/efs/latest/ug/
+      name: Amazon Elastic File System
+      aliases: efs file storage nfs
+      areas: [storage, backup_retention]
+    - root: https://docs.aws.amazon.com/ebs/latest/userguide/
+      name: Amazon Elastic Block Store
+      aliases: ebs volume snapshot
+      areas: [storage, backup_retention]
+    - root: https://docs.aws.amazon.com/apprunner/latest/dg/
+      name: AWS App Runner
+      aliases: container web service
+      areas: [compute_model, scale_capacity, latency]
+    - root: https://docs.aws.amazon.com/msk/latest/developerguide/
+      name: Amazon Managed Streaming for Apache Kafka
+      aliases: msk kafka
+      areas: [analytical_db, etl_elt, data_catalog_lineage, messaging_eventing,
+              backpressure_queueing, idempotency_dedup]
+    - root: https://docs.aws.amazon.com/athena/latest/ug/
+      name: Amazon Athena
+      aliases: sql query data lake
+      areas: [analytical_db, etl_elt, data_catalog_lineage]
+    - root: https://docs.aws.amazon.com/glue/latest/dg/
+      name: AWS Glue
+      aliases: etl data catalog
+      areas: [analytical_db, etl_elt, data_catalog_lineage]

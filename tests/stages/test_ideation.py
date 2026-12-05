@@ -35,7 +35,7 @@ async def test_tools_match_the_role_policy(
     assert set(tools) == gcp_policy - {"load_skill"}
     assert set(tools) == {
         "search_gcp_docs", "source_map_lookup", "fetch_official_page",
-        "oss_project_info", "search_documents", "search_standards",
+        "oss_project_info", "search_documents", "search_standards", "browse_docs",
     }  # fmt: skip
 
 

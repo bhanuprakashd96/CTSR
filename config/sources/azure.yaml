@@ -298,3 +298,178 @@ areas:
   quotas_limits: [*quotas, *docs, *rn_product]
   data_consistency: [*docs, *sla, *framework]
   multizone_failover: [*docs, *sla, *loc_product, *framework]
+
+# Lazy docs map (sitemapper): official site, scope and the seed guides loaded first.
+docs_map:
+  site: learn.microsoft.com
+  root: https://learn.microsoft.com/en-us/azure/
+  mode: root_path
+  locale: en-us
+  crawl: false
+  render: false
+  exclude: [/azure/templates/, /azure/azure-monitor/reference/]
+  seeds:
+    - root: https://learn.microsoft.com/en-us/azure/azure-functions/
+      name: Azure Functions
+      aliases: serverless function
+      areas: [compute_model, scale_capacity, latency]
+    - root: https://learn.microsoft.com/en-us/azure/app-service/
+      name: Azure App Service
+      aliases: web app
+      areas: [compute_model, scale_capacity, latency]
+    - root: https://learn.microsoft.com/en-us/azure/aks/
+      name: Azure Kubernetes Service
+      aliases: kubernetes k8s cluster
+      areas: [compute_model, scale_capacity, latency]
+    - root: https://learn.microsoft.com/en-us/azure/container-apps/
+      name: Azure Container Apps
+      aliases: containers serverless dapr
+      areas: [compute_model, scale_capacity, latency]
+    - root: https://learn.microsoft.com/en-us/azure/virtual-machines/
+      name: Azure Virtual Machines
+      aliases: vm compute instance
+      areas: [compute_model, scale_capacity, latency]
+    - root: https://learn.microsoft.com/en-us/azure/azure-monitor/
+      name: Azure Monitor
+      aliases: metrics logs alerts application insights
+      areas: [monitoring, observability, alerting, audit_logging]
+    - root: https://learn.microsoft.com/en-us/azure/cosmos-db/
+      name: Azure Cosmos DB
+      aliases: nosql document
+      areas: [operational_db, data_consistency, vector_db]
+    - root: https://learn.microsoft.com/en-us/azure/azure-sql/
+      name: Azure SQL
+      aliases: sql database managed instance
+      areas: [operational_db, data_consistency]
+    - root: https://learn.microsoft.com/en-us/azure/storage/blobs/
+      name: Azure Blob Storage
+      aliases: blob object storage container
+      areas: [storage, backup_retention]
+    - root: https://learn.microsoft.com/en-us/azure/key-vault/general/
+      name: Azure Key Vault
+      aliases: keys secrets certificates
+      areas: [authentication, authorization, access_control, secrets, encryption, dlp]
+    - root: https://learn.microsoft.com/en-us/azure/event-hubs/
+      name: Azure Event Hubs
+      aliases: streaming kafka
+      areas: [messaging_eventing, backpressure_queueing, idempotency_dedup]
+    - root: https://learn.microsoft.com/en-us/azure/service-bus-messaging/
+      name: Azure Service Bus
+      aliases: queue topic dead letter
+      areas: [messaging_eventing, backpressure_queueing, idempotency_dedup]
+    - root: https://learn.microsoft.com/en-us/azure/event-grid/
+      name: Azure Event Grid
+      aliases: events pubsub
+      areas: [messaging_eventing, backpressure_queueing, idempotency_dedup]
+    - root: https://learn.microsoft.com/en-us/azure/logic-apps/
+      name: Azure Logic Apps
+      aliases: workflow connectors
+      areas: [workflow_orchestration, timeouts_retries]
+    - root: https://learn.microsoft.com/en-us/azure/api-management/
+      name: Azure API Management
+      aliases: apim api gateway
+      areas: [api_gateway, rate_limiting, api_integration]
+    - root: https://learn.microsoft.com/en-us/azure/frontdoor/
+      name: Azure Front Door
+      aliases: cdn waf edge
+      areas: [cdn, waf_ddos]
+    - root: https://learn.microsoft.com/en-us/azure/application-gateway/
+      name: Azure Application Gateway
+      aliases: load balancer waf
+      areas: [cdn, waf_ddos]
+    - root: https://learn.microsoft.com/en-us/azure/firewall/
+      name: Azure Firewall
+      aliases: network firewall
+      areas: [cdn, waf_ddos]
+    - root: https://learn.microsoft.com/en-us/azure/ddos-protection/
+      name: Azure DDoS Protection
+      aliases: ddos
+      areas: [cdn, waf_ddos]
+    - root: https://learn.microsoft.com/en-us/azure/governance/policy/
+      name: Azure Policy
+      aliases: governance compliance initiative
+      areas: [resource_hierarchy, org_policies, environments, compliance_mapping]
+    - root: https://learn.microsoft.com/en-us/azure/virtual-network/
+      name: Azure Virtual Network
+      aliases: vnet subnet nsg
+      areas: [networking, regions_residency]
+    - root: https://learn.microsoft.com/en-us/azure/foundry/
+      name: Microsoft Foundry
+      aliases: ai foundry openai models agents
+      areas: [models, agent_framework, tool_mcp_layer, skill_registry, prompt_model_versioning,
+              ai_evaluation, guardrails]
+    - root: https://learn.microsoft.com/en-us/azure/search/
+      name: Azure AI Search
+      aliases: ai search vector index
+      areas: [models, agent_framework, tool_mcp_layer, skill_registry, prompt_model_versioning,
+              ai_evaluation, guardrails, vector_db]
+    - root: https://learn.microsoft.com/en-us/azure/well-architected/
+      name: Azure Well-Architected Framework
+      aliases: pillars best practices
+      areas: [availability_slo, ci_cd, versioning, release_strategy, rollback, incident_management,
+              runbooks, testing_strategy, evaluation, output_delivery, circuit_breaking,
+              graceful_degradation, disaster_recovery, multizone_failover]
+    - root: https://learn.microsoft.com/en-us/azure/architecture/
+      name: Azure Architecture Center
+      aliases: reference architectures patterns
+    - root: https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/
+      name: Azure Resource Manager
+      aliases: arm resource group tags locks
+      areas: [resource_hierarchy, org_policies, environments, compliance_mapping, cost,
+              tagging_cost_governance, quotas_limits]
+    - root: https://learn.microsoft.com/en-us/azure/backup/
+      name: Azure Backup
+      aliases: backup vault restore
+      areas: [storage, backup_retention]
+    - root: https://learn.microsoft.com/en-us/azure/site-recovery/
+      name: Azure Site Recovery
+      aliases: disaster recovery replication failover
+      areas: [disaster_recovery, multizone_failover]
+    - root: https://learn.microsoft.com/en-us/azure/azure-cache-for-redis/
+      name: Azure Cache for Redis
+      aliases: redis cache
+      areas: [caching]
+    - root: https://learn.microsoft.com/en-us/azure/postgresql/
+      name: Azure Database for PostgreSQL
+      aliases: flexible server database
+      areas: [operational_db, data_consistency]
+    - root: https://learn.microsoft.com/en-us/azure/mysql/
+      name: Azure Database for MySQL
+      aliases: flexible server database
+      areas: [operational_db, data_consistency]
+    - root: https://learn.microsoft.com/en-us/azure/defender-for-cloud/
+      name: Microsoft Defender for Cloud
+      aliases: security posture
+      areas: [resource_hierarchy, org_policies, environments, compliance_mapping]
+    - root: https://learn.microsoft.com/en-us/azure/sentinel/
+      name: Microsoft Sentinel
+      aliases: siem
+      areas: [monitoring, observability, alerting, audit_logging]
+    - root: https://learn.microsoft.com/en-us/azure/data-factory/
+      name: Azure Data Factory
+      aliases: etl pipeline
+      areas: [analytical_db, etl_elt, data_catalog_lineage]
+    - root: https://learn.microsoft.com/en-us/azure/synapse-analytics/
+      name: Azure Synapse Analytics
+      aliases: data warehouse spark
+      areas: [analytical_db, etl_elt, data_catalog_lineage]
+    - root: https://learn.microsoft.com/en-us/azure/private-link/
+      name: Azure Private Link
+      aliases: private endpoint
+      areas: [networking, regions_residency]
+    - root: https://learn.microsoft.com/en-us/azure/dns/
+      name: Azure DNS
+      aliases: dns zone
+      areas: [networking, regions_residency]
+    - root: https://learn.microsoft.com/en-us/azure/cost-management-billing/
+      name: Microsoft Cost Management
+      aliases: cost budget billing
+      areas: [cost, tagging_cost_governance, quotas_limits]
+    - root: https://learn.microsoft.com/en-us/azure/reliability/
+      name: Azure reliability
+      aliases: availability zones resiliency
+      areas: [disaster_recovery, multizone_failover]
+    - root: https://learn.microsoft.com/en-us/azure/role-based-access-control/
+      name: Azure role-based access control
+      aliases: rbac role assignment access authorization
+      areas: [authentication, authorization, access_control]

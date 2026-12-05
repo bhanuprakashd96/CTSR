@@ -245,6 +245,16 @@ async def _library(
     return library_for_cloud(await library if inspect.isawaitable(library) else library, cloud)
 
 
+def _start_docs_prewarm(
+    ctx: RunContext, cloud: Cloud, areas: Sequence[CoverageArea] | None
+) -> None:
+    """Warm the seed guides of the areas being designed in the background."""
+    docs_map = ctx.docs_map
+    cfg = ctx.source_maps[cloud].docs_map if docs_map is not None and ctx.source_maps else None
+    if docs_map is not None and cfg is not None:
+        docs_map.start_prewarm(cfg.site, areas or list(CoverageArea))
+
+
 async def cloud_design_node(state: DesignState, *, ctx: RunContext) -> Command[str]:
     """Run the design agent over `rerun_areas` (all areas when unset), precheck, re-ask once with
     the defects, merge by record id and route: residual hard-guardrail violations go to the
@@ -254,6 +264,7 @@ async def cloud_design_node(state: DesignState, *, ctx: RunContext) -> Command[s
     store = get_store()
     library = await _library(ctx, store, profile, state["org_id"], cloud)
     areas = _areas(state.get("rerun_areas"))
+    _start_docs_prewarm(ctx, cloud, areas)
     previous = state.get("design")
     exceptions = state.get("exceptions") or []
     found = ctx.shared_decisions_for(state, ctx)

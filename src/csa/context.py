@@ -33,6 +33,7 @@ class RunContext:
     critics: list[Callable[..., Any]] = field(default_factory=list)
     shared_decisions_for: Callable[..., Any] = shared_decisions_for
     programs: Any | None = None
+    docs_map: Any | None = None
 
 
 _UNWIRED = dict.fromkeys(

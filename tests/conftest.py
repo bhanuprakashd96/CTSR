@@ -26,8 +26,9 @@ def full_env() -> dict[str, str]:
 
 
 @pytest.fixture
-def s(default_yaml: Path, full_env: dict[str, str]) -> Settings:
-    return load_settings(default_yaml, full_env)
+def s(default_yaml: Path, full_env: dict[str, str], tmp_path: Path) -> Settings:
+    env = {**full_env, "CSA__PATHS__DOCS_MAP": str(tmp_path / "docs_map.sqlite")}
+    return load_settings(default_yaml, env)
 
 
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:

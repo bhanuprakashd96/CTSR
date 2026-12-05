@@ -20,7 +20,7 @@ BEDROCK_PAGE = "https://docs.aws.amazon.com/bedrock/latest/userguide/models-supp
 STAGE1_GCP_TOOLS = {
     "search_gcp_docs", "fetch_official_page", "gcp_price_lookup", "gcp_model_catalog",
     "oss_project_info", "source_map_lookup", "web_search", "fetch_community_page",
-    "verify_claim", "search_documents", "search_standards",
+    "verify_claim", "search_documents", "search_standards", "browse_docs",
 }  # fmt: skip
 
 

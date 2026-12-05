@@ -8,8 +8,11 @@ import logging
 import os
 import re
 from collections.abc import Awaitable, Callable, Collection, Mapping
+from datetime import datetime
 from functools import partial
+from pathlib import Path
 from typing import Any, Literal
+from urllib.parse import urljoin
 
 import boto3
 import httpx
@@ -53,6 +56,10 @@ from csa.memory.documents import search_documents as find_documents
 from csa.runtime.attempts import run_identity
 from csa.schemas.cloud import Cloud
 from csa.schemas.decision import CoverageArea, Evidence, EvidenceKind
+from sitemapper.docsmap import BrowseResult, DocsMap
+from sitemapper.models import NodeHit, approx_tokens
+from sitemapper.store import MapStore
+from sitemapper.urls import canonical_key
 
 log = logging.getLogger(__name__)
 
@@ -65,6 +72,11 @@ STOPWORDS = frozenset(
 )  # fmt: skip
 PRICE_LIST_REGION = "us-east-1"  # the Price List API is served from a few regions only
 DEFAULT_BEDROCK_REGION = "us-east-1"
+BROWSE_MAX_HITS = 15
+BROWSE_MAX_TOKENS = 600
+BROWSE_TITLE_CHARS = 80
+BROWSE_PATH_CHARS = 60
+BREADCRUMB_SEPARATOR = " \u203a "
 
 
 def bedrock_region() -> str:
@@ -77,6 +89,45 @@ Verdict = Literal["confirms", "conflicts", "silent"]
 
 def _failed(result: GroundedResult) -> str:
     return status_json("UNVERIFIED", result.error)
+
+
+def _browse_row(base: str, hit: NodeHit) -> list[str]:
+    url = hit.url or hit.key
+    row = [
+        hit.title[:BROWSE_TITLE_CHARS],
+        BREADCRUMB_SEPARATOR.join(hit.breadcrumbs)[:BROWSE_PATH_CHARS],
+        url[len(base) :] if url.startswith(base) else url,
+    ]
+    return [*row, hit.lastmod.date().isoformat()] if hit.lastmod else row
+
+
+def browse_json(result: BrowseResult, *, tree: bool) -> str:
+    """Compact JSON of a browse result, kept under BROWSE_MAX_TOKENS whatever the titles are.
+    Hits are dropped from the end. Tree mode counts each one in `more`, so `offset + len(hits)`
+    is the next page; search mode does not page and asks for a narrower query instead."""
+    groups = [(g.title, g.base, [_browse_row(g.base, h) for h in g.hits]) for g in result.groups]
+    more, trimmed = result.more, False
+
+    def render() -> str:
+        body: dict[str, Any] = {
+            "guides": [
+                {"t": title, "base": base, "hits": rows} for title, base, rows in groups if rows
+            ]
+        }
+        if more:
+            body["more"] = more
+        if trimmed:
+            body["hint"] = "narrow the query"
+        if result.reason:
+            body["note"] = result.reason
+        return json.dumps(body, ensure_ascii=False, separators=(",", ":"))
+
+    text = render()
+    while approx_tokens(text) >= BROWSE_MAX_TOKENS and any(rows for _, _, rows in groups):
+        next(rows for _, _, rows in reversed(groups) if rows).pop()
+        more, trimmed = more + tree, trimmed or not tree
+        text = render()
+    return text
 
 
 def _normalised_numbers(text: str) -> set[str]:
@@ -136,6 +187,28 @@ SEARCH_PROVIDERS: dict[str, Callable[[httpx.AsyncClient, str, str, int], Awaitab
 }
 
 
+def open_docs_map(
+    settings: Settings, source_maps: Mapping[str, SourceMap], client: httpx.AsyncClient
+) -> DocsMap | None:
+    """The shared lazy docs map over `settings.paths.docs_map`, seeded and scoped from every
+    source map that has a `docs_map` block; None when no cloud has one."""
+    configs = {m.docs_map.site: m.docs_map for m in source_maps.values() if m.docs_map}
+    if not configs:
+        return None
+    return DocsMap(
+        MapStore(Path(settings.paths.docs_map)),
+        settings.grounding.docs_map,
+        client=client,
+        seeds={site: cfg.guides() for site, cfg in configs.items()},
+        scopes={site: cfg.scope() for site, cfg in configs.items()},
+    )
+
+
+def _node_key(guide: str, node: str) -> str:
+    """A hit's `#h…` section marker or url (relative to the guide) as the stored node key."""
+    return guide + node if node.startswith("#") else canonical_key(urljoin(guide, node))
+
+
 class GroundingTools:
     """Official-source research tools plus verified use of community sources. Every tool
     returns text and never raises: a source that cannot be read gives an `UNVERIFIED` result."""
@@ -150,6 +223,7 @@ class GroundingTools:
         vendors: VendorRegistry,
         client: httpx.AsyncClient,
         clock: Clock = utcnow,
+        docs_map: DocsMap | None = None,
     ) -> None:
         provider = settings.grounding.web_search.provider
         if provider and provider not in SEARCH_PROVIDERS:
@@ -164,6 +238,7 @@ class GroundingTools:
         self._vendors = vendors
         self._client = client
         self._clock = clock
+        self._docs_map = docs_map
         self._allowed = self._map.official_hosts() | all_vendor_hosts(vendors)
         self._oss = OssClient(client)
         self._tools = self._build_tools()
@@ -195,6 +270,7 @@ class GroundingTools:
             log.warning("Microsoft Learn MCP unavailable; docs search disabled", exc_info=True)
         timeout_s = settings.resilience.tool_timeout_s
         config = client_config(timeout_s)
+        docs_map = open_docs_map(settings, source_maps, client)
         backends: dict[Cloud, CloudBackend] = {
             "gcp": GcpBackend(api_key, client, docs_tools=docs_tools),
             "aws": AwsBackend(
@@ -214,12 +290,24 @@ class GroundingTools:
                 source_maps=source_maps,
                 vendors=vendors,
                 client=client,
+                docs_map=docs_map,
             )
             for cloud, backend in backends.items()
         }
 
     async def aclose(self) -> None:
+        if self._docs_map is not None:
+            await self._docs_map.aclose()
+            self._docs_map.store.close()
         await self._client.aclose()
+
+    @property
+    def docs_map(self) -> DocsMap | None:
+        return self._docs_map
+
+    def docs_guide_changed_at(self, url: str) -> datetime | None:
+        """When the official guide holding `url` last changed its page list; None when unknown."""
+        return self._docs_map.guide_changed_at(url) if self._docs_map else None
 
     @property
     def _strip(self) -> tuple[str, ...]:
@@ -474,6 +562,35 @@ class GroundingTools:
             """Search the applicable standards and controls."""
             return "[]"
 
+        async def browse_docs(
+            query: str = "", guide: str | None = None, node: str | None = None, offset: int = 0
+        ) -> str:
+            """Find the exact official page by guide, title and section; tree mode (no query, a
+            `guide` base url) walks a guide one level at a time, `node` being a hit's url or `#h`
+            marker (pass offset to page through `more`); search results do not page, so narrow the
+            query instead. Fetch only the page you pick."""
+            site = self._map.docs_map.site if self._map.docs_map else None
+            if self._docs_map is None or site is None:
+                return status_json("UNVERIFIED", f"no docs map; use {profile.docs_tool}")
+            root = guide if guide is None or guide.endswith("/") else guide + "/"
+            tree = not query.strip() and root is not None
+            try:
+                result = await self._docs_map.browse(
+                    site,
+                    query.strip(),
+                    guide=root,
+                    node=_node_key(root, node) if root and node else None,
+                    limit=BROWSE_MAX_HITS,
+                    offset=max(offset, 0),
+                )
+            except Exception:
+                log.warning("browse_docs failed", exc_info=True)
+                return status_json("UNVERIFIED", f"map error; use {profile.docs_tool}")
+            if result.status != "ok":
+                reason = f"{result.reason}; retry shortly or use {profile.docs_tool}"
+                return status_json("UNVERIFIED", reason)
+            return browse_json(result, tree=tree)
+
         search_docs.__doc__ = (
             f"Search {profile.display_name}'s official documentation. Returns title, url and a "
             "short snippet per hit."
@@ -493,6 +610,7 @@ class GroundingTools:
             **{
                 fn.__name__: fn
                 for fn in (
+                    browse_docs,
                     fetch_official_page,
                     oss_project_info,
                     source_map_lookup,

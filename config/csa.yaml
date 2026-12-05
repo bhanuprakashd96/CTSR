@@ -35,6 +35,10 @@ grounding:
   community:
     max_age_days: 365
     block_hosts: []
+  docs_map:                # sitemapper.MapConfig overrides for the lazy official-docs map
+    load_budget_s: 10.0    # hard cap on one on-demand load; overrun gives UNVERIFIED
+    prewarm_max_guides: 8
+    cache_max_mb: 100
 
 resilience:
   model_timeout_s: 120
@@ -151,3 +155,4 @@ paths:
   thresholds: config/thresholds.yaml
   vendors: config/vendors.yaml
   sources_dir: config/sources/
+  docs_map: .csa/docs_map.sqlite

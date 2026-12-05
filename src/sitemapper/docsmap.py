@@ -96,6 +96,10 @@ class DocsMap:
         self._directory_failed: dict[str, datetime] = {}
         self._touched: dict[str, datetime] = {}
 
+    @property
+    def store(self) -> MapStore:
+        return self._store
+
     # ---- configuration helpers
 
     def _scope(self, site: str) -> Scope:

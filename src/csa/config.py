@@ -12,6 +12,8 @@ from typing import Any
 import yaml
 from pydantic import BaseModel, ConfigDict, SecretStr, ValidationError
 
+from sitemapper.models import MapConfig
+
 ENV_PREFIX = "CSA__"
 DEFAULT_CONFIG_PATH = Path("config/csa.yaml")
 TOOL_POLICY_FILE = "tool_policy.yaml"
@@ -72,6 +74,7 @@ class Grounding(_Frozen):
     strip_query_params: tuple[str, ...]
     web_search: WebSearch
     community: Community
+    docs_map: MapConfig = MapConfig()
 
 
 class Resilience(_Frozen):
@@ -142,6 +145,7 @@ class Paths(_Frozen):
     thresholds: str
     vendors: str
     sources_dir: str
+    docs_map: str = ".csa/docs_map.sqlite"
 
 
 class Secrets(_Frozen):

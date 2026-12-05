@@ -32,10 +32,16 @@ from csa.prompts import PromptRegistry
 from csa.schemas.profile import load_profile
 from csa.stages.intake import PROFILE_KEY
 from csa.standards.conformance import impacted_by_standards
+from sitemapper.build import build as build_docs_map
+from sitemapper.fetcher import Fetcher
+from sitemapper.models import MapConfig, RenderUnavailable
+from sitemapper.store import MapStore
 
 GRAPH_PATH = "./src/csa/graph/build.py:make_graph"
 LANGGRAPH_JSON = "langgraph.json"
 FORK_AS_NODE = "composer"
+EXIT_DOCS_MAP_PARTIAL = 3
+EXIT_RENDER_UNAVAILABLE = 2
 
 Command = Callable[[argparse.Namespace, Settings], Coroutine[Any, Any, int]]
 
@@ -104,6 +110,53 @@ async def _sources_check(args: argparse.Namespace, settings: Settings) -> int:
         print(f"BROKEN {status} {url}")
     print(f"{len(results) - len(broken)}/{len(results)} links ok")
     return 1 if broken else 0
+
+
+def _docs_client() -> httpx.AsyncClient:
+    return httpx.AsyncClient()
+
+
+def _docs_fetcher(config: MapConfig, client: httpx.AsyncClient) -> Fetcher:
+    return Fetcher(config, client)
+
+
+def _docs_map_progress(requests: int, seconds: float) -> None:
+    print(f"estimate: {requests} requests, ~{max(1, round(seconds / 60))} min", flush=True)
+
+
+async def _docs_map(args: argparse.Namespace, settings: Settings) -> int:
+    cfg = load_source_maps(settings.paths.sources_dir)[args.cloud].docs_map
+    if cfg is None:
+        print(f"no docs_map block in the {args.cloud} source map", file=sys.stderr)
+        return 1
+    config = settings.grounding.docs_map.model_copy(
+        update={"crawl": args.crawl or cfg.crawl, "render": args.render or cfg.render}
+    )
+    guides = [g if g.endswith("/") else g + "/" for g in args.guide] or [s.root for s in cfg.seeds]
+    store = MapStore(Path(settings.paths.docs_map))
+    client = _docs_client()
+    try:
+        report = await build_docs_map(
+            cfg.scope(),
+            store,
+            config,
+            client=client,
+            fetcher=_docs_fetcher(config, client),
+            all_guides=args.all,
+            guides=guides,
+            on_estimate=_docs_map_progress,
+            seeds={cfg.site: cfg.guides()},
+        )
+    except RenderUnavailable as err:
+        print(f"render unavailable; install with: {err}", file=sys.stderr)
+        return EXIT_RENDER_UNAVAILABLE
+    finally:
+        await client.aclose()
+        store.close()
+    print(f"mapped {report.guides} guides, {report.nodes} nodes, {report.requests} requests")
+    for root in report.failed:
+        print(f"failed: {root}", file=sys.stderr)
+    return 0 if report.complete else EXIT_DOCS_MAP_PARTIAL
 
 
 async def _versions(args: argparse.Namespace, settings: Settings) -> int:
@@ -262,6 +315,15 @@ def _parser() -> argparse.ArgumentParser:
     check = sources.add_parser("check", help="link-check the official source maps")
     check.add_argument("--cloud", choices=["gcp", "aws", "azure"])
     check.set_defaults(run=_sources_check)
+
+    docs = groups.add_parser("docs").add_subparsers(dest="command", required=True)
+    mapper = docs.add_parser("map", help="build the lazy official-docs map for a cloud")
+    mapper.add_argument("--cloud", required=True, choices=["gcp", "aws", "azure"])
+    mapper.add_argument("--guide", action="append", default=[], metavar="URL")
+    mapper.add_argument("--all", action="store_true", help="load every guide of the site")
+    mapper.add_argument("--crawl", action="store_true")
+    mapper.add_argument("--render", action="store_true")
+    mapper.set_defaults(run=_docs_map)
 
     versions = groups.add_parser("versions", help="list a project's design versions")
     versions.add_argument("--project", required=True)

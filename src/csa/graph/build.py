@@ -271,6 +271,7 @@ async def production_context(settings: Settings) -> RunContext:
         settings,
         middleware_for=middleware,
         tools=tools,
+        docs_map=next((t.docs_map for t in tools.values() if t.docs_map is not None), None),
         design_agent_factory=default_design_agent_factory,
         library_for=library_for,
         skills=SkillRegistry(settings),

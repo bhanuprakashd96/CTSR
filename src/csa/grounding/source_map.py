@@ -13,6 +13,8 @@ from pydantic import model_validator
 from csa.schemas.base import Frozen
 from csa.schemas.decision import COVERAGE_GROUPS, CoverageArea, DecisionRecord, EvidenceKind
 from csa.schemas.profile import OrgProfile
+from sitemapper.models import Guide, Scope
+from sitemapper.sites import guide_tokens
 
 Tool = Literal["docs_mcp", "fetch", "pricing_api", "model_catalog", "oss"]
 QUOTA_GROUPS = ("non_functional_targets", "resilience")
@@ -52,6 +54,46 @@ class SourceEntry(Frozen):
         )
 
 
+class DocsMapSeed(Frozen):
+    root: str
+    name: str
+    aliases: str = ""
+    areas: list[CoverageArea] = []
+
+
+class DocsMapConfig(Frozen):
+    """Where a cloud's lazy docs map starts: the site, its scope and the guides loaded first."""
+
+    crawl: bool = False
+    render: bool = False
+    site: str
+    root: str
+    mode: Literal["root_path", "domain"]
+    locale: str | None = None
+    exclude: list[str] = []
+    seeds: list[DocsMapSeed] = []
+
+    def scope(self) -> Scope:
+        return Scope(
+            root=self.root, mode=self.mode, exclude=tuple(self.exclude), locale=self.locale
+        )
+
+    def guides(self) -> list[Guide]:
+        return [
+            Guide(
+                site=self.site,
+                root=s.root,
+                name=s.name,
+                tokens=guide_tokens(
+                    s.root, name=s.name, aliases=s.aliases, areas=[a.value for a in s.areas]
+                ),
+                seeded=True,
+                areas=tuple(a.value for a in s.areas),
+            )
+            for s in self.seeds
+        ]
+
+
 class SourceMap(Frozen):
     cloud: str
     map_version: str
@@ -61,6 +103,26 @@ class SourceMap(Frozen):
     link_samples: dict[str, str] = {}
     google_model_families: list[str] = []
     native_markers: list[str] = []
+    docs_map: DocsMapConfig | None = None
+
+    @model_validator(mode="after")
+    def _docs_map_is_official_and_covers_every_area(self) -> Self:
+        cfg = self.docs_map
+        if cfg is None:
+            return self
+        hosts = self.official_hosts()
+        urls = [cfg.root, *(s.root for s in cfg.seeds)]
+        off = [u for u in urls if (urlsplit(u).hostname or "") not in hosts]
+        if cfg.site.lower() not in hosts or off:
+            raise ValueError(f"docs_map hosts off the official roots: {[cfg.site, *off]}")
+        seeded = {a for s in cfg.seeds for a in s.areas}
+        unknown = sorted(seeded - set(self.areas))
+        if unknown:
+            raise ValueError(f"docs_map seed areas not in areas: {unknown}")
+        unseeded = sorted(a.value for a in self.areas if a not in seeded)
+        if unseeded:
+            raise ValueError(f"docs_map has no seed for areas: {unseeded}")
+        return self
 
     @model_validator(mode="after")
     def _entry_points_are_on_roots(self) -> Self:
