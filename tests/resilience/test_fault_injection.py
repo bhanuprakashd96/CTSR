@@ -29,6 +29,7 @@ from csa.context import RunContext
 from csa.graph import build
 from csa.graph.state import DesignState
 from csa.grounding.checks import evidence_defects
+from csa.grounding.gcp_backend import GcpBackend
 from csa.grounding.source_map import SourceMap
 from csa.grounding.tools import GroundingTools
 from csa.hooks.policy import BudgetMiddleware
@@ -157,13 +158,19 @@ async def test_docs_mcp_down_then_page_fetch_failing_gives_unverified(
     no_backoff: Settings,
 ) -> None:
     calls: list[int] = []
+    backend = GcpBackend(
+        "test-key",
+        client,
+        docs_tools=[failing_docs(httpx.ConnectError("mcp down"), calls)],
+        token_provider=no_token,
+    )
     tools = GroundingTools(
         no_backoff,
+        cloud="gcp",
+        backend=backend,
         source_maps=source_maps,
         vendors=VENDORS,
         client=client,
-        docs_tools=[failing_docs(httpx.ConnectError("mcp down"), calls)],
-        token_provider=no_token,
         clock=lambda: NOW,
     )
     claim = "Gemini 2.5 Pro has a 1048576 token context window"

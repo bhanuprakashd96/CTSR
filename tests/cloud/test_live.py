@@ -36,7 +36,7 @@ async def design_for(requirement: str) -> CloudDesign:
     s = load_settings(REPO_ROOT / "config" / "csa.yaml", os.environ)
     maps = load_source_maps(s.paths.sources_dir)
     vendors = load_vendors(s.paths.vendors)
-    tools = await GroundingTools.create(s, source_maps=maps, vendors=vendors)
+    tools = (await GroundingTools.create_all(s, source_maps=maps, vendors=vendors))["gcp"]
     ctx = build_context(
         s,
         middleware_for=partial(middleware_for, vendor_hosts=all_vendor_hosts(vendors)),

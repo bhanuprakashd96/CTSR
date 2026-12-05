@@ -17,6 +17,7 @@ from langgraph.config import get_store
 from langgraph.store.base import BaseStore
 from langgraph.types import Command
 
+from csa.cloud.profiles import PROFILES
 from csa.runtime.attempts import run_identity
 from csa.schemas.decision import Evidence
 
@@ -28,14 +29,12 @@ EVIDENCE_KEY = "evidence"
 URL_FIELDS = ("source_url", "url")
 EVIDENCE_TOOLS = frozenset(
     {
-        "search_gcp_docs",
         "fetch_official_page",
-        "gcp_price_lookup",
-        "gcp_model_catalog",
         "oss_project_info",
         "web_search",
         "fetch_community_page",
         "verify_claim",
+        *(t for p in PROFILES.values() for t in (p.docs_tool, p.price_tool, p.model_tool)),
     }
 )
 

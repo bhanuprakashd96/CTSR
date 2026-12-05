@@ -258,7 +258,7 @@ async def production_context(settings: Settings) -> RunContext:
     source_maps = load_source_maps(settings.paths.sources_dir)
     vendors = load_vendors(settings.paths.vendors)
     hosts = all_vendor_hosts(vendors)
-    tools = await GroundingTools.create(settings, source_maps=source_maps, vendors=vendors)
+    tools = await GroundingTools.create_all(settings, source_maps=source_maps, vendors=vendors)
 
     def middleware(role: str, ctx: RunContext) -> list[AgentMiddleware]:
         extra = refine_middleware(settings) if role == REFINE_ROLE else []
@@ -270,7 +270,7 @@ async def production_context(settings: Settings) -> RunContext:
     return build_context(
         settings,
         middleware_for=middleware,
-        tools={"gcp": tools},
+        tools=tools,
         design_agent_factory=default_design_agent_factory,
         library_for=library_for,
         skills=SkillRegistry(settings),

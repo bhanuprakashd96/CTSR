@@ -318,21 +318,21 @@ async def test_refetch_reads_official_and_community_pages(
     assert await tools.refetch(COMMUNITY) is None
 
 
-async def test_publisher_models_none_when_unreadable(
+async def test_catalog_models_none_when_unreadable(
     router: respx.MockRouter, make_tools: MakeTools
 ) -> None:
     router.get("https://aiplatform.googleapis.com/v1beta1/publishers/google/models").respond(500)
-    assert await make_tools().publisher_models() is None
+    assert await make_tools().catalog_models() is None
 
 
-async def test_billing_service_names_lowercased_or_none_when_unreadable(
+async def test_service_names_lowercased_or_none_when_unreadable(
     router: respx.MockRouter, make_tools: MakeTools
 ) -> None:
     route = router.get("https://cloudbilling.googleapis.com/v1/services")
     route.respond(json={"services": [{"name": "services/A", "displayName": "Cloud Run"}]})
-    assert await make_tools().billing_service_names() == {"cloud run"}
+    assert await make_tools().service_names() == {"cloud run"}
     route.respond(500)
-    assert await make_tools().billing_service_names() is None
+    assert await make_tools().service_names() is None
 
 
 async def test_create_builds_client_and_survives_missing_mcp(
@@ -344,7 +344,9 @@ async def test_create_builds_client_and_survives_missing_mcp(
         raise ConnectionError("mcp down")
 
     monkeypatch.setattr(tools_module, "load_gcp_docs_tools", unreachable)
-    tools = await GroundingTools.create(s, source_maps=source_maps, vendors={})
+    boxes = await GroundingTools.create_all(s, source_maps=source_maps, vendors={})
+    tools = boxes["gcp"]
+    assert set(boxes) == {"gcp"}
     assert "UNVERIFIED" in await call(tools, "ciso", "search_gcp_docs", query="q")
     await tools.aclose()
 

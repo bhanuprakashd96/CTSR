@@ -14,15 +14,16 @@ from langchain_core.messages import ToolMessage
 from langgraph.config import get_store
 from langgraph.types import Command
 
+from csa.cloud.profiles import PROFILES
 from csa.hooks.evidence import EVIDENCE_KEY, Clock, record_evidence, utcnow
 
 TOOL_KINDS = {
-    "search_gcp_docs": "docs",
     "fetch_official_page": "docs",
-    "gcp_price_lookup": "price",
-    "gcp_model_catalog": "model",
     "web_search": "community",
     "fetch_community_page": "community",
+    **{p.docs_tool: "docs" for p in PROFILES.values()},
+    **{p.price_tool: "price" for p in PROFILES.values()},
+    **{p.model_tool: "model" for p in PROFILES.values()},
 }
 
 

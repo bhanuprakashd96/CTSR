@@ -12,6 +12,7 @@ from langgraph.store.base import BaseStore
 
 from csa.config import Settings
 from csa.context import RunContext, build_context
+from csa.grounding.gcp_backend import GcpBackend
 from csa.grounding.source_map import SourceMap
 from csa.grounding.tools import GroundingTools
 from csa.prompts import PromptRegistry
@@ -169,8 +170,14 @@ def make_ctx(
     monkeypatch.chdir(REPO_ROOT)
 
     def make(**fields: Any) -> RunContext:
+        client = httpx.AsyncClient()
         tools = GroundingTools(
-            s, source_maps={"gcp": gcp_map}, vendors=VENDORS, client=httpx.AsyncClient()
+            s,
+            cloud="gcp",
+            backend=GcpBackend("test-key", client),
+            source_maps={"gcp": gcp_map},
+            vendors=VENDORS,
+            client=client,
         )
         base: dict[str, Any] = {
             "tools": {"gcp": tools},

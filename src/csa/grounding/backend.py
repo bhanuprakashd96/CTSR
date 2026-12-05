@@ -1,0 +1,53 @@
+"""What a cloud supplies to the grounding tools: docs search, prices and a model catalog."""
+
+from __future__ import annotations
+
+import json
+from typing import Protocol
+
+from csa.schemas.base import Frozen
+from csa.schemas.cloud import Cloud
+
+RETIRED_MARKERS = ("DEPRECAT", "RETIRE", "LEGACY", "SHUTDOWN")
+DEFAULT_PRICE_LIMIT = 20
+
+
+def status_json(status: str, reason: str | None = None) -> str:
+    return json.dumps({"status": status, "reason": reason})
+
+
+class PublisherModel(Frozen):
+    model_id: str
+    publisher: str
+    version_id: str | None = None
+    launch_stage: str | None = None
+    version_state: str | None = None
+    source_url: str
+
+    @property
+    def is_retired_or_deprecated(self) -> bool:
+        lifecycle = f"{self.launch_stage or ''} {self.version_state or ''}".upper()
+        return any(marker in lifecycle for marker in RETIRED_MARKERS)
+
+
+class CloudBackend(Protocol):
+    """One per cloud. Methods raise on transport failure; `GroundingTools` owns retry and the
+    `UNVERIFIED` fallback."""
+
+    cloud: Cloud
+    credentialed_hosts: frozenset[str]
+    models_fallback_entry: str  # source-map entry fetched when the catalog call fails
+
+    async def search_docs(self, query: str) -> str | None:
+        """None: docs search is unavailable."""
+
+    async def price_lookup(
+        self, service: str, region: str | None, query: str | None, limit: int
+    ) -> str:
+        """JSON text of the matching public USD prices."""
+
+    async def catalog_models(self, model: str | None) -> list[PublisherModel] | None:
+        """None: the cloud has no catalog API."""
+
+    async def service_names(self) -> set[str] | None:
+        """Lower-cased billable service names; None when the cloud has no such list."""

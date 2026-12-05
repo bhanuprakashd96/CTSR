@@ -18,8 +18,8 @@ from tests.conftest import REPO_ROOT
 
 class NoTools:
     @classmethod
-    async def create(cls, *_: Any, **__: Any) -> NoTools:
-        return cls()
+    async def create_all(cls, *_: Any, **__: Any) -> dict[str, NoTools]:
+        return {"gcp": cls()}
 
 
 @pytest.fixture

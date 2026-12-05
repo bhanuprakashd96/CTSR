@@ -80,7 +80,9 @@ class FakeTools:
         self.refetched.append(url)
         return FetchedPage(url=url, text="c", sha256="new", retrieved_at=NOW + timedelta(days=60))
 
-    async def publisher_models(self, publisher: str = "google") -> list[Any]:
+    credentialed_hosts: frozenset[str] = frozenset()
+
+    async def catalog_models(self, model: str | None = None) -> list[Any]:
         return []
 
     def as_langchain_tools(self, role: str) -> list[Any]:

@@ -15,6 +15,7 @@ from pydantic import BaseModel
 from csa.config import Settings, Skills
 from csa.context import RunContext, build_context
 from csa.graph.state import DesignState
+from csa.grounding.gcp_backend import GcpBackend
 from csa.grounding.source_map import SourceMap
 from csa.grounding.tools import GroundingTools
 from csa.prompts import PromptRegistry
@@ -230,13 +231,16 @@ def gcp_map() -> SourceMap:
 def make_grounded_ctx(s: Settings, gcp_map: SourceMap, http: httpx.AsyncClient) -> MakeGroundedCtx:
     def build(script: dict[str, list[BaseModel | Exception]]) -> tuple[RunContext, FakeAgentRunner]:
         runner = FakeAgentRunner(script)
+        backend = GcpBackend(
+            "test-key", http, docs_tools=[docs_tool("[]")], token_provider=no_token
+        )
         tools = GroundingTools(
             s,
+            cloud="gcp",
+            backend=backend,
             source_maps={"gcp": gcp_map},
             vendors=VENDORS,
             client=http,
-            docs_tools=[docs_tool("[]")],
-            token_provider=no_token,
         )
         ctx = build_context(
             s,

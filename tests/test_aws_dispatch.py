@@ -161,7 +161,7 @@ async def test_catalog_critic_uses_the_state_cloud_box(s: Settings, store: InMem
     async def never() -> Any:
         raise AssertionError("the GCP catalog was read for an AWS design")
 
-    gcp = Box("gcp", publisher_models=never, billing_service_names=never)
+    gcp = Box("gcp", catalog_models=never, service_names=never)
     ctx = make_ctx(s, tools={"gcp": gcp, "aws": Box("aws")})
     # an AWS box has no Vertex catalog, so the critic does not apply
     aws_design = CloudDesign(

@@ -163,13 +163,13 @@ async def catalog_critic(state: DesignState, ctx: RunContext) -> list[Objection]
     the Vertex catalog and neither retired nor deprecated. Without catalog tools it does not
     apply."""
     tools = ctx.tools.get(design_cloud(state)) if ctx.tools else None
-    if tools is None or not hasattr(tools, "publisher_models"):
+    if tools is None or not hasattr(tools, "catalog_models"):
         return []
     records = _active(state["design"])
     billed = [r for r in records if r.catalog_ids]
     models = [r for r in records if r.layer == CoverageArea.models]
-    defects = _catalog_defects(billed, await tools.billing_service_names() if billed else set())
-    defects += model_defects(models, await tools.publisher_models() if models else [])
+    defects = _catalog_defects(billed, await tools.service_names() if billed else set())
+    defects += model_defects(models, await tools.catalog_models() if models else [])
     return [make_objection("catalog_critic", d, record_id=d.split(":", 1)[0]) for d in defects]
 
 

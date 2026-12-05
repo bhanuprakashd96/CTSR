@@ -9,28 +9,14 @@ import google.auth
 import google.auth.transport.requests
 import httpx
 
-from csa.schemas.base import Frozen
+from csa.grounding.backend import PublisherModel
 
 BASE_URL = "https://aiplatform.googleapis.com/v1beta1"
 CLOUD_PLATFORM_SCOPE = "https://www.googleapis.com/auth/cloud-platform"
 PAGE_SIZE = 100
-RETIRED_MARKERS = ("DEPRECAT", "RETIRE", "LEGACY", "SHUTDOWN")
 
 TokenProvider = Callable[[], Awaitable[str]]
-
-
-class PublisherModel(Frozen):
-    model_id: str
-    publisher: str
-    version_id: str | None = None
-    launch_stage: str | None = None
-    version_state: str | None = None
-    source_url: str
-
-    @property
-    def is_retired_or_deprecated(self) -> bool:
-        lifecycle = f"{self.launch_stage or ''} {self.version_state or ''}".upper()
-        return any(marker in lifecycle for marker in RETIRED_MARKERS)
+__all__ = ["GcpModelCatalog", "PublisherModel", "TokenProvider", "adc_token_provider"]
 
 
 async def adc_token_provider() -> str:

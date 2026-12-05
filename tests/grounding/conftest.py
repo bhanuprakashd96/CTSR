@@ -13,6 +13,7 @@ from langgraph.store.memory import InMemoryStore
 
 from csa.config import Settings
 from csa.grounding.evidence import load_vendors
+from csa.grounding.gcp_backend import GcpBackend
 from csa.grounding.source_map import SourceMap, load_source_maps
 from csa.grounding.tools import GroundingTools
 from csa.schemas.decision import Alternative, DecisionRecord, Evidence
@@ -62,13 +63,19 @@ async def no_token() -> str:
 @pytest.fixture
 def make_tools(s: Settings, source_maps: dict[str, SourceMap], client: httpx.AsyncClient) -> Any:
     def build(docs_text: str | None = None, settings: Settings | None = None) -> GroundingTools:
+        backend = GcpBackend(
+            "test-key",
+            client,
+            docs_tools=[docs_tool(docs_text)] if docs_text is not None else [],
+            token_provider=no_token,
+        )
         return GroundingTools(
             settings or s,
+            cloud="gcp",
+            backend=backend,
             source_maps=source_maps,
             vendors=VENDORS,
             client=client,
-            docs_tools=[docs_tool(docs_text)] if docs_text is not None else [],
-            token_provider=no_token,
             clock=lambda: NOW,
         )
 

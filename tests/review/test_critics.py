@@ -113,10 +113,10 @@ class FakeCatalogTools:
         self.services = services
         self.models = models
 
-    async def billing_service_names(self) -> set[str] | None:
+    async def service_names(self) -> set[str] | None:
         return self.services
 
-    async def publisher_models(self, publisher: str = "google") -> list[PublisherModel] | None:
+    async def catalog_models(self, model: str | None = None) -> list[PublisherModel] | None:
         return self.models
 
 

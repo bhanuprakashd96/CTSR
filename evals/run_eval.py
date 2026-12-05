@@ -334,7 +334,7 @@ async def _collect(
         assessments=state.get("assessments") or [],
         exceptions=state.get("exceptions") or [],
         accepted_risks=state.get("accepted_risks") or [],
-        model_catalog=await tools_for(ctx, "gcp").publisher_models(),
+        model_catalog=await tools_for(ctx, "gcp").catalog_models(),
         answer_consistency=consistency,
     )
 

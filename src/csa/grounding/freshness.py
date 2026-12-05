@@ -7,7 +7,7 @@ import re
 
 from csa.config import Settings
 from csa.grounding.fetch import FetchedPage
-from csa.grounding.tools import CREDENTIALED_API_HOSTS, GroundingTools, judge_claim
+from csa.grounding.tools import GroundingTools, judge_claim
 from csa.hooks.evidence import UNVERIFIED, Clock, utcnow
 from csa.hooks.policy import host_allowed
 from csa.schemas.decision import CoverageArea, DecisionRecord, Evidence
@@ -68,7 +68,7 @@ async def _refresh(
             refreshed.append(evidence)
             continue
         url = str(evidence.source_url)
-        if host_allowed(url, CREDENTIALED_API_HOSTS):
+        if host_allowed(url, tools.credentialed_hosts):
             flags.append(f"{record.id}: {url} is a credentialed API; re-query it with the tools")
             refreshed.append(evidence)
             continue
@@ -106,7 +106,7 @@ async def revalidate(
         flags += found
     models = [r for r in records if r.layer == CoverageArea.models and not r.not_needed]
     if models:
-        catalog = await tools.publisher_models()
+        catalog = await tools.catalog_models()
         for record in models:
             if catalog is None:
                 flags.append(f"{record.id}: model lifecycle could not be read from the catalog")

@@ -6,7 +6,7 @@ import asyncio
 import json
 import logging
 import re
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping
 from functools import partial
 from typing import Any, Literal
 
@@ -14,8 +14,15 @@ import httpx
 from langchain_core.tools import BaseTool, StructuredTool
 from langgraph.config import get_store
 
+from csa.cloud.profiles import profile_for
 from csa.config import Settings
 from csa.grounding import fetch as fetching
+from csa.grounding.backend import (
+    DEFAULT_PRICE_LIMIT,
+    CloudBackend,
+    PublisherModel,
+    status_json,
+)
 from csa.grounding.evidence import (
     VendorRegistry,
     all_vendor_hosts,
@@ -25,14 +32,8 @@ from csa.grounding.evidence import (
     unverified,
 )
 from csa.grounding.fetch import FetchedPage, page_json
-from csa.grounding.gcp_models import (
-    GcpModelCatalog,
-    PublisherModel,
-    TokenProvider,
-    adc_token_provider,
-)
-from csa.grounding.gcp_pricing import GcpPricingClient
-from csa.grounding.mcp_tools import SEARCH_TOOL, load_gcp_docs_tools
+from csa.grounding.gcp_backend import GcpBackend
+from csa.grounding.mcp_tools import load_gcp_docs_tools
 from csa.grounding.oss import OssClient
 from csa.grounding.resilient import GroundedResult, with_fallback
 from csa.grounding.source_map import SourceMap
@@ -40,12 +41,11 @@ from csa.hooks.evidence import Clock, utcnow
 from csa.hooks.policy import host_allowed
 from csa.memory.documents import search_documents as find_documents
 from csa.runtime.attempts import run_identity
+from csa.schemas.cloud import Cloud
 from csa.schemas.decision import CoverageArea, Evidence, EvidenceKind
 
 log = logging.getLogger(__name__)
 
-CLOUD = "gcp"
-MODEL_VERSIONS_ENTRY = "vertex_model_versions"
 URL_IN_TEXT = re.compile(r"https?://[^\s\"'<>)\]}\\]+")
 NUMBER = re.compile(r"\$?\d[\d,]*(?:\.\d+)?\s?(?:%|[kmb]\b)?", re.IGNORECASE)
 WORD = re.compile(r"[a-z][a-z0-9.+-]{3,}")
@@ -54,16 +54,11 @@ STOPWORDS = frozenset(
      "each", "also", "such", "only", "more", "most", "does", "support", "supports", "supported"}
 )  # fmt: skip
 MAX_CATALOG_MODELS = 100
-CREDENTIALED_API_HOSTS = frozenset({"cloudbilling.googleapis.com", "aiplatform.googleapis.com"})
 Verdict = Literal["confirms", "conflicts", "silent"]
 
 
-def _status_json(status: str, reason: str | None = None) -> str:
-    return json.dumps({"status": status, "reason": reason})
-
-
 def _failed(result: GroundedResult) -> str:
-    return _status_json("UNVERIFIED", result.error)
+    return status_json("UNVERIFIED", result.error)
 
 
 def _normalised_numbers(text: str) -> set[str]:
@@ -131,11 +126,11 @@ class GroundingTools:
         self,
         settings: Settings,
         *,
+        cloud: Cloud,
+        backend: CloudBackend,
         source_maps: Mapping[str, SourceMap],
         vendors: VendorRegistry,
         client: httpx.AsyncClient,
-        docs_tools: Sequence[BaseTool] = (),
-        token_provider: TokenProvider = adc_token_provider,
         clock: Clock = utcnow,
     ) -> None:
         provider = settings.grounding.web_search.provider
@@ -144,34 +139,45 @@ class GroundingTools:
                 f"unknown web search provider {provider!r}; use {list(SEARCH_PROVIDERS)}"
             )
         self.settings = settings
-        self._map = source_maps[CLOUD]
+        self.cloud = cloud
+        self._profile = profile_for(cloud)
+        self._backend = backend
+        self._map = source_maps[cloud]
         self._vendors = vendors
         self._client = client
         self._clock = clock
         self._allowed = self._map.official_hosts() | all_vendor_hosts(vendors)
-        self._docs_search = next((t for t in docs_tools if t.name == SEARCH_TOOL), None)
-        self._pricing = GcpPricingClient(settings.secrets.google_api_key.get_secret_value(), client)
-        self._catalog = GcpModelCatalog(client, token_provider)
         self._oss = OssClient(client)
         self._tools = self._build_tools()
 
     @classmethod
-    async def create(
+    async def create_all(
         cls, settings: Settings, *, source_maps: Mapping[str, SourceMap], vendors: VendorRegistry
-    ) -> GroundingTools:
-        """Production wiring: an HTTP client with the configured tool timeout and the docs MCP
-        tools (when the server is unreachable, `search_gcp_docs` reports `UNVERIFIED`)."""
+    ) -> dict[Cloud, GroundingTools]:
+        """Production wiring: one tool box per cloud with a backend, sharing an HTTP client
+        with the configured tool timeout. When the GCP docs MCP is unreachable,
+        `search_gcp_docs` reports `UNVERIFIED`."""
         client = httpx.AsyncClient(timeout=settings.resilience.tool_timeout_s)
         docs_tools: list[BaseTool] = []
+        api_key = settings.secrets.google_api_key.get_secret_value()
         try:
-            docs_tools = await load_gcp_docs_tools(
-                settings.secrets.google_api_key.get_secret_value()
-            )
+            docs_tools = await load_gcp_docs_tools(api_key)
         except Exception:
             log.warning("developer knowledge MCP unavailable; docs search disabled", exc_info=True)
-        return cls(
-            settings, source_maps=source_maps, vendors=vendors, client=client, docs_tools=docs_tools
-        )
+        backends: dict[Cloud, CloudBackend] = {
+            "gcp": GcpBackend(api_key, client, docs_tools=docs_tools)
+        }
+        return {
+            cloud: cls(
+                settings,
+                cloud=cloud,
+                backend=backend,
+                source_maps=source_maps,
+                vendors=vendors,
+                client=client,
+            )
+            for cloud, backend in backends.items()
+        }
 
     async def aclose(self) -> None:
         await self._client.aclose()
@@ -204,20 +210,21 @@ class GroundingTools:
             )
         return result.value if result.verified else None
 
-    async def publisher_models(self, publisher: str = "google") -> list[PublisherModel] | None:
-        """Vertex publisher catalog; None when it cannot be read."""
+    @property
+    def credentialed_hosts(self) -> frozenset[str]:
+        return self._backend.credentialed_hosts
+
+    async def catalog_models(self, model: str | None = None) -> list[PublisherModel] | None:
+        """The cloud's model catalog; None when it cannot be read or the cloud has none."""
         result = await self._run(
-            lambda: self._catalog.list_publisher_models(publisher), publisher, "model"
+            lambda: self._backend.catalog_models(model), "model catalog", "model"
         )
         return result.value if result.verified else None
 
-    async def billing_service_names(self) -> set[str] | None:
-        """Lower-cased display names of the GCP billing catalog's services; None when it cannot
-        be read."""
-        result = await self._run(self._pricing.list_services, "billing services", "price")
-        if not result.verified:
-            return None
-        return {str(s.get("displayName", "")).lower() for s in result.value}
+    async def service_names(self) -> set[str] | None:
+        """Lower-cased billable service names; None when they cannot be read."""
+        result = await self._run(self._backend.service_names, "billing services", "price")
+        return result.value if result.verified else None
 
     def __contains__(self, name: object) -> bool:
         return name in self._tools
@@ -235,7 +242,7 @@ class GroundingTools:
         official evidence that cites the community source. Contradicted: official evidence
         marked `conflicts_official`. Nothing official found: `community_unverified`."""
         grounding = self.settings.grounding
-        search = await self._search_docs(claim)
+        search = await self._search_docs(claim) or ""
         urls = dict.fromkeys(
             canonical_url(u.rstrip(".,;"), self._strip) for u in URL_IN_TEXT.findall(search)
         )
@@ -256,18 +263,15 @@ class GroundingTools:
                 conflict = conflict.model_copy(update={"verification": "conflicts_official"})
         return conflict or await self._community_evidence(claim, kind, community_url)
 
-    async def _search_docs(self, query: str) -> str:
-        if self._docs_search is None:
-            return ""
-        search = self._docs_search
+    async def _search_docs(self, query: str) -> str | None:
+        """None when the backend has no docs search; "" when the search failed."""
 
-        async def call() -> str:
+        async def call() -> str | None:
             async with asyncio.timeout(self.settings.resilience.tool_timeout_s):
-                result = await search.ainvoke({"query": query})
-            return result if isinstance(result, str) else json.dumps(result, default=str)
+                return await self._backend.search_docs(query)
 
         found = await self._run(call, query, "docs")
-        return str(found.value) if found.verified else ""
+        return found.value if found.verified else ""
 
     async def _community_evidence(
         self, claim: str, kind: EvidenceKind, url: str | None
@@ -290,63 +294,44 @@ class GroundingTools:
     def _build_tools(self) -> dict[str, BaseTool]:
         max_chars = self.settings.grounding.max_page_chars
 
-        async def search_gcp_docs(query: str) -> str:
-            """Search Google Cloud's official documentation (Developer Knowledge MCP)."""
-            if self._docs_search is None:
-                return _status_json("UNVERIFIED", "docs search is not available")
+        async def search_docs(query: str) -> str:
             text = await self._search_docs(query)
-            return text or _status_json("UNVERIFIED", "docs search returned nothing")
+            if text is None:
+                return status_json("UNVERIFIED", "docs search is not available")
+            return text or status_json("UNVERIFIED", "docs search returned nothing")
 
         async def fetch_official_page(url: str) -> str:
             """Fetch one official or vendor-registry page (https) and return its text."""
             result = await self._run(lambda: self._official_page(url), f"page {url}", "docs")
             return page_json(result.value, max_chars) if result.verified else _failed(result)
 
-        async def gcp_price_lookup(
-            service: str, region: str | None = None, query: str | None = None, limit: int = 20
+        async def price_lookup(
+            service: str,
+            region: str | None = None,
+            query: str | None = None,
+            limit: int = DEFAULT_PRICE_LIMIT,
         ) -> str:
-            """List public USD SKUs from the Cloud Billing Catalog for a service display name
-            (e.g. "Cloud Run"), optionally one region and a description filter."""
-
-            async def lookup() -> str:
-                found = await self._pricing.find_service(service)
-                if found is None:
-                    return _status_json("NOT_FOUND", f"no billing service named {service!r}")
-                skus = await self._pricing.list_skus(found["name"], region)
-                if query:
-                    skus = [s for s in skus if query.lower() in s.get("description", "").lower()]
-                return json.dumps(
-                    {
-                        "service": found["displayName"],
-                        "source_url": found["source_url"],
-                        "region": region,
-                        "total_matches": len(skus),
-                        "skus": skus[: max(1, limit)],
-                    }
-                )
-
-            result = await self._run(lookup, f"price of {service}", "price")
+            result = await self._run(
+                lambda: self._backend.price_lookup(service, region, query, limit),
+                f"price of {service}",
+                "price",
+            )
             return result.value if result.verified else _failed(result)
 
-        async def gcp_model_catalog(publisher: str = "google", model: str | None = None) -> str:
-            """List Vertex AI publisher models with launch stage and version state; falls back
-            to the Vertex model-versions page."""
-
+        async def model_catalog(model: str | None = None) -> str:
             async def catalog() -> str:
-                models = await self._catalog.list_publisher_models(publisher)
-                if model:
-                    models = [m for m in models if model.lower() in m.model_id.lower()]
+                models = await self._backend.catalog_models(model) or []
                 return json.dumps([m.model_dump() for m in models[:MAX_CATALOG_MODELS]])
 
             async def versions_page() -> str:
                 url = next(
                     e.url_pattern
                     for e in self._map.entries_for(CoverageArea.models)
-                    if e.name == MODEL_VERSIONS_ENTRY
+                    if e.name == self._backend.models_fallback_entry
                 )
                 return page_json(await self._official_page(url), max_chars)
 
-            result = await self._run(catalog, f"models of {publisher}", "model", versions_page)
+            result = await self._run(catalog, "model catalog", "model", versions_page)
             return result.value if result.verified else _failed(result)
 
         async def oss_project_info(project: str) -> str:
@@ -363,7 +348,7 @@ class GroundingTools:
             try:
                 entries = self._map.entries_for(area, product)
             except ValueError:
-                return _status_json(
+                return status_json(
                     "UNKNOWN_AREA", f"valid areas: {[a.value for a in CoverageArea]}"
                 )
             return json.dumps([e.model_dump() for e in entries])
@@ -374,7 +359,7 @@ class GroundingTools:
             provider = self.settings.grounding.web_search.provider
             key = self.settings.secrets.web_search_api_key
             if not provider or key is None:
-                return _status_json("UNVERIFIED", "web search is not configured")
+                return status_json("UNVERIFIED", "web search is not configured")
             search = SEARCH_PROVIDERS[provider]
             n = self.settings.grounding.web_search.max_results
             result = await self._run(
@@ -395,7 +380,7 @@ class GroundingTools:
             """Fetch any https page (blog, forum) with its author and publish date where the
             page states them."""
             if host_allowed(url, frozenset(self.settings.grounding.community.block_hosts)):
-                return _status_json("BLOCKED", f"{url!r} is on the community block list")
+                return status_json("BLOCKED", f"{url!r} is on the community block list")
             result = await self._run(
                 lambda: fetching.fetch_community_page(url, client=self._client),
                 f"page {url}",
@@ -428,21 +413,46 @@ class GroundingTools:
                 )
             except Exception as e:
                 log.warning("document search failed", exc_info=True)
-                return _status_json("UNVERIFIED", type(e).__name__)
+                return status_json("UNVERIFIED", type(e).__name__)
             return json.dumps(hits)
 
         async def search_standards(query: str) -> str:
             """Search the applicable standards and controls."""
             return "[]"
 
-        functions = (
-            search_gcp_docs, fetch_official_page, gcp_price_lookup, gcp_model_catalog,
-            oss_project_info, source_map_lookup, web_search, fetch_community_page,
-            verify_claim, search_documents, search_standards,
-        )  # fmt: skip
-        return {
-            fn.__name__: StructuredTool.from_function(
-                coroutine=fn, name=fn.__name__, description=fn.__doc__ or fn.__name__
-            )
-            for fn in functions
+        profile = self._profile
+        search_docs.__doc__ = (
+            f"Search {profile.display_name}'s official documentation. Returns title, url and a "
+            "short snippet per hit."
+        )
+        price_lookup.__doc__ = (
+            f"List public USD prices for a {profile.display_name} service name, optionally one "
+            "region and a description filter. Returns a capped, compact list."
+        )
+        model_catalog.__doc__ = (
+            f"List {profile.display_name} models with lifecycle status; falls back to the "
+            "official model-versions page."
+        )
+        functions: dict[str, Callable[..., Awaitable[Any]]] = {
+            profile.docs_tool: search_docs,
+            profile.price_tool: price_lookup,
+            profile.model_tool: model_catalog,
+            **{
+                fn.__name__: fn
+                for fn in (
+                    fetch_official_page,
+                    oss_project_info,
+                    source_map_lookup,
+                    web_search,
+                    fetch_community_page,
+                    verify_claim,
+                    search_documents,
+                    search_standards,
+                )  # fmt: skip
+            },
         }
+        tools = [
+            StructuredTool.from_function(coroutine=fn, name=name, description=fn.__doc__ or name)
+            for name, fn in functions.items()
+        ]
+        return {t.name: t for t in tools}
