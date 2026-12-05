@@ -23,6 +23,7 @@ class GcpBackend:
         {"cloudbilling.googleapis.com", "aiplatform.googleapis.com"}
     )
     models_fallback_entry: str = "vertex_model_versions"
+    catalog_source_url: str | None = None
 
     def __init__(
         self,

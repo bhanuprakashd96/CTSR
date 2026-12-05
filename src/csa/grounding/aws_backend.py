@@ -96,6 +96,7 @@ class AwsBackend:
     cloud: Cloud = "aws"
     credentialed_hosts: frozenset[str] = frozenset()  # boto3 signs its own requests
     models_fallback_entry: str = "bedrock_models"
+    catalog_source_url: str | None = BEDROCK_MODELS_URL
 
     def __init__(self, *, docs_tools: Sequence[BaseTool] = (), pricing: Any, bedrock: Any) -> None:
         self._docs_search = next((t for t in docs_tools if SEARCH_TOOL_MARKER in t.name), None)
@@ -146,6 +147,17 @@ class AwsBackend:
                 break
         if query:
             items = [i for i in items if query.lower() in json.dumps(i).lower()]
+        if query and token and not items:
+            return json.dumps(
+                {
+                    "status": "INCOMPLETE",
+                    "reason": (
+                        f"no match in the first {MAX_PRICE_PAGES * PRICE_PAGE_SIZE} products and "
+                        "the list was truncated; narrow with region or a more specific service"
+                    ),
+                    "total_matches": 0,
+                }
+            )
         return json.dumps(
             {
                 "service": code,

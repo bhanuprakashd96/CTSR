@@ -337,9 +337,12 @@ class GroundingTools:
         async def model_catalog(model: str | None = None) -> str:
             async def catalog() -> str:
                 models = await self._backend.catalog_models(model) or []
-                return json.dumps(
-                    [m.model_dump(exclude_none=True) for m in models[:MAX_CATALOG_MODELS]]
-                )
+                shared = self._backend.catalog_source_url
+                entries = [
+                    m.model_dump(exclude_none=True, exclude={"source_url"} if shared else set())
+                    for m in models[:MAX_CATALOG_MODELS]
+                ]
+                return json.dumps({"source_url": shared, "models": entries} if shared else entries)
 
             async def versions_page() -> str:
                 url = next(

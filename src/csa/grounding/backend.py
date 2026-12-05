@@ -38,6 +38,7 @@ class CloudBackend(Protocol):
     cloud: Cloud
     credentialed_hosts: frozenset[str]
     models_fallback_entry: str  # source-map entry fetched when the catalog call fails
+    catalog_source_url: str | None  # one page citing every catalog entry; None: per-entry urls
 
     async def search_docs(self, query: str) -> str | None:
         """None: docs search is unavailable."""

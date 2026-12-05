@@ -28,6 +28,7 @@ class FakeBackend:
     cloud = "aws"
     credentialed_hosts = frozenset({"pricing.example"})
     models_fallback_entry = "bedrock_models"
+    catalog_source_url = None
 
     def __init__(self) -> None:
         self.prices: list[tuple[Any, ...]] = []

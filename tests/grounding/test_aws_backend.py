@@ -181,15 +181,48 @@ async def test_aws_catalog_maps_legacy_to_retired(s: Settings, client: httpx.Asy
     assert not by_id["anthropic.claude-new-v1:0"].is_retired_or_deprecated
     assert by_id["anthropic.claude-new-v1:0"].modalities == "in:TEXT,IMAGE out:TEXT"
     listed = json.loads(await box(s, client)["aws_model_catalog"].ainvoke({"model": "titan"}))
-    assert listed == [
-        {
-            "model_id": "amazon.titan-embed-v1",
-            "publisher": "Anthropic",
-            "launch_stage": "ACTIVE",
-            "modalities": "in:TEXT,IMAGE out:TEXT",
-            "source_url": BEDROCK_PAGE,
-        }
-    ]
+    assert listed == {
+        "source_url": BEDROCK_PAGE,
+        "models": [
+            {
+                "model_id": "amazon.titan-embed-v1",
+                "publisher": "Anthropic",
+                "launch_stage": "ACTIVE",
+                "modalities": "in:TEXT,IMAGE out:TEXT",
+            }
+        ],
+    }
+
+
+async def test_aws_catalog_states_source_url_once(s: Settings, client: httpx.AsyncClient) -> None:
+    raw = await box(s, client)["aws_model_catalog"].ainvoke({})
+    assert raw.count(BEDROCK_PAGE) == 1
+
+
+async def test_aws_price_query_miss_after_truncation_is_incomplete_not_empty(
+    s: Settings, client: httpx.AsyncClient
+) -> None:
+    pages = [[product(f"S{i}", "F", "u", "1") for i in range(3)]] * (MAX_PRICE_PAGES + 1)
+    out = json.loads(
+        await box(s, client, pricing=StubPricing(pages))["aws_price_lookup"].ainvoke(
+            {"service": "AWSLambda", "query": "m5.large"}
+        )
+    )
+    assert out["status"] == "INCOMPLETE"
+    assert out["total_matches"] == 0 and "truncated" in out["reason"]
+
+
+async def test_aws_price_query_hit_after_truncation_still_flags_truncated(
+    s: Settings, client: httpx.AsyncClient
+) -> None:
+    pages = [[product("S1", "F", "u", "1")]] * (MAX_PRICE_PAGES + 1)
+    out = json.loads(
+        await box(s, client, pricing=StubPricing(pages))["aws_price_lookup"].ainvoke(
+            {"service": "AWSLambda", "query": "S1"}
+        )
+    )
+    assert out["truncated"] is True and out["total_matches"] == MAX_PRICE_PAGES
+    assert "status" not in out
 
 
 async def test_aws_service_names_are_lowercased_codes(
