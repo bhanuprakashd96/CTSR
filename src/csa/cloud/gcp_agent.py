@@ -15,12 +15,12 @@ from langgraph.store.base import BaseStore
 from langgraph.types import Command
 
 from csa.cloud.collector import CollectResult, collect, seed_files
+from csa.cloud.profiles import source_map_for, tools_for
 from csa.cloud.specialists import (
     SPECIALIST_SKILLS,
     STAGE,
     agent_middleware,
     design_sections,
-    gcp_source_map,
     groups_for,
     role_model,
     role_skills,
@@ -30,9 +30,10 @@ from csa.cloud.specialists import (
 )
 from csa.context import RunContext
 from csa.graph.routing import next_stage
-from csa.graph.state import DesignState, effective_profile
+from csa.graph.state import DesignState, design_cloud, effective_profile
 from csa.grounding.checks import DECISION_CRITICAL, evidence_defects, model_surface_defects
 from csa.runtime.attempts import run_identity
+from csa.schemas.cloud import Cloud
 from csa.schemas.decision import CoverageArea, DecisionRecord
 from csa.schemas.design import CloudDesign, ExceptionApproval
 from csa.schemas.profile import OrgProfile
@@ -77,6 +78,7 @@ def default_design_agent_factory(
     ctx: RunContext,
     areas: Iterable[CoverageArea | str] | None,
     *,
+    cloud: Cloud,
     profile: OrgProfile,
     library: Sequence[StandardsPack],
     shared: Sequence[Any] = (),
@@ -86,9 +88,11 @@ def default_design_agent_factory(
     scope = _areas(areas)
     return create_deep_agent(
         model=role_model(ctx, LEAD, "reasoning"),
-        tools=ctx.tools.as_langchain_tools(LEAD),
+        tools=tools_for(ctx, cloud).as_langchain_tools(LEAD),
         system_prompt=lead_prompt(ctx, scope, profile=profile, library=library, shared=shared),
-        subagents=specialist_specs(ctx, scope, profile=profile, library=library, shared=shared),
+        subagents=specialist_specs(
+            ctx, scope, cloud=cloud, profile=profile, library=library, shared=shared
+        ),
         skills=[skill_source(LEAD)],
         middleware=agent_middleware(ctx, LEAD, "reasoning"),
         checkpointer=False,
@@ -138,6 +142,7 @@ async def precheck(
     ctx: RunContext,
     profile: OrgProfile,
     *,
+    cloud: Cloud,
     library: Sequence[StandardsPack],
     exceptions: Sequence[ExceptionApproval] = (),
     requirement_ids: Collection[str] = (),
@@ -153,7 +158,7 @@ async def precheck(
     store = get_store() if store is None else store
     org = org_id or (ident.org_id if ident else "")
     project = project_id or (ident.project_id if ident else "")
-    source_map = gcp_source_map(ctx)
+    source_map = source_map_for(ctx, cloud)
     defects = [_hard_defect(*h) for h in _hard_violations(records, library, profile, exceptions)]
     for r in records:
         defects += await evidence_defects(
@@ -179,9 +184,9 @@ def merge_records(
     return [*kept, *emitted]
 
 
-def _design(records: list[DecisionRecord], found: CollectResult) -> CloudDesign:
+def _design(cloud: Cloud, records: list[DecisionRecord], found: CollectResult) -> CloudDesign:
     return CloudDesign(
-        cloud="gcp",
+        cloud=cloud,
         records=records,
         views=found.views,
         failure_modes=found.failure_modes,
@@ -236,6 +241,7 @@ async def cloud_design_node(state: DesignState, *, ctx: RunContext) -> Command[s
     """Run the design agent over `rerun_areas` (all areas when unset), precheck, re-ask once with
     the defects, merge by record id and route: residual hard-guardrail violations go to the
     compliance gate, everything else continues with its residual defects as stage notes."""
+    cloud = design_cloud(state)
     profile = effective_profile(state)
     store = get_store()
     library = await _library(ctx, store, profile, state["org_id"])
@@ -244,7 +250,9 @@ async def cloud_design_node(state: DesignState, *, ctx: RunContext) -> Command[s
     exceptions = state.get("exceptions") or []
     found = ctx.shared_decisions_for(state, ctx)
     shared = await found if inspect.isawaitable(found) else found
-    agent = ctx.design_agent_factory(ctx, areas, profile=profile, library=library, shared=shared)
+    agent = ctx.design_agent_factory(
+        ctx, areas, cloud=cloud, profile=profile, library=library, shared=shared
+    )
     seed = {**agent_skill_files(ctx, areas), **(seed_files(previous) if previous else {})}
     task = HumanMessage(_task_message(state, areas, previous is not None))
     known = {r.id for r in state.get("requirements") or []}
@@ -254,6 +262,7 @@ async def cloud_design_node(state: DesignState, *, ctx: RunContext) -> Command[s
             found.records,
             ctx,
             profile,
+            cloud=cloud,
             library=library,
             exceptions=exceptions,
             requirement_ids=known,
@@ -273,7 +282,7 @@ async def cloud_design_node(state: DesignState, *, ctx: RunContext) -> Command[s
         found = collect(out["files"])
         defects = await check(found)
 
-    design = _design(merge_records(previous, areas, found.records), found)
+    design = _design(cloud, merge_records(previous, areas, found.records), found)
     hard = _hard_violations(found.records, library, profile, exceptions)
     hard_defects = {_hard_defect(*h) for h in hard}
     update: dict[str, Any] = {

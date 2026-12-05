@@ -22,7 +22,7 @@ LIBRARY = [pack("wa", [control("wa:db", "must", applies_to=["operational_db"])],
 
 
 def specs(ctx: RunContext, areas: Any = None, **kw: Any) -> list[dict[str, Any]]:
-    return specialist_specs(ctx, areas, profile=PROFILE, library=LIBRARY, **kw)
+    return specialist_specs(ctx, areas, cloud="gcp", profile=PROFILE, library=LIBRARY, **kw)
 
 
 def test_one_specialist_per_group_with_fast_model_skills_sources_and_guardrails(
@@ -79,7 +79,10 @@ def test_factory_builds_lead_without_checkpointer_and_with_budget_first(
     seen: dict[str, Any] = {}
     monkeypatch.setattr(gcp_agent, "create_deep_agent", lambda **kw: seen.update(kw) or "agent")
     ctx = make_ctx()
-    assert default_design_agent_factory(ctx, ["cdn"], profile=PROFILE, library=LIBRARY) == "agent"
+    assert (
+        default_design_agent_factory(ctx, ["cdn"], cloud="gcp", profile=PROFILE, library=LIBRARY)
+        == "agent"
+    )
     assert seen["checkpointer"] is False
     assert seen["model"].model == "reasoning-x"
     assert seen["model"].timeout == s.resilience.model_timeout_s
@@ -91,5 +94,7 @@ def test_factory_builds_lead_without_checkpointer_and_with_budget_first(
 
 
 def test_factory_compiles_a_real_deep_agent(make_ctx: Callable[..., RunContext]) -> None:
-    agent = default_design_agent_factory(make_ctx(), None, profile=PROFILE, library=LIBRARY)
+    agent = default_design_agent_factory(
+        make_ctx(), None, cloud="gcp", profile=PROFILE, library=LIBRARY
+    )
     assert isinstance(agent, CompiledStateGraph)

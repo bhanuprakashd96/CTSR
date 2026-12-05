@@ -173,7 +173,7 @@ def make_ctx(
             s, source_maps={"gcp": gcp_map}, vendors=VENDORS, client=httpx.AsyncClient()
         )
         base: dict[str, Any] = {
-            "tools": tools,
+            "tools": {"gcp": tools},
             "prompts": PromptRegistry(),
             "skills": SkillRegistry(s),
             "source_maps": {"gcp": gcp_map},

@@ -35,7 +35,7 @@ async def test_production_context_wires_hooks_critics_and_refine_summarisation(
     production: Settings,
 ) -> None:
     ctx = await build.production_context(production)
-    assert isinstance(ctx.runner, LangChainAgentRunner) and isinstance(ctx.tools, NoTools)
+    assert isinstance(ctx.runner, LangChainAgentRunner) and isinstance(ctx.tools["gcp"], NoTools)
     assert ctx.critics == list(CRITICS)
     assert isinstance(ctx.programs, ProgramService) and ctx.programs.org_id == production.org_id
     refine = ctx.runner._middleware_factory("refine")

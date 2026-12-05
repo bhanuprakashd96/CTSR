@@ -3,9 +3,9 @@ it at call time with `langgraph.config.get_store()`."""
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from langchain.agents.middleware import AgentMiddleware
 
@@ -13,6 +13,10 @@ from csa.config import Settings
 from csa.program.service import shared_decisions_for
 from csa.runtime.budget import CallBudget
 from csa.runtime.runner import AgentRunner, LangChainAgentRunner
+from csa.schemas.cloud import Cloud
+
+if TYPE_CHECKING:
+    from csa.grounding.tools import GroundingTools
 
 
 @dataclass(frozen=True)
@@ -20,7 +24,7 @@ class RunContext:
     settings: Settings
     runner: AgentRunner
     budget: CallBudget
-    tools: Any
+    tools: Mapping[Cloud, GroundingTools]
     design_agent_factory: Any
     library_for: Any
     skills: Any

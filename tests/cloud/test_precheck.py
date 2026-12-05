@@ -31,7 +31,15 @@ GEMINI_PAGE = "https://ai.google.dev/gemini-api/docs/models"
 async def check(ctx: RunContext, records: list[DecisionRecord], **kw: Any) -> list[str]:
     store = kw.pop("store", InMemoryStore())
     return await precheck(
-        records, ctx, OrgProfile(), library=[], store=store, org_id=ORG, project_id=PROJECT, **kw
+        records,
+        ctx,
+        OrgProfile(),
+        cloud="gcp",
+        library=[],
+        store=store,
+        org_id=ORG,
+        project_id=PROJECT,
+        **kw,
     )
 
 
@@ -127,6 +135,7 @@ async def test_precheck_flags_unknown_requirement_and_hard_guardrail(
         [r],
         make_ctx(),
         OrgProfile(banned_services=["Cloud Functions"]),
+        cloud="gcp",
         library=[],
         requirement_ids={"R-1"},
         store=InMemoryStore(),

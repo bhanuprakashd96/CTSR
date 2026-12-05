@@ -40,7 +40,7 @@ async def design_for(requirement: str) -> CloudDesign:
     ctx = build_context(
         s,
         middleware_for=partial(middleware_for, vendor_hosts=all_vendor_hosts(vendors)),
-        tools=tools,
+        tools={"gcp": tools},
         design_agent_factory=default_design_agent_factory,
         library_for=lambda store, profile, org: load_library(s, profile, store, org),
         skills=SkillRegistry(s),

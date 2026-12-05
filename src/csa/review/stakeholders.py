@@ -9,8 +9,9 @@ from dataclasses import dataclass
 
 from langchain_core.tools import BaseTool
 
+from csa.cloud.profiles import tools_for
 from csa.context import RunContext
-from csa.graph.state import DesignState, effective_profile
+from csa.graph.state import DesignState, design_cloud, effective_profile
 from csa.review.critics import library_of, make_objection
 from csa.schemas.base import Frozen
 from csa.schemas.brief import RequirementBrief
@@ -181,8 +182,9 @@ class StakeholderOutput(Frozen):
     assessments: list[ControlAssessment] = []
 
 
-def role_tools(ctx: RunContext, role: str) -> list[BaseTool]:
-    tools: list[BaseTool] = list(ctx.tools.as_langchain_tools(role)) if ctx.tools else []
+def role_tools(ctx: RunContext, state: DesignState, role: str) -> list[BaseTool]:
+    box = tools_for(ctx, design_cloud(state)) if ctx.tools else None
+    tools: list[BaseTool] = list(box.as_langchain_tools(role)) if box else []
     paths = ctx.skills.skills_for(role)
     return [*tools, load_skill_tool(paths)] if paths else tools
 
@@ -255,7 +257,7 @@ async def stakeholder_review(
     owned = [p for p in await library_of(ctx, state) if s.owns(p)]
     out: StakeholderOutput = await ctx.runner.run(
         s.key, system=_system(ctx, s), user=_user(s, state, owned),
-        schema=StakeholderOutput, tools=role_tools(ctx, s.key),
+        schema=StakeholderOutput, tools=role_tools(ctx, state, s.key),
     )  # fmt: skip
     owned_ids = {p.id for p in owned}
     objections = [

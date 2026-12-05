@@ -41,7 +41,7 @@ def case(name: str, complexity: str = "moderate", url: str = "ignored") -> Golde
 
 
 def ctx_for(s: Settings, runner: FakeAgentRunner) -> Any:
-    return build_context(s, runner=runner, prompts=PromptRegistry(), tools=Tools())
+    return build_context(s, runner=runner, prompts=PromptRegistry(), tools={"gcp": Tools()})
 
 
 @pytest.mark.parametrize(

@@ -299,7 +299,7 @@ async def test_every_rerun_kind_takes_common_reset_path_and_increments_run_seq(
     tools = FakeTools()
     graph = graph_for(
         SchemaRunner({"refine": kind_script(kind), "requirements_analyst": [EXTENDS_FIRST]}),
-        tools=tools,
+        tools={"gcp": tools},
         programs=await program_with_next(store),
     )
     await executed(graph, first_turn(program_id="prog-1"))
@@ -387,7 +387,7 @@ async def test_stale_prices_revalidated_on_reopen(graph_for: Graph, stubs: Stubs
     tools = FakeTools()
     graph = graph_for(
         SchemaRunner({"refine": [RefineOutput(kind="component_override", record_id=SQL)]}),
-        tools=tools,
+        tools={"gcp": tools},
     )
     await executed(graph, first_turn())
 

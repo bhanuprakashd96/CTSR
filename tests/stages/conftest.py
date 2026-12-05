@@ -241,7 +241,7 @@ def make_grounded_ctx(s: Settings, gcp_map: SourceMap, http: httpx.AsyncClient) 
         ctx = build_context(
             s,
             runner=runner,
-            tools=tools,
+            tools={"gcp": tools},
             skills=SkillRegistry(s),
             prompts=PromptRegistry(),
             source_maps={"gcp": gcp_map},

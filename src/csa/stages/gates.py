@@ -15,6 +15,7 @@ from langgraph.graph import END
 from langgraph.types import Command, interrupt
 from pydantic import ValidationError, field_validator, model_validator
 
+from csa.cloud.profiles import tools_for
 from csa.context import RunContext
 from csa.graph.state import DesignState, Reset, effective_profile, refine_reset
 from csa.grounding.freshness import revalidate
@@ -43,7 +44,7 @@ async def reopen(state: DesignState, ctx: RunContext) -> dict[str, Any]:
     reopen as draft, and keep the still-open objections imported from real stakeholders."""
     design, flags = state.get("design"), list[str]()
     if design is not None:
-        design, flags = await revalidate(design, ctx.tools, ctx.settings)
+        design, flags = await revalidate(design, tools_for(ctx, design.cloud), ctx.settings)
     update = refine_reset({**state, "design": design} if design else state)
     imported = [o for o in state.get("human_objections") or [] if o.raised_by != HUMAN_KEY]
     return {

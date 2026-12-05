@@ -22,6 +22,7 @@ from urllib.parse import urlsplit
 
 from langgraph.graph import END, START, StateGraph
 
+from csa.cloud.profiles import tools_for
 from csa.config import load_settings
 from csa.context import RunContext
 from csa.graph.build import production_context
@@ -84,7 +85,7 @@ async def build_golden(ctx: RunContext, count: int = DEFAULT_COUNT) -> list[Gold
     """Pick candidate pages, then derive one case from each until `count` are built. A page the
     agent cannot turn into a valid case is skipped, and the next candidate takes its place."""
     system = ctx.prompts.get(ROLE).text
-    tools = ctx.tools.as_langchain_tools(ROLE)
+    tools = tools_for(ctx, "gcp").as_langchain_tools(ROLE)
     wanted = count * CANDIDATE_OVERSAMPLE
     found = await ctx.runner.run(
         ROLE,

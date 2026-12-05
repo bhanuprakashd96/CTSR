@@ -128,7 +128,7 @@ def catalog_model(model_id: str, stage: str = "GA") -> PublisherModel:
 async def test_catalog_critic(make_ctx: MakeCtx, store: InMemoryStore) -> None:
     tools = FakeCatalogTools({"cloud run"}, [catalog_model("gemini-1.0-pro", "DEPRECATED"),
                                              catalog_model("gemini-2.5-pro")])  # fmt: skip
-    ctx = make_ctx(tools=tools)
+    ctx = make_ctx(tools={"gcp": tools})
     ok = design(
         rec("r1", catalog_ids=["Cloud Run"]),
         rec("m1", "models", chosen="gemini-2.5-pro", model_surface="vertex_ai"),
@@ -144,7 +144,7 @@ async def test_catalog_critic(make_ctx: MakeCtx, store: InMemoryStore) -> None:
         "m1: model gemini-1.0-pro is DEPRECATED",
         "m2: model 'gemini-9-ultra' is not in the Vertex AI model catalog",
     ]
-    unreadable = make_ctx(tools=FakeCatalogTools(None, None))
+    unreadable = make_ctx(tools={"gcp": FakeCatalogTools(None, None)})
     assert texts(await run_critic(catalog_critic, unreadable, store, design=bad)) == [
         "r1: the GCP billing catalog could not be read to confirm 'Cloud Funky'",
         "m1: model lifecycle could not be read from the catalog",

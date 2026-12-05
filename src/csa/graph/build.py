@@ -270,7 +270,7 @@ async def production_context(settings: Settings) -> RunContext:
     return build_context(
         settings,
         middleware_for=middleware,
-        tools=tools,
+        tools={"gcp": tools},
         design_agent_factory=default_design_agent_factory,
         library_for=library_for,
         skills=SkillRegistry(settings),

@@ -1,0 +1,77 @@
+"""Per-cloud facts: the registry the pipeline dispatches on, plus the accessors that pick a
+cloud's grounding tools and source map from the run context."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import TYPE_CHECKING, Any
+
+from csa.schemas.base import Frozen
+from csa.schemas.cloud import Cloud
+
+if TYPE_CHECKING:
+    from csa.context import RunContext
+    from csa.grounding.source_map import SourceMap
+
+
+class CloudProfile(Frozen):
+    cloud: Cloud
+    display_name: str
+    lead_role: str
+    docs_tool: str
+    price_tool: str
+    model_tool: str
+    framework_pack: str
+    framework_name: str
+    model_surfaces: tuple[str, ...]
+
+
+PROFILES: Mapping[Cloud, CloudProfile] = {
+    "gcp": CloudProfile(
+        cloud="gcp",
+        display_name="GCP",
+        lead_role="gcp_lead",
+        docs_tool="search_gcp_docs",
+        price_tool="gcp_price_lookup",
+        model_tool="gcp_model_catalog",
+        framework_pack="google-well-architected",
+        framework_name="Google Cloud Well-Architected Framework",
+        model_surfaces=("vertex_ai", "gemini_api"),
+    ),
+    "aws": CloudProfile(
+        cloud="aws",
+        display_name="AWS",
+        lead_role="aws_lead",
+        docs_tool="search_aws_docs",
+        price_tool="aws_price_lookup",
+        model_tool="aws_model_catalog",
+        framework_pack="aws-well-architected",
+        framework_name="AWS Well-Architected Framework",
+        model_surfaces=("bedrock",),
+    ),
+}
+
+
+def profile_for(cloud: Cloud) -> CloudProfile:
+    return PROFILES[cloud]
+
+
+def tools_for(ctx: RunContext, cloud: Cloud) -> Any:
+    try:
+        return ctx.tools[cloud]
+    except KeyError:
+        raise KeyError(f"no grounding tools for {cloud}") from None
+
+
+def source_map_for(ctx: RunContext, cloud: Cloud) -> SourceMap:
+    maps = ctx.source_maps
+    return maps[cloud] if isinstance(maps, Mapping) else maps  # type: ignore[no-any-return]
+
+
+def cloud_section(cloud: Cloud) -> str:
+    p = profile_for(cloud)
+    return (
+        f"## Your cloud\nYou design on {p.display_name}; every decision record says "
+        f'provider="{p.cloud}". Use {p.docs_tool}, {p.price_tool} and {p.model_tool}. '
+        f"Model surfaces: {', '.join(p.model_surfaces)}. Review against the {p.framework_name}."
+    )

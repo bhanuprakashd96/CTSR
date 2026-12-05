@@ -1,0 +1,39 @@
+from __future__ import annotations
+
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from csa.cloud.profiles import PROFILES, cloud_section, profile_for, source_map_for, tools_for
+from csa.schemas.cloud import DESIGNABLE_CLOUDS
+
+
+def test_profiles_cover_every_designable_cloud() -> None:
+    assert set(PROFILES) == set(DESIGNABLE_CLOUDS) == {"gcp", "aws"}
+    assert profile_for("gcp").lead_role == "gcp_lead"
+    assert profile_for("gcp").docs_tool == "search_gcp_docs"
+
+
+def test_tools_for_picks_the_state_cloud() -> None:
+    ctx: Any = SimpleNamespace(tools={"gcp": "g", "aws": "a"})
+    assert tools_for(ctx, "aws") == "a"
+
+
+def test_tools_for_missing_cloud_names_it() -> None:
+    ctx: Any = SimpleNamespace(tools={"gcp": "g"})
+    with pytest.raises(KeyError, match="no grounding tools for aws"):
+        tools_for(ctx, "aws")
+
+
+def test_source_map_for_reads_the_cloud_entry() -> None:
+    ctx: Any = SimpleNamespace(source_maps={"gcp": "g", "aws": "a"})
+    assert source_map_for(ctx, "aws") == "a"
+
+
+def test_cloud_section_names_provider_and_tools() -> None:
+    section = cloud_section("aws")
+    assert section.startswith("## Your cloud")
+    assert 'provider="aws"' in section
+    assert "search_aws_docs" in section and "bedrock" in section
+    assert "gcp" not in section.lower()

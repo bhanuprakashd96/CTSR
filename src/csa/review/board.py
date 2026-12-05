@@ -123,7 +123,7 @@ async def arbiter_rule(
         system=_system(ctx),
         user=user,
         schema=ArbiterOutput,
-        tools=role_tools(ctx, ARBITER),
+        tools=role_tools(ctx, state, ARBITER),
     )
     given = {r.objection_id: r for r in out.rulings}
     return [_enforce(o, given.get(o.id)) for o in objections]
@@ -153,7 +153,7 @@ async def arbiter_rebut(
         system=_system(ctx),
         user=user,
         schema=RebuttalOutput,
-        tools=role_tools(ctx, ARBITER),
+        tools=role_tools(ctx, state, ARBITER),
     )
     given = {r.objection_id: r for r in out.rebuttals}
     rulings = []

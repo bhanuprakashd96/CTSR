@@ -13,7 +13,7 @@ from langgraph.types import Command
 
 from csa.context import RunContext
 from csa.graph.routing import cloud_note, select_cloud
-from csa.graph.state import DesignState, effective_profile
+from csa.graph.state import DesignState, design_cloud, effective_profile
 from csa.memory.store import NS
 from csa.requirements.model import RequirementKind
 from csa.requirements.registry import RequirementRegistry
@@ -108,7 +108,8 @@ async def framing_node(state: DesignState, *, ctx: RunContext) -> Command[Any]:
         if part
     )
     tools: list[BaseTool] = [load_skill_tool(skill_paths)] if skill_paths else []
-    tools += [ctx.tools[name] for name in OPTIONAL_TOOLS if name in ctx.tools]
+    box = ctx.tools.get(design_cloud(state))
+    tools += [box[name] for name in OPTIONAL_TOOLS if box is not None and name in box]
     past = await _past_designs(store, ctx, org_id, requirement)
     out = await ctx.runner.run(
         ROLE,

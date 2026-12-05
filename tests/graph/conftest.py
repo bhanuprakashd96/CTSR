@@ -198,7 +198,7 @@ def make_ctx(settings: Settings) -> MakeCtx:
     def make(runner: Any, *, own: Settings | None = None, **fields: Any) -> RunContext:
         own = own or settings
         base: dict[str, Any] = {
-            "tools": FakeTools(),
+            "tools": {"gcp": FakeTools()},
             "library_for": lambda *_: [],
             "skills": SkillRegistry(own),
             "prompts": PromptRegistry(),

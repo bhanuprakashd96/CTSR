@@ -11,6 +11,7 @@ from typing import Any
 from deepagents import SubAgent
 from langchain.agents.middleware import AgentMiddleware
 
+from csa.cloud.profiles import source_map_for, tools_for
 from csa.config import model_for
 from csa.context import RunContext
 from csa.grounding.evidence import all_vendor_hosts, load_vendors
@@ -18,13 +19,13 @@ from csa.grounding.source_map import SourceMap
 from csa.hooks.stack import middleware_for
 from csa.program.model import SharedDecision
 from csa.runtime.attempts import AttemptBudgetMiddleware, build_model
+from csa.schemas.cloud import Cloud
 from csa.schemas.decision import COVERAGE_GROUPS, CoverageArea
 from csa.schemas.profile import OrgProfile
 from csa.standards.guardrails import guardrails_for
 from csa.standards.model import StandardsPack
 
 STAGE = "cloud_design"
-CLOUD = "gcp"
 RESEARCH_SKILL = "official-source-research"
 SPECIALIST_SKILLS = (RESEARCH_SKILL, "decision-record-writing")
 SKILLS_ROOT = "/skills"
@@ -36,11 +37,6 @@ def groups_for(areas: Iterable[CoverageArea | str] | None) -> list[str]:
         return list(COVERAGE_GROUPS)
     wanted = {CoverageArea(a) for a in areas}
     return [g for g, members in COVERAGE_GROUPS.items() if wanted & set(members)]
-
-
-def gcp_source_map(ctx: RunContext) -> SourceMap:
-    maps = ctx.source_maps
-    return maps[CLOUD] if isinstance(maps, dict) else maps  # type: ignore[no-any-return]
 
 
 def agent_middleware(ctx: RunContext, role: str, tier: str) -> list[AgentMiddleware]:
@@ -138,12 +134,14 @@ def specialist_specs(
     ctx: RunContext,
     areas: Iterable[CoverageArea | str] | None,
     *,
+    cloud: Cloud,
     profile: OrgProfile,
     library: Sequence[StandardsPack],
     shared: Sequence[Any] = (),
 ) -> list[SubAgent]:
     """One Deep Agents subagent per coverage group touching `areas` (all groups when None)."""
-    source_map = gcp_source_map(ctx)
+    source_map = source_map_for(ctx, cloud)
+    tools = tools_for(ctx, cloud)
     specs: list[SubAgent] = []
     for group in groups_for(areas):
         members = COVERAGE_GROUPS[group]
@@ -159,7 +157,7 @@ def specialist_specs(
                 "description": f"GCP specialist for the {group} coverage group: designs "
                 f"{', '.join(a.value for a in members)} and writes their decision records.",
                 "system_prompt": "\n\n".join(s for s in sections if s),
-                "tools": ctx.tools.as_langchain_tools(group),
+                "tools": tools.as_langchain_tools(group),
                 "model": role_model(ctx, group, "fast"),
                 "skills": [skill_source(group)],
                 "middleware": agent_middleware(ctx, group, "fast"),

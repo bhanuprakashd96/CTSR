@@ -26,6 +26,7 @@ from langchain_core.messages import HumanMessage
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command
 
+from csa.cloud.profiles import tools_for
 from csa.config import load_settings, load_thresholds
 from csa.context import RunContext
 from csa.graph.build import build_graph, production_context
@@ -333,7 +334,7 @@ async def _collect(
         assessments=state.get("assessments") or [],
         exceptions=state.get("exceptions") or [],
         accepted_risks=state.get("accepted_risks") or [],
-        model_catalog=await ctx.tools.publisher_models(),
+        model_catalog=await tools_for(ctx, "gcp").publisher_models(),
         answer_consistency=consistency,
     )
 

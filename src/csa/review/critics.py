@@ -10,11 +10,11 @@ from typing import Any, Literal
 
 from langgraph.config import get_store
 
+from csa.cloud.profiles import source_map_for
 from csa.config import load_thresholds
 from csa.context import RunContext
-from csa.graph.state import DesignState, effective_profile
+from csa.graph.state import DesignState, design_cloud, effective_profile
 from csa.grounding.checks import evidence_defects, model_surface_defects
-from csa.grounding.source_map import SourceMap
 from csa.program.model import Interface, Program, SharedDecision
 from csa.requirements.registry import RequirementRegistry
 from csa.requirements.trace import TraceIndex
@@ -28,7 +28,6 @@ from csa.standards.conformance import ControlAssessment, validate_assessment
 from csa.standards.guardrails import check_hard_guardrails
 from csa.standards.model import StandardsPack
 
-CLOUD = "gcp"
 OVERVIEW = "overview"
 Critic = Callable[[DesignState, RunContext], Awaitable[list[Objection]]]
 Severity = Literal["must", "should"]
@@ -64,11 +63,6 @@ def _active(design: CloudDesign) -> list[DecisionRecord]:
 async def library_of(ctx: RunContext, state: DesignState) -> list[StandardsPack]:
     loaded = ctx.library_for(get_store(), effective_profile(state), state["org_id"])
     return list(await loaded if inspect.isawaitable(loaded) else loaded)
-
-
-def _source_map(ctx: RunContext) -> SourceMap:
-    source_map: SourceMap = ctx.source_maps[CLOUD]
-    return source_map
 
 
 def coverage_defects(design: CloudDesign) -> list[tuple[str, str]]:
@@ -109,7 +103,7 @@ async def grounding_critic(state: DesignState, ctx: RunContext) -> list[Objectio
     out: list[Objection] = []
     for r in state["design"].records:
         defects = await evidence_defects(
-            r, _source_map(ctx), profile, ctx.settings,
+            r, source_map_for(ctx, design_cloud(state)), profile, ctx.settings,
             store=store, org_id=state["org_id"], project_id=state["project_id"],
         )  # fmt: skip
         out += [
@@ -123,7 +117,8 @@ async def grounding_critic(state: DesignState, ctx: RunContext) -> list[Objectio
 async def research_completeness_critic(state: DesignState, ctx: RunContext) -> list[Objection]:
     """Each record carries the evidence kinds the source map requires, and a models record cites
     the model pages of its surfaces."""
-    source_map, profile = _source_map(ctx), effective_profile(state)
+    source_map = source_map_for(ctx, design_cloud(state))
+    profile = effective_profile(state)
     out: list[Objection] = []
     for r in state["design"].records:
         present = {e.kind for e in r.evidence}
@@ -167,7 +162,7 @@ async def catalog_critic(state: DesignState, ctx: RunContext) -> list[Objection]
     """Every `catalog_ids` entry exists in the live billing catalog, and every chosen model is in
     the Vertex catalog and neither retired nor deprecated. Without catalog tools it does not
     apply."""
-    tools = ctx.tools
+    tools = ctx.tools.get(design_cloud(state)) if ctx.tools else None
     if tools is None or not hasattr(tools, "publisher_models"):
         return []
     records = _active(state["design"])

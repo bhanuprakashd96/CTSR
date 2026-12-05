@@ -11,8 +11,9 @@ from langchain_core.tools import BaseTool
 from langgraph.config import get_store
 from pydantic import BaseModel
 
+from csa.cloud.profiles import source_map_for, tools_for
 from csa.context import RunContext
-from csa.graph.state import DesignState, effective_profile
+from csa.graph.state import DesignState, design_cloud, effective_profile
 from csa.grounding.checks import evidence_defects
 from csa.schemas.decision import DecisionRecord
 from csa.schemas.profile import OrgProfile
@@ -20,7 +21,6 @@ from csa.skills.registry import load_skill_tool, skills_prompt_section
 from csa.standards.guardrails import check_hard_guardrails, guardrails_for
 from csa.standards.model import StandardsPack
 
-CLOUD = "gcp"
 GROUNDING_RULES_PROMPT = "grounding_rules"
 REVISION = (
     "{user}\n\n## Revision required\nYour previous answer failed these checks:\n{defects}\n\n"
@@ -36,8 +36,8 @@ async def _library(ctx: RunContext, state: DesignState, profile: OrgProfile) -> 
     return list(await loaded if inspect.isawaitable(loaded) else loaded)
 
 
-def _tools(ctx: RunContext, role: str) -> list[BaseTool]:
-    tools: list[BaseTool] = list(ctx.tools.as_langchain_tools(role))
+def _tools(ctx: RunContext, state: DesignState, role: str) -> list[BaseTool]:
+    tools: list[BaseTool] = list(tools_for(ctx, design_cloud(state)).as_langchain_tools(role))
     paths = ctx.skills.skills_for(role)
     return [*tools, load_skill_tool(paths)] if paths else tools
 
@@ -82,7 +82,7 @@ async def run_grounded(
     stage notes."""
     profile = effective_profile(state)
     library = await _library(ctx, state, profile)
-    system, tools, store = _system(ctx, role, library), _tools(ctx, role), get_store()
+    system, tools, store = _system(ctx, role, library), _tools(ctx, state, role), get_store()
     exceptions = state.get("exceptions", [])
 
     async def defects(out: T) -> list[str]:
@@ -93,7 +93,7 @@ async def run_grounded(
             ]
             found += await evidence_defects(
                 rec,
-                ctx.source_maps[CLOUD],
+                source_map_for(ctx, design_cloud(state)),
                 profile,
                 ctx.settings,
                 store=store,

@@ -12,6 +12,7 @@ from csa.cloud.collector import collect, file_text
 from csa.cloud.gcp_agent import cloud_design_node
 from csa.context import RunContext
 from csa.graph.state import DesignState
+from csa.grounding.source_map import SourceMap
 from csa.requirements.model import Requirement
 from csa.schemas.design import CloudDesign, ExceptionApproval
 from csa.schemas.manifest import Objection, Ruling
@@ -275,3 +276,13 @@ async def test_reask_fix_is_used_and_reuses_first_pass_files(
     assert agent.inputs[1]["files"]["/decisions/D-db.json"] == first["/decisions/D-db.json"]
     assert out["design"].records[0].requirement_ids == ["R-1"]
     assert out["stage_notes"] == ["visited cost_review"]
+
+
+async def test_design_stage_builds_the_agent_and_design_for_the_state_cloud(
+    make_ctx: Callable[..., RunContext], gcp_map: SourceMap
+) -> None:
+    factory = Factory(FakeDesignAgent(design_files([rec("D-db", "operational_db")])))
+    ctx = make_ctx(design_agent_factory=factory, source_maps={"aws": gcp_map})
+    out = await run(ctx, cloud="aws")
+    assert factory.calls[0][1]["cloud"] == "aws"
+    assert out["design"].cloud == "aws"
