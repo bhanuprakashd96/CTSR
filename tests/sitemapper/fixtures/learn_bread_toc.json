@@ -1,0 +1,196 @@
+{
+ "items": [
+  {
+   "children": [
+    {
+     "children": [
+      {
+       "homepage": "/azure/active-directory/hybrid/",
+       "href": "/azure/active-directory/hybrid/",
+       "toc_title": "Hybrid identity"
+      },
+      {
+       "homepage": "/azure/active-directory/fundamentals/",
+       "href": "/azure/active-directory/fundamentals/",
+       "toc_title": "Fundamentals"
+      },
+      {
+       "homepage": "/azure/active-directory/identity-protection/",
+       "href": "/azure/active-directory/identity-protection/",
+       "toc_title": "Identity protection"
+      },
+      {
+       "homepage": "/azure/active-directory/devices/",
+       "href": "/azure/active-directory/devices/",
+       "toc_title": "Devices"
+      },
+      {
+       "homepage": "/azure/active-directory/conditional-access/",
+       "href": "/azure/active-directory/conditional-access/",
+       "toc_title": "Conditional Access"
+      },
+      {
+       "homepage": "/azure/active-directory/architecture/",
+       "href": "/azure/active-directory/architecture/",
+       "toc_title": "Architecture"
+      },
+      {
+       "homepage": "/azure/active-directory/authentication/",
+       "href": "/azure/active-directory/authentication/",
+       "toc_title": "Authentication"
+      },
+      {
+       "homepage": "/azure/active-directory/develop/",
+       "href": "/azure/active-directory/develop/",
+       "toc_title": "Develop"
+      },
+      {
+       "homepage": "/azure/active-directory/azuread-dev/",
+       "href": "/azure/active-directory/azuread-dev/",
+       "toc_title": "Azure AD for developers"
+      },
+      {
+       "homepage": "/azure/active-directory/privileged-identity-management/",
+       "href": "/azure/active-directory/privileged-identity-management/",
+       "toc_title": "Privileged Identity Management"
+      },
+      {
+       "homepage": "/azure/active-directory/managed-identities-azure-resources/",
+       "href": "/azure/active-directory/managed-identities-azure-resources/",
+       "toc_title": "Managed identities for Azure resources"
+      },
+      {
+       "homepage": "/azure/active-directory/user-help/",
+       "href": "/azure/active-directory/user-help/",
+       "toc_title": "User help"
+      },
+      {
+       "homepage": "/azure/active-directory/b2b/",
+       "href": "/azure/active-directory/b2b/",
+       "toc_title": "B2B"
+      },
+      {
+       "homepage": "/azure/active-directory/roles/groups-concept",
+       "href": "/azure/active-directory/roles/groups-concept",
+       "toc_title": "Users, groups, and roles"
+      },
+      {
+       "homepage": "/azure/active-directory/governance/",
+       "href": "/azure/active-directory/governance/",
+       "toc_title": "Identity Governance"
+      },
+      {
+       "homepage": "/azure/active-directory/app-proxy/",
+       "href": "/azure/active-directory/app-proxy/",
+       "toc_title": "Application proxy"
+      },
+      {
+       "homepage": "/azure/active-directory/app-provisioning/",
+       "href": "/azure/active-directory/app-provisioning/",
+       "toc_title": "Application provisioning"
+      },
+      {
+       "children": [
+        {
+         "homepage": "/azure/active-directory/saas-apps/tutorial-list",
+         "href": "/azure/active-directory/saas-apps/",
+         "toc_title": "SaaS application tutorials"
+        }
+       ],
+       "homepage": "/azure/active-directory/manage-apps/",
+       "href": "/azure/active-directory/manage-apps/",
+       "toc_title": "Application management"
+      },
+      {
+       "homepage": "/azure/active-directory/reports-monitoring/",
+       "href": "/azure/active-directory/reports-monitoring/",
+       "toc_title": "Reports and monitoring"
+      },
+      {
+       "homepage": "/azure/active-directory/verifiable-credentials/",
+       "href": "/azure/active-directory/verifiable-credentials/",
+       "toc_title": "Verifiable credentials"
+      }
+     ],
+     "homepage": "/azure/active-directory/",
+     "href": "/azure/active-directory/",
+     "toc_title": "Active Directory"
+    },
+    {
+     "homepage": "/azure/azure-functions/",
+     "href": "/azure/azure-functions/",
+     "toc_title": "Functions"
+    },
+    {
+     "children": [
+      {
+       "homepage": "/azure/azure-resource-manager/templates/",
+       "href": "/azure/azure-resource-manager/templates/",
+       "toc_title": "Templates"
+      },
+      {
+       "homepage": "/azure/azure-resource-manager/bicep/",
+       "href": "/azure/azure-resource-manager/bicep/",
+       "toc_title": "Bicep"
+      },
+      {
+       "homepage": "/azure/azure-resource-manager/management/",
+       "href": "/azure/azure-resource-manager/management/",
+       "toc_title": "Management"
+      },
+      {
+       "homepage": "/azure/azure-resource-manager/troubleshooting/",
+       "href": "/azure/azure-resource-manager/troubleshooting/",
+       "toc_title": "Troubleshooting"
+      },
+      {
+       "homepage": "/azure/azure-resource-manager/managed-applications/",
+       "href": "/azure/azure-resource-manager/managed-applications/",
+       "toc_title": "Managed Applications"
+      },
+      {
+       "homepage": "/azure/azure-resource-manager/custom-providers/",
+       "href": "/azure/azure-resource-manager/custom-providers/",
+       "toc_title": "Azure Custom Providers"
+      }
+     ],
+     "homepage": "/azure/azure-resource-manager/",
+     "href": "/azure/azure-resource-manager/",
+     "toc_title": "Resource Manager"
+    },
+    {
+     "href": "/azure/templates/",
+     "toc_title": "Templates stubs"
+    }
+   ],
+   "homepage": "/azure/index",
+   "href": "/azure/",
+   "toc_title": "Azure"
+  }
+ ],
+ "metadata": {
+  "adobe-target": true,
+  "brand": "azure",
+  "breadcrumb_path": "/azure/bread/toc.json",
+  "count_of_node_with_href": 310,
+  "feedback_github_repo": "MicrosoftDocs/azure-docs",
+  "feedback_help_link_type": "get-help-at-qna",
+  "feedback_help_link_url": "https://learn.microsoft.com/answers/tags/133/azure",
+  "feedback_product_url": "https://feedback.azure.com/d365community/forum/79b1327d-d925-ec11-b6e6-000d3a4f06a4",
+  "feedback_system": "Standard",
+  "ms.suite": "office",
+  "open_to_public_contributors": true,
+  "pdf_absolute_path": "/azure/opbuildpdf/bread/toc.pdf",
+  "permissioned-type": "public",
+  "recommendation_types": [
+   "Training",
+   "Certification"
+  ],
+  "recommendations": true,
+  "searchScope": [
+   "Azure"
+  ],
+  "uhfHeaderId": "azure",
+  "zone_pivot_group_filename": "zone-pivot-groups.json"
+ }
+}

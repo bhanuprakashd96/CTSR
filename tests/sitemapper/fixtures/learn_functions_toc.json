@@ -1,0 +1,284 @@
+{
+ "items": [
+  {
+   "href": "./",
+   "toc_title": "Functions Documentation"
+  },
+  {
+   "children": [
+    {
+     "href": "functions-overview",
+     "toc_title": "Functions overview"
+    },
+    {
+     "href": "functions-scenarios",
+     "toc_title": "Scenarios"
+    },
+    {
+     "displayName": "OpenAI, AI, MCP server, agent, agentic, Foundry",
+     "href": "functions-create-ai-enabled-apps",
+     "toc_title": "AI-enabled functions"
+    },
+    {
+     "href": "functions-get-started",
+     "toc_title": "Get started"
+    },
+    {
+     "href": "../durable-task/durable-functions/durable-functions-overview",
+     "toc_title": "Durable Functions"
+    },
+    {
+     "href": "functions-compare-logic-apps-ms-flow-webjobs",
+     "toc_title": "Serverless comparison"
+    },
+    {
+     "href": "functions-scale",
+     "toc_title": "Hosting plan options"
+    }
+   ],
+   "toc_title": "Overview"
+  },
+  {
+   "children": [
+    {
+     "children": [
+      {
+       "displayName": "Flex Consumption plan",
+       "href": "create-first-function-azure-developer-cli",
+       "toc_title": "Scalable web API"
+      },
+      {
+       "displayName": "storage, blob, Event Grid",
+       "href": "scenario-blob-storage-events",
+       "toc_title": "Process file uploads"
+      },
+      {
+       "children": [
+        {
+         "displayName": "AI, agent, agentic, hosted skills, timer, email, connector, MCP, Foundry",
+         "href": "scenario-hosted-skills",
+         "toc_title": "Event-driven AI-enabled app"
+        },
+        {
+         "displayName": "AI, agent, agentic, tools, trigger",
+         "href": "scenario-custom-remote-mcp-server",
+         "toc_title": "Custom remote MCP server"
+        },
+        {
+         "displayName": "AI, agent, agentic, tools, MCP Apps, UI",
+         "href": "scenario-mcp-apps",
+         "toc_title": "MCP Apps"
+        },
+        {
+         "displayName": "AI, agent, agentic, tools, MCP SDKs",
+         "href": "scenario-host-mcp-server-sdks",
+         "toc_title": "Host MCP server using SDKs"
+        }
+       ],
+       "toc_title": "AI tools and MCP"
+      },
+      {
+       "children": [
+        {
+         "displayName": "data validation, database",
+         "href": "scenario-database-changes-azure-cosmosdb",
+         "toc_title": "Azure Cosmos DB (NoSQL)"
+        },
+        {
+         "displayName": "data validation, database",
+         "href": "scenario-database-changes-azure-sqldb",
+         "toc_title": "Azure SQL"
+        }
+       ],
+       "toc_title": "Respond to database changes"
+      },
+      {
+       "displayName": "timer trigger, schedule",
+       "href": "scenario-scheduled-tasks",
+       "toc_title": "Run scheduled tasks"
+      },
+      {
+       "displayName": "Event Hubs, streaming, events",
+       "href": "scenario-real-time-events-processing",
+       "toc_title": "Process real-time events"
+      },
+      {
+       "displayName": "Durable Functions, orchestration, fan-out, fan-in",
+       "href": "scenario-build-serverless-workflow",
+       "toc_title": "Build a serverless workflow"
+      },
+      {
+       "href": "migration/scenario-migrate-linux-consumption-to-flex",
+       "toc_title": "Migrate Linux apps to Flex Consumption using Copilot"
+      }
+     ],
+     "displayName": "Azure Developer CLI, azd",
+     "expanded": true,
+     "toc_title": "Scenarios"
+    },
+    {
+     "children": [
+      {
+       "displayName": "azd",
+       "href": "create-first-function-azure-developer-cli",
+       "toc_title": "Azure Developer CLI"
+      },
+      {
+       "displayName": "quickstart, get started, go, rust, golang",
+       "href": "how-to-create-function-azure-cli",
+       "toc_title": "Command line tools"
+      },
+      {
+       "displayName": "quickstart, get started, rust",
+       "href": "how-to-create-function-vs-code",
+       "toc_title": "Visual Studio Code"
+      },
+      {
+       "href": "functions-create-your-first-function-visual-studio",
+       "toc_title": "Visual Studio"
+      },
+      {
+       "children": [
+        {
+         "href": "functions-create-maven-eclipse",
+         "toc_title": "Eclipse"
+        },
+        {
+         "href": "functions-create-first-java-gradle",
+         "toc_title": "Gradle"
+        },
+        {
+         "href": "functions-create-maven-intellij",
+         "toc_title": "IntelliJ IDEA"
+        },
+        {
+         "href": "functions-create-first-quarkus",
+         "toc_title": "Quarkus"
+        },
+        {
+         "href": "/azure/developer/java/spring-framework/getting-started-with-spring-cloud-function-in-azure?toc=/azure/azure-functions/toc.json&bc=/azure/azure-functions/breadcrumb/toc.json",
+         "toc_title": "Spring Cloud"
+        }
+       ],
+       "toc_title": "Other"
+      }
+     ],
+     "toc_title": "Developer tools"
+    },
+    {
+     "children": [
+      {
+       "displayName": "ARM, Resource Manager, Template",
+       "href": "functions-create-first-function-bicep",
+       "toc_title": "Bicep"
+      },
+      {
+       "displayName": "Resource Manager",
+       "href": "functions-create-first-function-resource-manager",
+       "toc_title": "ARM template"
+      },
+      {
+       "displayName": "Terraform, quickstart, get started",
+       "href": "functions-create-first-function-terraform",
+       "toc_title": "Terraform"
+      }
+     ],
+     "toc_title": "Resource Manager"
+    },
+    {
+     "children": [
+      {
+       "children": [
+        {
+         "href": "functions-add-output-binding-storage-queue-vs",
+         "toc_title": "Visual Studio"
+        },
+        {
+         "href": "functions-add-output-binding-storage-queue-vs-code",
+         "toc_title": "Visual Studio Code"
+        },
+        {
+         "href": "functions-add-output-binding-storage-queue-cli",
+         "toc_title": "Command line"
+        }
+       ],
+       "toc_title": "Storage"
+      },
+      {
+       "children": [
+        {
+         "href": "functions-add-output-binding-cosmos-db-vs-code",
+         "toc_title": "Azure Cosmos DB"
+        },
+        {
+         "href": "functions-add-output-binding-azure-sql-vs-code",
+         "toc_title": "Azure SQL Database"
+        }
+       ],
+       "toc_title": "Databases"
+      }
+     ],
+     "toc_title": "Connect to services"
+    }
+   ],
+   "displayName": "quickstart, get started",
+   "expanded": true,
+   "toc_title": "Quickstarts"
+  },
+  {
+   "toc_title": "Edge cases",
+   "children": [
+    {
+     "toc_title": "Dotdot with query",
+     "href": "../x?toc=/azure/azure-functions/toc.json&bc=/azure/azure-functions/breadcrumb/toc.json"
+    },
+    {
+     "toc_title": "Localeless azure path",
+     "href": "/azure/azure-monitor/overview"
+    },
+    {
+     "toc_title": "External",
+     "href": "https://github.com/Azure/azure-functions-host"
+    },
+    {
+     "toc_title": "Training",
+     "href": "/training/modules/x/"
+    },
+    {
+     "toc_title": "Other locale",
+     "href": "/de-de/azure/azure-functions/functions-scale"
+    },
+    {
+     "toc_title": "Versioned",
+     "href": "functions-view?view=azure-python"
+    }
+   ]
+  }
+ ],
+ "metadata": {
+  "adobe-target": true,
+  "brand": "azure",
+  "breadcrumb_path": "/azure/bread/toc.json",
+  "count_of_node_with_href": 437,
+  "feedback_github_repo": "MicrosoftDocs/azure-docs",
+  "feedback_help_link_type": "get-help-at-qna",
+  "feedback_help_link_url": "https://learn.microsoft.com/answers/tags/87/azure-functions/",
+  "feedback_product_url": "https://feedback.azure.com/d365community/forum/79b1327d-d925-ec11-b6e6-000d3a4f06a4",
+  "feedback_system": "Standard",
+  "ms.suite": "office",
+  "open_to_public_contributors": true,
+  "pdf_absolute_path": "/azure/opbuildpdf/azure-functions/toc.pdf",
+  "permissioned-type": "public",
+  "recommendation_types": [
+   "Training",
+   "Certification"
+  ],
+  "recommendations": true,
+  "searchScope": [
+   "Azure",
+   "Azure Functions"
+  ],
+  "uhfHeaderId": "azure",
+  "zone_pivot_group_filename": "zone-pivot-groups.json"
+ }
+}

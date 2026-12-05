@@ -1,0 +1,1776 @@
+{
+ "contents": [
+  {
+   "title": "What is AWS Lambda?",
+   "href": "welcome.html"
+  },
+  {
+   "title": "Agent setup guide",
+   "href": "agent-setup-guide.html"
+  },
+  {
+   "title": "Event Functions",
+   "href": "lambda-functions-chapter.html",
+   "contents": [
+    {
+     "title": "Core concepts",
+     "href": "concepts-basics.html",
+     "contents": [
+      {
+       "title": "Running code",
+       "href": "concepts-how-lambda-runs-code.html",
+       "contents": [
+        {
+         "title": "Programming model",
+         "href": "foundation-progmodel.html"
+        },
+        {
+         "title": "Execution environment",
+         "href": "lambda-runtime-environment.html"
+        }
+       ]
+      },
+      {
+       "title": "Creating event-driven architectures",
+       "href": "concepts-event-driven-architectures.html"
+      },
+      {
+       "title": "Designing an application",
+       "href": "concepts-application-design.html"
+      }
+     ]
+    },
+    {
+     "title": "Create your first function",
+     "href": "getting-started.html"
+    },
+    {
+     "title": "Example apps and patterns",
+     "href": "example-apps.html",
+     "contents": [
+      {
+       "title": "File-processing app",
+       "href": "file-processing-app.html"
+      },
+      {
+       "title": "Scheduled-maintenance app",
+       "href": "scheduled-task-app.html"
+      }
+     ]
+    },
+    {
+     "title": "Programming languages",
+     "href": "lambda-programming-languages.html",
+     "contents": [
+      {
+       "title": "Building with Node.js",
+       "href": "lambda-nodejs.html",
+       "contents": [
+        {
+         "title": "Handler",
+         "href": "nodejs-handler.html"
+        },
+        {
+         "title": "Deploy .zip file archives",
+         "href": "nodejs-package.html"
+        },
+        {
+         "title": "Deploy container images",
+         "href": "nodejs-image.html"
+        },
+        {
+         "title": "Layers",
+         "href": "nodejs-layers.html"
+        },
+        {
+         "title": "Context",
+         "href": "nodejs-context.html"
+        },
+        {
+         "title": "Logging",
+         "href": "nodejs-logging.html"
+        },
+        {
+         "title": "Tracing",
+         "href": "nodejs-tracing.html"
+        }
+       ]
+      },
+      {
+       "title": "Building with TypeScript",
+       "href": "lambda-typescript.html",
+       "contents": [
+        {
+         "title": "Handler",
+         "href": "typescript-handler.html"
+        },
+        {
+         "title": "Deploy .zip file archives",
+         "href": "typescript-package.html"
+        },
+        {
+         "title": "Deploy container images",
+         "href": "typescript-image.html"
+        },
+        {
+         "title": "Context",
+         "href": "typescript-context.html"
+        },
+        {
+         "title": "Logging",
+         "href": "typescript-logging.html"
+        },
+        {
+         "title": "Tracing",
+         "href": "typescript-tracing.html"
+        }
+       ]
+      },
+      {
+       "title": "Building with Python",
+       "href": "lambda-python.html",
+       "contents": [
+        {
+         "title": "Handler",
+         "href": "python-handler.html"
+        },
+        {
+         "title": "Deploy .zip file archives",
+         "href": "python-package.html"
+        },
+        {
+         "title": "Deploy container images",
+         "href": "python-image.html"
+        },
+        {
+         "title": "Layers",
+         "href": "python-layers.html"
+        },
+        {
+         "title": "Context",
+         "href": "python-context.html"
+        },
+        {
+         "title": "Logging",
+         "href": "python-logging.html"
+        },
+        {
+         "title": "Testing",
+         "href": "python-testing.html"
+        },
+        {
+         "title": "Tracing",
+         "href": "python-tracing.html"
+        }
+       ]
+      },
+      {
+       "title": "Building with Ruby",
+       "href": "lambda-ruby.html",
+       "contents": [
+        {
+         "title": "Handler",
+         "href": "ruby-handler.html"
+        },
+        {
+         "title": "Deploy .zip file archives",
+         "href": "ruby-package.html"
+        },
+        {
+         "title": "Deploy container images",
+         "href": "ruby-image.html"
+        },
+        {
+         "title": "Layers",
+         "href": "ruby-layers.html"
+        },
+        {
+         "title": "Context",
+         "href": "ruby-context.html"
+        },
+        {
+         "title": "Logging",
+         "href": "ruby-logging.html"
+        },
+        {
+         "title": "Tracing",
+         "href": "ruby-tracing.html"
+        }
+       ]
+      },
+      {
+       "title": "Building with Java",
+       "href": "lambda-java.html",
+       "contents": [
+        {
+         "title": "Handler",
+         "href": "java-handler.html"
+        },
+        {
+         "title": "Deploy .zip file archives",
+         "href": "java-package.html"
+        },
+        {
+         "title": "Deploy container images",
+         "href": "java-image.html"
+        },
+        {
+         "title": "Layers",
+         "href": "java-layers.html"
+        },
+        {
+         "title": "Custom serialization",
+         "href": "java-custom-serialization.html"
+        },
+        {
+         "title": "Custom startup behavior",
+         "href": "java-customization.html"
+        },
+        {
+         "title": "Context",
+         "href": "java-context.html"
+        },
+        {
+         "title": "Logging",
+         "href": "java-logging.html"
+        },
+        {
+         "title": "Tracing",
+         "href": "java-tracing.html"
+        },
+        {
+         "title": "Sample apps",
+         "href": "java-samples.html"
+        }
+       ]
+      },
+      {
+       "title": "Building with Go",
+       "href": "lambda-golang.html",
+       "contents": [
+        {
+         "title": "Handler",
+         "href": "golang-handler.html"
+        },
+        {
+         "title": "Context",
+         "href": "golang-context.html"
+        },
+        {
+         "title": "Deploy .zip file archives",
+         "href": "golang-package.html"
+        },
+        {
+         "title": "Deploy container images",
+         "href": "go-image.html"
+        },
+        {
+         "title": "Layers",
+         "href": "golang-layers.html"
+        },
+        {
+         "title": "Logging",
+         "href": "golang-logging.html"
+        },
+        {
+         "title": "Tracing",
+         "href": "golang-tracing.html"
+        }
+       ]
+      },
+      {
+       "title": "Building with C#",
+       "href": "lambda-csharp.html",
+       "contents": [
+        {
+         "title": "Handler",
+         "href": "csharp-handler.html"
+        },
+        {
+         "title": "Deployment package",
+         "href": "csharp-package.html",
+         "contents": [
+          {
+           "title": "NET Lambda Global CLI",
+           "href": "csharp-package-cli.html"
+          },
+          {
+           "title": "AWS SAM",
+           "href": "csharp-package-sam.html"
+          },
+          {
+           "title": "AWS CDK",
+           "href": "csharp-package-cdk.html"
+          },
+          {
+           "title": "ASP.NET",
+           "href": "csharp-package-asp.html"
+          }
+         ]
+        },
+        {
+         "title": "Layers",
+         "href": "dotnet-layers.html"
+        },
+        {
+         "title": "Deploy container images",
+         "href": "csharp-image.html"
+        },
+        {
+         "title": "Native AOT compilation",
+         "href": "dotnet-native-aot.html"
+        },
+        {
+         "title": "Context",
+         "href": "csharp-context.html"
+        },
+        {
+         "title": "Logging",
+         "href": "csharp-logging.html"
+        },
+        {
+         "title": "Tracing",
+         "href": "csharp-tracing.html"
+        },
+        {
+         "title": "Testing",
+         "href": "dotnet-csharp-testing.html"
+        }
+       ]
+      },
+      {
+       "title": "Building with PowerShell",
+       "href": "lambda-powershell.html",
+       "contents": [
+        {
+         "title": "Development Environment",
+         "href": "powershell-devenv.html"
+        },
+        {
+         "title": "Deployment package",
+         "href": "powershell-package.html"
+        },
+        {
+         "title": "Handler",
+         "href": "powershell-handler.html"
+        },
+        {
+         "title": "Context",
+         "href": "powershell-context.html"
+        },
+        {
+         "title": "Logging",
+         "href": "powershell-logging.html"
+        }
+       ]
+      },
+      {
+       "title": "Building with Rust",
+       "href": "lambda-rust.html",
+       "contents": [
+        {
+         "title": "Handler",
+         "href": "rust-handler.html"
+        },
+        {
+         "title": "Context",
+         "href": "rust-context.html"
+        },
+        {
+         "title": "HTTP events",
+         "href": "rust-http-events.html"
+        },
+        {
+         "title": "Deploy .zip file archives",
+         "href": "rust-package.html"
+        },
+        {
+         "title": "Layers",
+         "href": "rust-layers.html"
+        },
+        {
+         "title": "Logging",
+         "href": "rust-logging.html"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "title": "Lambda runtimes",
+     "href": "lambda-runtimes.html",
+     "contents": [
+      {
+       "title": "Runtime updates",
+       "href": "runtimes-update.html",
+       "contents": [
+        {
+         "title": "Managing runtime updates",
+         "href": "runtime-management-configure-settings.html"
+        }
+       ]
+      },
+      {
+       "title": "Runtime deprecation",
+       "href": "runtime-support-policy.html"
+      },
+      {
+       "title": "Runtime modifications",
+       "href": "runtimes-modify.html"
+      },
+      {
+       "title": "Open-source repositories",
+       "href": "runtimes-open-source.html"
+      }
+     ]
+    },
+    {
+     "title": "Customer-managed runtimes",
+     "href": "runtimes-customer-managed.html",
+     "contents": [
+      {
+       "title": "Building runtime images",
+       "href": "cmr-building-images.html",
+       "contents": [
+        {
+         "title": "Using Lambda base images",
+         "href": "cmr-base-images.html"
+        },
+        {
+         "title": "Building runtime images from scratch",
+         "href": "cmr-images-from-scratch.html"
+        },
+        {
+         "title": "Supporting a new programming language",
+         "href": "runtimes-custom.html",
+         "contents": [
+          {
+           "title": "Runtime API",
+           "href": "runtimes-api.html"
+          },
+          {
+           "title": "Bash runtime tutorial",
+           "href": "runtimes-walkthrough.html"
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "title": "Creating a runtime",
+       "href": "cmr-create.html",
+       "contents": [
+        {
+         "title": "Runtime versions",
+         "href": "cmr-versions.html"
+        },
+        {
+         "title": "Runtime aliases",
+         "href": "cmr-aliases.html"
+        }
+       ]
+      },
+      {
+       "title": "Using a customer-managed runtime",
+       "href": "cmr-using.html"
+      },
+      {
+       "title": "Deploying runtime updates",
+       "href": "cmr-deploy-updates.html"
+      },
+      {
+       "title": "Monitoring",
+       "href": "cmr-monitoring.html"
+      },
+      {
+       "title": "Permissions and access control",
+       "href": "cmr-permissions.html"
+      },
+      {
+       "title": "Multi-Region runtimes",
+       "href": "cmr-multi-region.html"
+      },
+      {
+       "title": "Runtime lifecycle",
+       "href": "cmr-lifecycle.html"
+      },
+      {
+       "title": "Deleting runtimes",
+       "href": "cmr-delete.html"
+      },
+      {
+       "title": "Tutorial: Creating and using a customer-managed runtime",
+       "href": "cmr-tutorial.html"
+      }
+     ]
+    },
+    {
+     "title": "Configuring Event Functions",
+     "href": "lambda-functions.html",
+     "contents": [
+      {
+       "title": ".zip file archives",
+       "href": "configuration-function-zip.html",
+       "contents": [
+        {
+         "title": "Encryption",
+         "href": "encrypt-zip-package.html"
+        }
+       ]
+      },
+      {
+       "title": "Container images",
+       "href": "images-create.html"
+      },
+      {
+       "title": "Self-managed S3 code storage",
+       "href": "configuration-self-managed-storage.html"
+      },
+      {
+       "title": "Memory",
+       "href": "configuration-memory.html"
+      },
+      {
+       "title": "Ephemeral storage",
+       "href": "configuration-ephemeral-storage.html"
+      },
+      {
+       "title": "Instruction sets (ARM/x86)",
+       "href": "foundation-arch.html"
+      },
+      {
+       "title": "Timeout",
+       "href": "configuration-timeout.html"
+      },
+      {
+       "title": "Environment variables",
+       "href": "configuration-envvars.html",
+       "contents": [
+        {
+         "title": "Securing environment variables",
+         "href": "configuration-envvars-encryption.html"
+        }
+       ]
+      },
+      {
+       "title": "Attaching functions to a VPC",
+       "href": "configuration-vpc.html"
+      },
+      {
+       "title": "Attaching functions to resources in another account",
+       "href": "configuration-vpc-cross-account.html"
+      },
+      {
+       "title": "Internet access for VPC functions",
+       "href": "configuration-vpc-internet.html"
+      },
+      {
+       "title": "Inbound networking",
+       "href": "configuration-vpc-endpoints.html"
+      },
+      {
+       "title": "File systems",
+       "href": "configuration-filesystem.html",
+       "contents": [
+        {
+         "title": "Amazon EFS",
+         "href": "configuration-filesystem-efs.html"
+        },
+        {
+         "title": "Amazon S3 Files",
+         "href": "configuration-filesystem-s3files.html"
+        }
+       ]
+      },
+      {
+       "title": "Aliases",
+       "href": "configuration-aliases.html",
+       "contents": [
+        {
+         "title": "Using aliases",
+         "href": "using-aliases.html"
+        },
+        {
+         "title": "Weighted aliases",
+         "href": "configuring-alias-routing.html"
+        }
+       ]
+      },
+      {
+       "title": "Versions",
+       "href": "configuration-versions.html"
+      },
+      {
+       "title": "Tags",
+       "href": "configuration-tags.html"
+      },
+      {
+       "title": "Response streaming",
+       "href": "configuration-response-streaming.html",
+       "contents": [
+        {
+         "title": "Writing functions",
+         "href": "config-rs-write-functions.html"
+        },
+        {
+         "title": "Invoking functions",
+         "href": "config-rs-invoke-furls.html"
+        },
+        {
+         "title": "Tutorial: Creating a response streaming function with a function URL",
+         "href": "response-streaming-tutorial.html"
+        }
+       ]
+      },
+      {
+       "title": "Metadata endpoint",
+       "href": "configuration-metadata-endpoint.html"
+      }
+     ]
+    },
+    {
+     "title": "Invoking Event Functions",
+     "href": "lambda-invocation.html",
+     "contents": [
+      {
+       "title": "Synchronous invocation",
+       "href": "invocation-sync.html"
+      },
+      {
+       "title": "Asynchronous invocation",
+       "href": "invocation-async.html",
+       "contents": [
+        {
+         "title": "Error handling",
+         "href": "invocation-async-error-handling.html"
+        },
+        {
+         "title": "Configuration",
+         "href": "invocation-async-configuring.html"
+        },
+        {
+         "title": "Retaining records",
+         "href": "invocation-async-retain-records.html"
+        }
+       ]
+      },
+      {
+       "title": "Event source mappings",
+       "href": "invocation-eventsourcemapping.html",
+       "contents": [
+        {
+         "title": "Event source mapping tags",
+         "href": "tags-esm.html"
+        }
+       ]
+      },
+      {
+       "title": "Event filtering",
+       "href": "invocation-eventfiltering.html"
+      },
+      {
+       "title": "Testing in console",
+       "href": "testing-functions.html"
+      },
+      {
+       "title": "Function states",
+       "href": "functions-states.html"
+      },
+      {
+       "title": "Retries",
+       "href": "invocation-retries.html"
+      },
+      {
+       "title": "Recursive loop detection",
+       "href": "invocation-recursion.html"
+      },
+      {
+       "title": "Function URLs",
+       "href": "urls-configuration.html",
+       "contents": [
+        {
+         "title": "Access control",
+         "href": "urls-auth.html"
+        },
+        {
+         "title": "Invoking function URLs",
+         "href": "urls-invocation.html"
+        },
+        {
+         "title": "Monitoring function URLs",
+         "href": "urls-monitoring.html"
+        },
+        {
+         "title": "Function URLs vs Amazon API Gateway",
+         "href": "furls-http-invoke-decision.html"
+        },
+        {
+         "title": "Tutorial: Creating a webhook endpoint",
+         "href": "urls-webhook-tutorial.html"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "title": "Event Function scaling",
+     "href": "lambda-concurrency.html",
+     "contents": [
+      {
+       "title": "Configuring reserved concurrency",
+       "href": "configuration-concurrency.html"
+      },
+      {
+       "title": "Configuring provisioned concurrency",
+       "href": "provisioned-concurrency.html"
+      },
+      {
+       "title": "Scaling behavior",
+       "href": "scaling-behavior.html"
+      },
+      {
+       "title": "Monitoring concurrency",
+       "href": "monitoring-concurrency.html"
+      }
+     ]
+    },
+    {
+     "title": "Monitoring and debugging",
+     "href": "lambda-monitoring.html",
+     "contents": [
+      {
+       "title": "Event Function metrics",
+       "href": "monitoring-metrics.html",
+       "contents": [
+        {
+         "title": "View Event Function metrics",
+         "href": "monitoring-metrics-view.html"
+        },
+        {
+         "title": "Metric types",
+         "href": "monitoring-metrics-types.html"
+        }
+       ]
+      },
+      {
+       "title": "Event Function logs",
+       "href": "monitoring-logs.html",
+       "contents": [
+        {
+         "title": "Log formats",
+         "href": "monitoring-cloudwatchlogs-logformat.html"
+        },
+        {
+         "title": "Log-level filtering",
+         "href": "monitoring-cloudwatchlogs-log-level.html"
+        },
+        {
+         "title": "Log with CloudWatch Logs",
+         "href": "monitoring-cloudwatchlogs.html",
+         "contents": [
+          {
+           "title": "Configure CloudWatch function logs",
+           "href": "monitoring-cloudwatchlogs-loggroups.html"
+          },
+          {
+           "title": "View Event Function logs",
+           "href": "monitoring-cloudwatchlogs-view.html"
+          }
+         ]
+        },
+        {
+         "title": "Log with Firehose",
+         "href": "logging-with-firehose.html"
+        },
+        {
+         "title": "Log with Amazon S3",
+         "href": "logging-with-s3.html"
+        }
+       ]
+      },
+      {
+       "title": "CloudTrail logs",
+       "href": "logging-using-cloudtrail.html"
+      },
+      {
+       "title": "AWS X-Ray",
+       "href": "services-xray.html"
+      },
+      {
+       "title": "Function state events",
+       "href": "monitoring-eventbridge-function-state.html"
+      },
+      {
+       "title": "Event Function insights",
+       "href": "monitoring-insights.html"
+      },
+      {
+       "title": "View application metrics",
+       "href": "applications-console-monitoring.html"
+      },
+      {
+       "title": "Application Signals",
+       "href": "monitoring-application-signals.html"
+      },
+      {
+       "title": "Debug with VS Code",
+       "href": "debugging.html"
+      }
+     ]
+    },
+    {
+     "title": "Integrating other services",
+     "href": "lambda-services.html",
+     "contents": [
+      {
+       "title": "Apache Kafka",
+       "href": "with-kafka-esm.html",
+       "contents": [
+        {
+         "title": "MSK",
+         "href": "with-msk.html",
+         "contents": [
+          {
+           "title": "Cluster and network setup",
+           "href": "with-msk-cluster-network.html"
+          },
+          {
+           "title": "Configure permissions",
+           "href": "with-msk-permissions.html"
+          },
+          {
+           "title": "Configure event source",
+           "href": "with-msk-configure.html",
+           "contents": [
+            {
+             "title": "Cluster authentication",
+             "href": "msk-cluster-auth.html"
+            },
+            {
+             "title": "Event source mapping",
+             "href": "msk-esm-create.html"
+            },
+            {
+             "title": "Cross-account event source mappings",
+             "href": "msk-cross-account.html"
+            },
+            {
+             "title": "Configuration parameters",
+             "href": "msk-esm-parameters.html"
+            }
+           ]
+          },
+          {
+           "title": "Tutorial",
+           "href": "services-msk-tutorial.html"
+          }
+         ]
+        },
+        {
+         "title": "Self-managed Apache Kafka",
+         "href": "with-kafka.html",
+         "contents": [
+          {
+           "title": "Cluster and network setup",
+           "href": "with-kafka-cluster-network.html"
+          },
+          {
+           "title": "Configure permissions",
+           "href": "with-kafka-permissions.html"
+          },
+          {
+           "title": "Configure event source",
+           "href": "with-kafka-configure.html",
+           "contents": [
+            {
+             "title": "Cluster authentication",
+             "href": "kafka-cluster-auth.html"
+            },
+            {
+             "title": "Event source mapping",
+             "href": "kafka-esm-create.html"
+            },
+            {
+             "title": "Configuration parameters",
+             "href": "kafka-esm-parameters.html"
+            }
+           ]
+          }
+         ]
+        },
+        {
+         "title": "Event poller scaling",
+         "href": "kafka-scaling-modes.html"
+        },
+        {
+         "title": "Polling and stream positions",
+         "href": "kafka-starting-positions.html"
+        },
+        {
+         "title": "Kafka Queue mode",
+         "href": "polling-kafka-queue.html"
+        },
+        {
+         "title": "Consumer group ID",
+         "href": "kafka-consumer-group-id.html"
+        },
+        {
+         "title": "Event filtering",
+         "href": "kafka-filtering.html"
+        },
+        {
+         "title": "Schema registries with event sources",
+         "href": "services-consume-kafka-events.html"
+        },
+        {
+         "title": "Low latency Apache Kafka",
+         "href": "with-kafka-low-latency.html"
+        },
+        {
+         "title": "Retry configurations",
+         "href": "kafka-retry-configurations.html"
+        },
+        {
+         "title": "Retain failed invocations",
+         "href": "kafka-on-failure.html"
+        },
+        {
+         "title": "Kafka on-failure destination",
+         "href": "kafka-on-failure-destination.html"
+        },
+        {
+         "title": "Kafka ESM logging",
+         "href": "esm-logging.html"
+        },
+        {
+         "title": "Troubleshooting",
+         "href": "with-kafka-troubleshoot.html"
+        }
+       ]
+      },
+      {
+       "title": "API Gateway",
+       "href": "services-apigateway.html",
+       "contents": [
+        {
+         "title": "Tutorial",
+         "href": "services-apigateway-tutorial.html"
+        },
+        {
+         "title": "Errors",
+         "href": "services-apigateway-errors.html"
+        },
+        {
+         "title": "API Gateway vs function URLs",
+         "href": "apig-http-invoke-decision.html"
+        }
+       ]
+      },
+      {
+       "title": "Infrastructure Composer",
+       "href": "services-appcomposer.html"
+      },
+      {
+       "title": "CloudFormation",
+       "href": "services-cloudformation.html"
+      },
+      {
+       "title": "Amazon DocumentDB",
+       "href": "with-documentdb.html",
+       "contents": [
+        {
+         "title": "Tutorial",
+         "href": "with-documentdb-tutorial.html"
+        }
+       ]
+      },
+      {
+       "title": "DynamoDB",
+       "href": "with-ddb.html",
+       "contents": [
+        {
+         "title": "Create mapping",
+         "href": "services-dynamodb-eventsourcemapping.html"
+        },
+        {
+         "title": "Batch item failures",
+         "href": "services-ddb-batchfailurereporting.html"
+        },
+        {
+         "title": "Error handling",
+         "href": "services-dynamodb-errors.html"
+        },
+        {
+         "title": "Stateful processing",
+         "href": "services-ddb-windows.html"
+        },
+        {
+         "title": "Parameters",
+         "href": "services-ddb-params.html"
+        },
+        {
+         "title": "Event filtering",
+         "href": "with-ddb-filtering.html"
+        },
+        {
+         "title": "Tutorial",
+         "href": "with-ddb-example.html"
+        }
+       ]
+      },
+      {
+       "title": "EC2",
+       "href": "services-ec2.html"
+      },
+      {
+       "title": "Elastic Load Balancing (Application Load Balancer)",
+       "href": "services-alb.html"
+      },
+      {
+       "title": "Invoke using an EventBridge Scheduler",
+       "href": "with-eventbridge-scheduler.html"
+      },
+      {
+       "title": "IoT",
+       "href": "services-iot.html"
+      },
+      {
+       "title": "Kinesis Data Streams",
+       "href": "with-kinesis.html",
+       "contents": [
+        {
+         "title": "Create mapping",
+         "href": "services-kinesis-create.html"
+        },
+        {
+         "title": "Batch item failures",
+         "href": "services-kinesis-batchfailurereporting.html"
+        },
+        {
+         "title": "Error handling",
+         "href": "kinesis-on-failure-destination.html"
+        },
+        {
+         "title": "Stateful processing",
+         "href": "services-kinesis-windows.html"
+        },
+        {
+         "title": "Parameters",
+         "href": "services-kinesis-parameters.html"
+        },
+        {
+         "title": "Event filtering",
+         "href": "with-kinesis-filtering.html"
+        },
+        {
+         "title": "Tutorial",
+         "href": "with-kinesis-example.html"
+        }
+       ]
+      },
+      {
+       "title": "Kubernetes",
+       "href": "with-kubernetes.html"
+      },
+      {
+       "title": "MQ",
+       "href": "with-mq.html",
+       "contents": [
+        {
+         "title": "Configure event source",
+         "href": "process-mq-messages-with-lambda.html"
+        },
+        {
+         "title": "Parameters",
+         "href": "services-mq-params.html"
+        },
+        {
+         "title": "Event filtering",
+         "href": "with-mq-filtering.html"
+        },
+        {
+         "title": "Troubleshoot",
+         "href": "services-mq-errors.html"
+        }
+       ]
+      },
+      {
+       "title": "RDS",
+       "href": "services-rds.html",
+       "contents": [
+        {
+         "title": "Amazon RDS vs DynamoDB",
+         "href": "ddb-rds-database-decision.html"
+        }
+       ]
+      },
+      {
+       "title": "S3",
+       "href": "with-s3.html",
+       "contents": [
+        {
+         "title": "Tutorial: Use an S3 trigger",
+         "href": "with-s3-example.html"
+        },
+        {
+         "title": "Tutorial: Use an Amazon S3 trigger to create thumbnails",
+         "href": "with-s3-tutorial.html"
+        }
+       ]
+      },
+      {
+       "title": "Secrets Manager",
+       "href": "with-secrets-manager.html"
+      },
+      {
+       "title": "SQS",
+       "href": "with-sqs.html",
+       "contents": [
+        {
+         "title": "Create mapping",
+         "href": "services-sqs-configure.html"
+        },
+        {
+         "title": "Scaling behavior",
+         "href": "services-sqs-scaling.html"
+        },
+        {
+         "title": "Error handling",
+         "href": "services-sqs-errorhandling.html"
+        },
+        {
+         "title": "Parameters",
+         "href": "services-sqs-parameters.html"
+        },
+        {
+         "title": "Event filtering",
+         "href": "with-sqs-filtering.html"
+        },
+        {
+         "title": "Tutorial",
+         "href": "with-sqs-example.html"
+        },
+        {
+         "title": "SQS cross-account tutorial",
+         "href": "with-sqs-cross-account-example.html"
+        }
+       ]
+      },
+      {
+       "title": "Step Functions",
+       "href": "with-step-functions.html"
+      },
+      {
+       "title": "S3 Batch",
+       "href": "services-s3-batch.html"
+      },
+      {
+       "title": "SNS",
+       "href": "with-sns.html",
+       "contents": [
+        {
+         "title": "Tutorial",
+         "href": "with-sns-example.html"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "title": "Durable functions",
+     "href": "durable-functions.html",
+     "contents": [
+      {
+       "title": "Basic concepts",
+       "href": "durable-basic-concepts.html"
+      },
+      {
+       "title": "Creating durable functions",
+       "href": "durable-getting-started.html",
+       "contents": [
+        {
+         "title": "Deploy with CLI",
+         "href": "durable-getting-started-cli.html"
+        },
+        {
+         "title": "Using Infrastructure as Code",
+         "href": "durable-getting-started-iac.html"
+        }
+       ]
+      },
+      {
+       "title": "Configure durable functions",
+       "href": "durable-configuration.html"
+      },
+      {
+       "title": "Durable functions or Step Functions",
+       "href": "durable-step-functions.html"
+      },
+      {
+       "title": "Examples",
+       "href": "durable-examples.html"
+      },
+      {
+       "title": "Security and permissions",
+       "href": "durable-security.html"
+      },
+      {
+       "title": "Encrypting durable execution data",
+       "href": "durable-encryption.html"
+      },
+      {
+       "title": "Durable execution SDK",
+       "href": "durable-execution-sdk.html",
+       "contents": [
+        {
+         "title": "Supported runtimes",
+         "href": "durable-supported-runtimes.html"
+        }
+       ]
+      },
+      {
+       "title": "Invoking durable functions",
+       "href": "durable-invoking.html",
+       "contents": [
+        {
+         "title": "Event source mappings",
+         "href": "durable-invoking-esm.html"
+        },
+        {
+         "title": "Retries",
+         "href": "durable-execution-sdk-retries.html"
+        },
+        {
+         "title": "Idempotency",
+         "href": "durable-execution-idempotency.html"
+        }
+       ]
+      },
+      {
+       "title": "Managing executions",
+       "href": "durable-managing-executions.html",
+       "contents": [
+        {
+         "title": "Pausing and resuming executions",
+         "href": "durable-pause-resume.html"
+        },
+        {
+         "title": "Deleting executions",
+         "href": "durable-delete.html"
+        }
+       ]
+      },
+      {
+       "title": "Testing durable functions",
+       "href": "durable-testing.html"
+      },
+      {
+       "title": "Monitoring durable functions",
+       "href": "durable-monitoring.html"
+      },
+      {
+       "title": "Best practices",
+       "href": "durable-best-practices.html"
+      }
+     ]
+    },
+    {
+     "title": "SnapStart",
+     "href": "snapstart.html",
+     "contents": [
+      {
+       "title": "Activating SnapStart",
+       "href": "snapstart-activate.html"
+      },
+      {
+       "title": "Handling uniqueness",
+       "href": "snapstart-uniqueness.html"
+      },
+      {
+       "title": "Runtime hooks",
+       "href": "snapstart-runtime-hooks.html",
+       "contents": [
+        {
+         "title": "Java",
+         "href": "snapstart-runtime-hooks-java.html"
+        },
+        {
+         "title": "Python",
+         "href": "snapstart-runtime-hooks-python.html"
+        },
+        {
+         "title": ".NET",
+         "href": "snapstart-runtime-hooks-dotnet.html"
+        },
+        {
+         "title": "Container image functions",
+         "href": "snapstart-runtime-hooks-custom.html"
+        }
+       ]
+      },
+      {
+       "title": "Monitoring",
+       "href": "snapstart-monitoring.html"
+      },
+      {
+       "title": "Security model",
+       "href": "snapstart-security.html"
+      },
+      {
+       "title": "Best practices",
+       "href": "snapstart-best-practices.html"
+      },
+      {
+       "title": "Troubleshooting",
+       "href": "snapstart-troubleshooting.html"
+      }
+     ]
+    },
+    {
+     "title": "Tenant isolation",
+     "href": "tenant-isolation.html",
+     "contents": [
+      {
+       "title": "Enabling tenant isolation",
+       "href": "tenant-isolation-configure.html"
+      },
+      {
+       "title": "Invoking functions with tenant isolation",
+       "href": "tenant-isolation-invoke.html"
+      },
+      {
+       "title": "Accessing in code",
+       "href": "tenant-isolation-context.html"
+      },
+      {
+       "title": "Monitoring",
+       "href": "tenant-isolation-monitor.html"
+      },
+      {
+       "title": "Troubleshooting",
+       "href": "tenant-isolation-troubleshooting.html"
+      }
+     ]
+    },
+    {
+     "title": "Managed Instances",
+     "href": "lambda-managed-instances.html",
+     "contents": [
+      {
+       "title": "Getting started",
+       "href": "lambda-managed-instances-getting-started.html"
+      },
+      {
+       "title": "Core concepts",
+       "href": "lambda-managed-instances-core-concepts.html",
+       "contents": [
+        {
+         "title": "Capacity providers",
+         "href": "lambda-managed-instances-capacity-providers.html"
+        },
+        {
+         "title": "Tag propagation",
+         "href": "lambda-managed-instances-tag-propagation.html"
+        },
+        {
+         "title": "Scaling",
+         "href": "lambda-managed-instances-scaling.html"
+        },
+        {
+         "title": "Security",
+         "href": "lambda-managed-instances-security.html"
+        },
+        {
+         "title": "Operator role",
+         "href": "lambda-managed-instances-operator-role.html"
+        },
+        {
+         "title": "Execution environment",
+         "href": "lambda-managed-instances-execution-environment.html"
+        },
+        {
+         "title": "Seekable OCI",
+         "href": "lambda-managed-instances-seekable-oci.html"
+        },
+        {
+         "title": "Version publishing",
+         "href": "lambda-managed-instances-version-publishing.html"
+        }
+       ]
+      },
+      {
+       "title": "Trusted Advisor",
+       "href": "lambda-managed-instances-trusted-advisor.html"
+      },
+      {
+       "title": "Deployments",
+       "href": "lambda-managed-instances-deployments.html"
+      },
+      {
+       "title": "Runtimes",
+       "href": "lambda-managed-instances-runtimes.html",
+       "contents": [
+        {
+         "title": "Java runtime",
+         "href": "lambda-managed-instances-java-runtime.html"
+        },
+        {
+         "title": "Node.js runtime",
+         "href": "lambda-managed-instances-nodejs-runtime.html"
+        },
+        {
+         "title": "Python runtime",
+         "href": "lambda-managed-instances-python-runtime.html"
+        },
+        {
+         "title": ".NET runtime",
+         "href": "lambda-managed-instances-dotnet-runtime.html"
+        },
+        {
+         "title": "Rust",
+         "href": "lambda-managed-instances-rust.html"
+        }
+       ]
+      },
+      {
+       "title": "Networking",
+       "href": "lambda-managed-instances-networking.html"
+      },
+      {
+       "title": "GPU acceleration",
+       "href": "lambda-managed-instances-gpu.html",
+       "contents": [
+        {
+         "title": "Getting started",
+         "href": "lambda-managed-instances-gpu-getting-started.html"
+        },
+        {
+         "title": "Scaling and concurrency",
+         "href": "lambda-managed-instances-gpu-scaling.html"
+        },
+        {
+         "title": "Monitoring GPU metrics",
+         "href": "lambda-managed-instances-gpu-monitoring.html"
+        },
+        {
+         "title": "GPU base images",
+         "href": "lambda-managed-instances-gpu-base-images.html"
+        },
+        {
+         "title": "Optimize startup time",
+         "href": "lambda-managed-instances-gpu-startup.html"
+        },
+        {
+         "title": "Run inference workloads",
+         "href": "lambda-managed-instances-gpu-inference.html"
+        },
+        {
+         "title": "Run media workloads",
+         "href": "lambda-managed-instances-gpu-media.html"
+        },
+        {
+         "title": "Best practices",
+         "href": "lambda-managed-instances-gpu-best-practices.html"
+        },
+        {
+         "title": "Troubleshooting",
+         "href": "lambda-managed-instances-gpu-troubleshooting.html"
+        }
+       ]
+      },
+      {
+       "title": "Monitoring",
+       "href": "lambda-managed-instances-monitoring.html",
+       "contents": [
+        {
+         "title": "Metrics",
+         "href": "lambda-managed-instances-monitoring-metrics.html"
+        },
+        {
+         "title": "System logs",
+         "href": "lambda-managed-instances-monitoring-system-logs.html",
+         "contents": [
+          {
+           "title": "Log format",
+           "href": "lambda-managed-instances-monitoring-log-format.html"
+          },
+          {
+           "title": "Log-level filtering",
+           "href": "lambda-managed-instances-monitoring-log-levels.html"
+          },
+          {
+           "title": "System log events",
+           "href": "lambda-managed-instances-monitoring-system-log-events.html"
+          },
+          {
+           "title": "Using system logs",
+           "href": "lambda-managed-instances-monitoring-system-logs-usage.html"
+          },
+          {
+           "title": "Log with CloudWatch Logs",
+           "href": "lambda-managed-instances-monitoring-cwl.html",
+           "contents": [
+            {
+             "title": "Configure log groups",
+             "href": "lambda-managed-instances-cwl-configure.html"
+            },
+            {
+             "title": "View logs",
+             "href": "lambda-managed-instances-cwl-view-logs.html"
+            }
+           ]
+          },
+          {
+           "title": "Log with Firehose",
+           "href": "lambda-managed-instances-monitoring-firehose.html"
+          },
+          {
+           "title": "Log with Amazon S3",
+           "href": "lambda-managed-instances-monitoring-s3.html"
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "title": "Quotas",
+       "href": "lambda-managed-instances-quotas.html"
+      },
+      {
+       "title": "Best practices",
+       "href": "lambda-managed-instances-best-practices.html"
+      },
+      {
+       "title": "Troubleshooting",
+       "href": "lambda-managed-instances-troubleshooting.html"
+      }
+     ]
+    },
+    {
+     "title": "Layers",
+     "href": "chapter-layers.html",
+     "contents": [
+      {
+       "title": "Packaging layers",
+       "href": "packaging-layers.html"
+      },
+      {
+       "title": "Creating and deleting layers",
+       "href": "creating-deleting-layers.html"
+      },
+      {
+       "title": "Adding layers",
+       "href": "adding-layers.html"
+      },
+      {
+       "title": "Layers with CloudFormation",
+       "href": "layers-cfn.html"
+      },
+      {
+       "title": "Layers with AWS SAM",
+       "href": "layers-sam.html"
+      }
+     ]
+    },
+    {
+     "title": "Extensions",
+     "href": "lambda-extensions.html",
+     "contents": [
+      {
+       "title": "Configuring extensions",
+       "href": "extensions-configuration.html"
+      },
+      {
+       "title": "Extensions partners",
+       "href": "extensions-api-partners.html"
+      },
+      {
+       "title": "Extensions API",
+       "href": "runtimes-extensions-api.html"
+      },
+      {
+       "title": "Telemetry API",
+       "href": "telemetry-api.html",
+       "contents": [
+        {
+         "title": "API reference",
+         "href": "telemetry-api-reference.html"
+        },
+        {
+         "title": "Event schema reference",
+         "href": "telemetry-schema-reference.html"
+        },
+        {
+         "title": "Converting events to OTel Spans",
+         "href": "telemetry-otel-spans.html"
+        },
+        {
+         "title": "Logs API",
+         "href": "runtimes-logs-api.html"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "title": "Troubleshooting",
+     "href": "lambda-troubleshooting.html",
+     "contents": [
+      {
+       "title": "Configuration",
+       "href": "troubleshooting-configuration.html"
+      },
+      {
+       "title": "Deployment",
+       "href": "troubleshooting-deployment.html"
+      },
+      {
+       "title": "Invocation",
+       "href": "troubleshooting-invocation.html"
+      },
+      {
+       "title": "Execution",
+       "href": "troubleshooting-execution.html"
+      },
+      {
+       "title": "Event source mapping",
+       "href": "troubleshooting-event-source-mapping.html"
+      },
+      {
+       "title": "Networking",
+       "href": "troubleshooting-networking.html"
+      }
+     ]
+    },
+    {
+     "title": "Best practices",
+     "href": "best-practices.html"
+    },
+    {
+     "title": "Sample applications",
+     "href": "lambda-samples.html"
+    },
+    {
+     "title": "Development tools",
+     "href": "tools-to-develop-deploy-manage.html",
+     "contents": [
+      {
+       "title": "Local development",
+       "href": "foundation-iac-local-development.html"
+      },
+      {
+       "title": "GitHub Actions",
+       "href": "deploying-github-actions.html"
+      },
+      {
+       "title": "Infrastructure as code (IaC)",
+       "href": "foundation-iac.html",
+       "contents": [
+        {
+         "title": "Using AWS SAM and Infrastructure Composer",
+         "href": "foundation-iac-getting-started.html"
+        },
+        {
+         "title": "Using AWS CDK",
+         "href": "lambda-cdk-tutorial.html"
+        }
+       ]
+      },
+      {
+       "title": "Powertools for AWS Lambda",
+       "href": "powertools-for-lambda.html"
+      },
+      {
+       "title": "Workflows and events",
+       "href": "workflow-event-management.html"
+      }
+     ]
+    },
+    {
+     "title": "Testing",
+     "href": "testing-guide.html"
+    },
+    {
+     "title": "Permissions",
+     "href": "lambda-permissions.html",
+     "contents": [
+      {
+       "title": "Execution role (permissions for functions to access other resources)",
+       "href": "lambda-intro-execution-role.html",
+       "contents": [
+        {
+         "title": "Update execution role",
+         "href": "permissions-executionrole-update.html"
+        },
+        {
+         "title": "AWS managed policies",
+         "href": "permissions-managed-policies.html"
+        },
+        {
+         "title": "Source function ARN",
+         "href": "permissions-source-function-arn.html"
+        }
+       ]
+      },
+      {
+       "title": "Access permissions (permissions for other entities to access your functions)",
+       "href": "permissions-granting-access.html",
+       "contents": [
+        {
+         "title": "Identity-based policies",
+         "href": "access-control-identity-based.html",
+         "contents": [
+          {
+           "title": "Function access",
+           "href": "permissions-user-function.html"
+          },
+          {
+           "title": "Layer access",
+           "href": "permissions-user-layer.html"
+          }
+         ]
+        },
+        {
+         "title": "Resource-based policies",
+         "href": "access-control-resource-based.html",
+         "contents": [
+          {
+           "title": "Function access for AWS services",
+           "href": "permissions-function-services.html"
+          },
+          {
+           "title": "Function access for AWS Organizations",
+           "href": "permissions-function-organization.html"
+          },
+          {
+           "title": "Function access for other accounts",
+           "href": "permissions-function-cross-account.html"
+          },
+          {
+           "title": "Layer access for other accounts",
+           "href": "permissions-layer-cross-account.html"
+          }
+         ]
+        },
+        {
+         "title": "Attribute-based access control",
+         "href": "attribute-based-access-control.html",
+         "contents": [
+          {
+           "title": "Secure your functions by tag",
+           "href": "attribute-based-access-control-example.html"
+          }
+         ]
+        },
+        {
+         "title": "Resources and Conditions",
+         "href": "lambda-api-permissions-ref.html"
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

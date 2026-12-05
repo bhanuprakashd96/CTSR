@@ -176,7 +176,14 @@ async def _expand(
     return children
 
 
-async def list_children(scope: Scope, fetcher: Fetcher) -> list[tuple[str, str | None]]:
-    """In-scope `(child_url, lastmod_raw)` of the index; a bare urlset is its own child."""
+async def list_index(
+    scope: Scope, fetcher: Fetcher
+) -> tuple[str | None, list[tuple[str, str | None]]]:
+    """The index URL and its in-scope `(child_url, lastmod_raw)`; a bare urlset is its own child."""
     url = await index_url(scope, fetcher)
-    return await _expand(url, scope, fetcher, 0) if url else []
+    return url, (await _expand(url, scope, fetcher, 0) if url else [])
+
+
+async def list_children(scope: Scope, fetcher: Fetcher) -> list[tuple[str, str | None]]:
+    """In-scope `(child_url, lastmod_raw)` of the index."""
+    return (await list_index(scope, fetcher))[1]

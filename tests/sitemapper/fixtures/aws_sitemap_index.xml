@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <sitemap><loc>https://docs.aws.amazon.com/lambda/latest/dg/sitemap.xml</loc></sitemap>
+  <sitemap><loc>https://docs.aws.amazon.com/ja_jp/lambda/latest/dg/sitemap.xml</loc></sitemap>
+  <sitemap><loc>https://docs.aws.amazon.com/de_de/AWSEC2/latest/UserGuide/sitemap.xml</loc></sitemap>
+  <sitemap><loc>https://docs.aws.amazon.com/lambda/site_map/sitemap.xml</loc></sitemap>
+  <sitemap><loc>https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/sitemap.xml</loc></sitemap>
+  <sitemap><loc>https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/sitemap.xml</loc></sitemap>
+</sitemapindex>
