@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -112,14 +113,34 @@ async def test_compaction_middleware_overrides_model_request_messages() -> None:
     assert seen_len[1] == 2500
 
 
-def test_truncate_tool_content_preserves_json_and_trims_prose() -> None:
+def test_truncate_tool_content_trims_prose_at_a_line() -> None:
     prose = "\n".join(f"line {i} about GCP quotas" for i in range(500))
     trimmed = truncate_tool_content("fetch_official_page", prose, 500)
     assert len(trimmed) < 600
     assert "truncated" in trimmed
 
-    raw_json = '{"items": [' + ",".join(f'{{"id":{i}}}' for i in range(100)) + "]}"
-    assert truncate_tool_content("search_gcp_docs", raw_json, 100) == raw_json
+
+def test_truncate_tool_content_keeps_small_json_and_trims_large_json_validly() -> None:
+    small = json.dumps({"url": "https://cloud.google.com/run", "text": "short"})
+    assert truncate_tool_content("fetch_official_page", small, 500) == small
+
+    page = {"url": "https://cloud.google.com/run", "title": "Cloud Run", "text": "q " * 10_000}
+    trimmed = truncate_tool_content("fetch_official_page", json.dumps(page), 2000)
+    parsed = json.loads(trimmed)
+    assert len(trimmed) <= 2000
+    assert parsed["url"] == page["url"] and parsed["title"] == "Cloud Run"
+    assert "truncated" in parsed["text"]
+
+    hits = {"items": [{"id": i, "snippet": "s" * 40} for i in range(500)]}
+    trimmed = truncate_tool_content("search_gcp_docs", json.dumps(hits), 2000)
+    parsed = json.loads(trimmed)
+    assert len(trimmed) <= 2000 and parsed["items"][0]["id"] == 0
+    assert parsed["truncated_items"] > 0
+
+
+def test_truncate_tool_content_leaves_unlisted_tools_alone() -> None:
+    big = json.dumps({"items": list(range(5000))})
+    assert truncate_tool_content("gcp_price_lookup", big, 100) == big
 
 
 async def test_tool_cache_caches_search_and_drawio_tools_and_truncates(

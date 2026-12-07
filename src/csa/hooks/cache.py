@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Iterator, Mapping
 from datetime import datetime
 from typing import Any
 
@@ -34,7 +34,7 @@ TOOL_KINDS = {
     **{p.model_tool: "model" for p in PROFILES.values()},
 }
 
-_PROSE_TRUNCATABLE = frozenset(
+_TRUNCATABLE = frozenset(
     {
         "fetch_official_page",
         "fetch_community_page",
@@ -49,20 +49,99 @@ _PROSE_TRUNCATABLE = frozenset(
 )
 
 
-def truncate_tool_content(name: str, content: Any, max_chars: int) -> Any:
-    """Trim oversized prose tool payloads cleanly at a line boundary while keeping small
-    responses and structured JSON untouched."""
-    if max_chars <= 0 or not isinstance(content, str) or len(content) <= max_chars:
-        return content
-    if name not in _PROSE_TRUNCATABLE:
-        return content
-    stripped = content.lstrip()
-    if stripped.startswith(("[", "{")):
-        return content
+TRUNCATED_MARK = " ... [truncated to conserve tokens]"
+MIN_STRING_CHARS = 200
+MAX_TRIM_PASSES = 64
+
+
+def _trim_prose(content: str, max_chars: int) -> str:
     cut = content.rfind("\n", 0, max_chars)
     limit = cut if cut > max_chars // 2 else max_chars
     dropped = len(content) - limit
     return f"{content[:limit]}\n... [truncated {dropped} chars to conserve tokens]"
+
+
+def _slots(node: Any, parent: Any = None, key: Any = None) -> Iterator[tuple[Any, Any, Any]]:
+    """Every (container, key, value) in a parsed JSON tree, the root as (None, None, root)."""
+    yield parent, key, node
+    children = (
+        node.items()
+        if isinstance(node, dict)
+        else enumerate(node)
+        if isinstance(node, list)
+        else ()
+    )
+    for k, child in children:
+        yield from _slots(child, node, k)
+
+
+def _shorten_longest_string(root: Any, excess: int) -> bool:
+    parent, key, value = max(
+        ((p, k, v) for p, k, v in _slots(root) if isinstance(v, str) and p is not None),
+        key=lambda slot: len(slot[2]),
+        default=(None, None, ""),
+    )
+    if len(value) <= MIN_STRING_CHARS:
+        return False
+    keep = max(len(value) - excess - len(TRUNCATED_MARK), MIN_STRING_CHARS)
+    parent[key] = value[:keep] + TRUNCATED_MARK
+    return True
+
+
+def _halve_longest_list(root: Any) -> Any:
+    """Drop the back half of the longest list, noting the count on its parent object (or as a
+    trailing item). Returns the new root, or None when no list can shrink."""
+    parent, key, items = max(
+        ((p, k, v) for p, k, v in _slots(root) if isinstance(v, list) and len(v) > 1),
+        key=lambda slot: len(slot[2]),
+        default=(None, None, []),
+    )
+    if len(items) <= 1:
+        return None
+    kept, dropped = items[: len(items) // 2], len(items) - len(items) // 2
+    if isinstance(parent, dict):
+        parent[key] = kept
+        parent["truncated_items"] = parent.get("truncated_items", 0) + dropped
+        return root
+    shrunk = [*kept, f"... {dropped} more items truncated to conserve tokens"]
+    if parent is None:
+        return shrunk
+    parent[key] = shrunk
+    return root
+
+
+def _trim_json(content: str, max_chars: int) -> str:
+    """Shrink a JSON payload below `max_chars` and keep it valid: long strings are clipped
+    first, then the longest lists halved."""
+    try:
+        data = json.loads(content)
+    except ValueError:
+        return _trim_prose(content, max_chars)
+    text = content
+    for _ in range(MAX_TRIM_PASSES):
+        text = json.dumps(data)
+        excess = len(text) - max_chars
+        if excess <= 0:
+            break
+        if _shorten_longest_string(data, excess):
+            continue
+        halved = _halve_longest_list(data)
+        if halved is None:
+            break
+        data = halved
+    return text
+
+
+def truncate_tool_content(name: str, content: Any, max_chars: int) -> Any:
+    """Trim an oversized research tool payload: prose at a line boundary, JSON structurally
+    so it still parses. Small payloads and other tools' output are returned untouched."""
+    if max_chars <= 0 or not isinstance(content, str) or len(content) <= max_chars:
+        return content
+    if name not in _TRUNCATABLE:
+        return content
+    if content.lstrip().startswith(("[", "{")):
+        return _trim_json(content, max_chars)
+    return _trim_prose(content, max_chars)
 
 
 class ToolCacheMiddleware(AgentMiddleware):
