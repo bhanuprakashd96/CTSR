@@ -297,6 +297,18 @@ async def test_cached_input_is_priced_at_cache_rates_and_tokens_are_recorded(
     assert summary["by_role"]["ciso"]["tokens"] == expected
 
 
+async def test_deepseek_cache_hits_in_the_raw_usage_are_counted(
+    s: Settings, store: BaseStore, tools: list[BaseTool]
+) -> None:
+    budget = CallBudget(s)
+    usage = {"input_tokens": 1000, "output_tokens": 0, "total_tokens": 1000}
+    raw = {"token_usage": {"prompt_cache_hit_tokens": 800, "prompt_cache_miss_tokens": 200}}
+    script = [AIMessage(content="done", usage_metadata=usage, response_metadata=raw)]
+    await run_agent(store, tools, [BudgetMiddleware(budget, "ciso", {"input": 1.0})], script)
+    summary = await budget.summary(store, "default", "t1", 1)
+    assert summary["tokens"]["cache_read"] == 800
+
+
 async def test_model_spend_past_the_limit_raises(
     s: Settings, store: BaseStore, tools: list[BaseTool]
 ) -> None:

@@ -317,3 +317,23 @@ async def test_multiple_structured_calls_are_merged_without_retry(
         "lead", system="s", user="q", schema=MultiOut
     )
     assert out == MultiOut(items=["a", "b"], notes=["n1"]) and model.requests == 1
+
+
+async def test_prompt_caching_is_the_innermost_middleware(
+    s: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from langchain_anthropic.middleware import AnthropicPromptCachingMiddleware
+
+    from csa.runtime import runner as runner_module
+
+    stacks: list[list[Any]] = []
+    real = runner_module.create_agent
+
+    def spy(**kwargs: Any) -> Any:
+        stacks.append(kwargs["middleware"])
+        return real(**kwargs)
+
+    monkeypatch.setattr(runner_module, "create_agent", spy)
+    runner = runner_with(s, monkeypatch, ScriptedChatModel(script=[GOOD]))
+    await runner.run("a", system="s", user="q", schema=Out)
+    assert isinstance(stacks[0][-1], AnthropicPromptCachingMiddleware)

@@ -168,9 +168,13 @@ class BudgetMiddleware(AgentMiddleware):
         for message in response.result:
             usage = getattr(message, "usage_metadata", None) or {}
             details = usage.get("input_token_details") or {}
+            # DeepSeek-compatible APIs report cache hits only in the raw usage
+            raw = (getattr(message, "response_metadata", None) or {}).get("token_usage") or {}
             tokens["input"] += usage.get("input_tokens", 0)
             tokens["output"] += usage.get("output_tokens", 0)
-            tokens["cache_read"] += details.get("cache_read", 0)
+            tokens["cache_read"] += details.get("cache_read") or raw.get(
+                "prompt_cache_hit_tokens", 0
+            )
             tokens["cache_write"] += details.get("cache_creation", 0)
         uncached = tokens["input"] - tokens["cache_read"] - tokens["cache_write"]
         priced = {**tokens, "input": max(uncached, 0)}

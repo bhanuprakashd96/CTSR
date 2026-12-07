@@ -17,6 +17,7 @@ from langchain.agents.structured_output import (
     StructuredOutputError,
     ToolStrategy,
 )
+from langchain_anthropic.middleware import AnthropicPromptCachingMiddleware
 from langchain_core.messages import AIMessage, AnyMessage, BaseMessage, HumanMessage, ToolMessage
 from langchain_core.tools import BaseTool
 from pydantic import BaseModel, ValidationError
@@ -125,6 +126,8 @@ class LangChainAgentRunner:
                     ),
                     *self._middleware_factory(role),
                     RepairOutputCall(schema),
+                    # innermost, so it marks the request exactly as sent; no-op off Anthropic
+                    AnthropicPromptCachingMiddleware(unsupported_model_behavior="ignore"),
                 ],
             )
 
