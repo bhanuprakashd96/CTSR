@@ -102,7 +102,8 @@ def sources_section(source_map: SourceMap, areas: Iterable[CoverageArea]) -> str
 
 
 def profile_section(profile: OrgProfile) -> str:
-    body = json.dumps(profile.model_dump(mode="json", exclude_defaults=True), indent=1)
+    data = profile.model_dump(mode="json", exclude_defaults=True)
+    body = json.dumps(data, separators=(",", ":"))
     return f"## Organisation profile (effective)\n{body}"
 
 
@@ -159,12 +160,16 @@ def specialist_specs(
     specs: list[SubAgent] = []
     for group in groups_for(areas):
         members = COVERAGE_GROUPS[group]
+        # Sections identical for every group first, so specialists share a cacheable prefix.
         sections = [
             ctx.prompts.get("specialist").text,
             cloud_section(cloud),
+            ctx.prompts.get("grounding_rules").text,
+            profile_section(profile),
+            shared_section(shared),
             f"## Your coverage group: {group}\nAreas: {', '.join(a.value for a in members)}",
             sources_section(source_map, members),
-            *design_sections(ctx, members, profile=profile, library=library, shared=shared),
+            guardrails_for(library, stage=STAGE, areas=members),
         ]
         specs.append(
             {

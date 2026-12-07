@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from collections.abc import Callable
 from typing import Any
 
@@ -54,6 +55,18 @@ def test_one_specialist_per_group_with_fast_model_skills_sources_and_guardrails(
     for group in COVERAGE_GROUPS:
         assert f"/skills/{group}/official-source-research/SKILL.md" in skill_paths
     assert "/skills/gcp_lead/fmea/SKILL.md" in skill_paths
+
+
+def test_specialist_prompts_share_one_prefix_and_end_with_their_group(
+    make_ctx: Callable[..., RunContext],
+) -> None:
+    """Shared sections come first so a provider prompt cache can reuse them across
+    specialists; only the group-specific tail differs."""
+    prompts = [sp["system_prompt"] for sp in specs(make_ctx(), shared=["uses Cloud Run"])]
+    shared = os.path.commonprefix(prompts)
+    for text in ("Model memory is never evidence", "europe-west1", "uses Cloud Run"):
+        assert text in shared
+    assert "Areas:" not in shared and "wa:db" not in shared
 
 
 def test_models_specialist_prompt_lists_vertex_and_gemini_api_pages(
