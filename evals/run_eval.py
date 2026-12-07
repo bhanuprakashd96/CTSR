@@ -53,6 +53,9 @@ ANSWER_QUESTIONS = 3
 DEFECTS_SHOWN = 5
 EXIT_REGRESSION = 1
 EXIT_NO_GOLDEN = 2
+# Mean input tokens per case may grow this fraction past the baseline before the eval fails.
+TOKEN_TOLERANCE = 0.10
+TOKEN_KINDS = ("input", "cache_read", "cache_write", "output")
 PROFILE_METRIC = "profile_violations_flagged"
 DESIGN_METRIC = "design_produced"
 CASE_METRICS = (
@@ -100,6 +103,7 @@ class CaseOutcome:
     model_catalog: Sequence[PublisherModel] | None = None
     answer_consistency: float | None = None
     error: str | None = None
+    tokens: dict[str, int] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -113,6 +117,7 @@ class CaseScore:
 class EvalResult:
     scores: dict[str, float]
     cases: list[CaseScore]
+    usage: dict[str, float] = field(default_factory=dict)
 
 
 CaseRunner = Callable[[GoldenCase, OrgProfile | None], Awaitable[CaseOutcome]]
@@ -188,13 +193,37 @@ def _aggregate(
 async def evaluate(cases: Sequence[GoldenCase], runner: CaseRunner) -> EvalResult:
     """Run every case, then once more with a deliberately conflicting profile for the first case
     that names a reference service."""
-    scored = [score_case(case, await runner(case, None)) for case in cases]
+    outcomes = [await runner(case, None) for case in cases]
+    scored = [score_case(case, o) for case, o in zip(cases, outcomes, strict=True)]
     profile_scores: list[float] = []
     for case in cases:
         if (profile := conflict_profile(case)) is not None:
             profile_scores.append(_profile_flagged(await runner(case, profile)))
             break
-    return EvalResult(_aggregate(scored, profile_scores), scored)
+    return EvalResult(_aggregate(scored, profile_scores), scored, mean_tokens(outcomes))
+
+
+def mean_tokens(outcomes: Sequence[CaseOutcome]) -> dict[str, float]:
+    """Mean tokens per case over the cases that reported usage, and the share of input that was
+    read from the prompt cache; {} when no case reported usage."""
+    measured = [o.tokens for o in outcomes if o.tokens]
+    if not measured:
+        return {}
+    usage = {k: round(statistics.fmean(t.get(k, 0) for t in measured), 1) for k in TOKEN_KINDS}
+    usage["cache_read_share"] = (
+        round(usage["cache_read"] / usage["input"], 4) if usage["input"] else 0.0
+    )
+    return usage
+
+
+def find_token_regressions(
+    usage: dict[str, float], baseline: dict[str, float], tolerance: float
+) -> list[str]:
+    """Mean input tokens per case grown more than `tolerance` (a fraction) past the baseline."""
+    base, now = baseline.get("input"), usage.get("input")
+    if not base or now is None or now <= base * (1 + tolerance):
+        return []
+    return [f"input tokens: {now:.0f} per case is above baseline {base:.0f} + {tolerance:.0%}"]
 
 
 def find_regressions(
@@ -218,6 +247,9 @@ def render_report(
     for name, value in result.scores.items():
         base = f"{baseline[name]:.3f}" if name in baseline else "-"
         lines.append(f"| {name} | {base} | {value:.3f} |")
+    if result.usage:
+        lines += ["", "## Token usage (mean per case)", "", "| kind | value |", "|---|---|"]
+        lines += [f"| {k} | {v} |" for k, v in result.usage.items()]
     lines += ["", "## Regressions", ""]
     lines += [f"- {r}" for r in regressions] or ["None."]
     lines += ["", "## Defects by case", ""]
@@ -238,6 +270,7 @@ def write_outputs(result: EvalResult, report: str, out_dir: Path) -> None:
     (out_dir / "report.md").write_text(report, encoding="utf-8")
     payload = {
         "scores": result.scores,
+        "usage": result.usage,
         "cases": [
             {"reference_url": c.reference_url, "scores": c.scores, "defects": c.defects}
             for c in result.cases
@@ -246,10 +279,13 @@ def write_outputs(result: EvalResult, report: str, out_dir: Path) -> None:
     (out_dir / "report.json").write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
 
 
-def _load_baseline(path: Path) -> dict[str, float]:
+def _load_baseline(path: Path) -> tuple[dict[str, float], dict[str, float]]:
+    """Baseline scores and token usage ({} for either when absent)."""
     if not path.is_file():
-        return {}
-    return {k: float(v) for k, v in json.loads(path.read_text(encoding="utf-8"))["scores"].items()}
+        return {}, {}
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    scores = {k: float(v) for k, v in raw["scores"].items()}
+    return scores, {k: float(v) for k, v in raw.get("usage", {}).items()}
 
 
 def why_not_questions(design: CloudDesign, limit: int = ANSWER_QUESTIONS) -> list[str]:
@@ -340,7 +376,18 @@ async def _collect(
         accepted_risks=state.get("accepted_risks") or [],
         model_catalog=await tools_for(ctx, case.cloud).catalog_models(),
         answer_consistency=consistency,
+        tokens=await _run_tokens(ctx, store, config, state),
     )
+
+
+async def _run_tokens(
+    ctx: RunContext, store: Any, config: dict[str, Any], state: dict[str, Any]
+) -> dict[str, int]:
+    """The run's model token totals from its budget records."""
+    thread_id = config["configurable"]["thread_id"]
+    run_seq = state.get("run_seq", 0)
+    spend = await ctx.budget.summary(store, ctx.settings.org_id, thread_id, run_seq)
+    return {k: int(v) for k, v in spend["tokens"].items()}
 
 
 async def live_runner_factory() -> tuple[CaseRunner, float]:
@@ -364,13 +411,17 @@ async def _main(args: argparse.Namespace, factory: RunnerFactory) -> int:
     runner, configured = await factory()
     tolerance = configured if args.tolerance is None else args.tolerance
     result = await evaluate(load_golden(args.golden), runner)
-    baseline = _load_baseline(args.baseline)
+    baseline, baseline_usage = _load_baseline(args.baseline)
     regressions = (
-        [] if args.write_baseline else find_regressions(result.scores, baseline, tolerance)
+        []
+        if args.write_baseline
+        else find_regressions(result.scores, baseline, tolerance)
+        + find_token_regressions(result.usage, baseline_usage, args.token_tolerance)
     )
     write_outputs(result, render_report(result, baseline, tolerance, regressions), args.out_dir)
     if args.write_baseline:
-        args.baseline.write_text(json.dumps({"scores": result.scores}, indent=2) + "\n")
+        payload = {"scores": result.scores, "usage": result.usage}
+        args.baseline.write_text(json.dumps(payload, indent=2) + "\n")
         print(f"wrote baseline to {args.baseline}")
     for line in regressions:
         print(f"REGRESSION {line}")
@@ -383,6 +434,7 @@ def main(argv: Sequence[str] | None = None, factory: RunnerFactory = live_runner
     parser.add_argument("--baseline", type=Path, default=DEFAULT_BASELINE)
     parser.add_argument("--out-dir", type=Path, default=EVALS_DIR)
     parser.add_argument("--tolerance", type=float, default=None)
+    parser.add_argument("--token-tolerance", type=float, default=TOKEN_TOLERANCE)
     parser.add_argument("--write-baseline", action="store_true")
     return asyncio.run(_main(parser.parse_args(argv), factory))
 

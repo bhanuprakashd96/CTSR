@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import dataclasses
 import json
 from pathlib import Path
 
@@ -189,3 +190,41 @@ def test_main_writes_baseline_then_passes_and_fails_on_regression(
     assert ev.main(args_for(tmp_path), factory_of(Recorder())) == ev.EXIT_REGRESSION
     assert "alternatives" in (tmp_path / "report.md").read_text()
     assert ev.main(args_for(tmp_path, "--tolerance", "1.0"), factory_of(Recorder())) == 0
+
+
+# --- token usage -----------------------------------------------------------------------------
+
+
+class TokenRecorder(Recorder):
+    def __init__(self, input_tokens: int) -> None:
+        super().__init__()
+        self.input_tokens = input_tokens
+
+    async def __call__(self, case: GoldenCase, profile: OrgProfile | None) -> CaseOutcome:
+        got = await super().__call__(case, profile)
+        tokens = {"input": self.input_tokens, "cache_read": self.input_tokens // 2, "output": 10}
+        return dataclasses.replace(got, tokens=tokens)
+
+
+async def test_evaluate_reports_mean_tokens_per_case_and_cache_share() -> None:
+    result = await evaluate([golden("a"), golden("b")], TokenRecorder(1000))
+    assert result.usage["input"] == 1000 and result.usage["cache_read"] == 500
+    assert result.usage["cache_read_share"] == 0.5
+
+
+def test_find_token_regressions_flags_input_growth_past_the_tolerance() -> None:
+    assert ev.find_token_regressions({"input": 1090.0}, {"input": 1000.0}, 0.10) == []
+    assert ev.find_token_regressions({"input": 1200.0}, {"input": 1000.0}, 0.10)
+    assert ev.find_token_regressions({"input": 5.0}, {}, 0.10) == []
+
+
+def test_main_fails_when_tokens_grow_past_the_baseline(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("CSA_LIVE", "1")
+    write_golden([golden("a")], tmp_path / "golden.json")
+    assert ev.main(args_for(tmp_path, "--write-baseline"), factory_of(TokenRecorder(1000))) == 0
+    assert json.loads((tmp_path / "baseline.json").read_text())["usage"]["input"] == 1000
+    assert ev.main(args_for(tmp_path), factory_of(TokenRecorder(1050))) == 0
+    assert ev.main(args_for(tmp_path), factory_of(TokenRecorder(2000))) == ev.EXIT_REGRESSION
+    assert "Token usage" in (tmp_path / "report.md").read_text()

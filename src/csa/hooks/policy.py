@@ -13,9 +13,10 @@ from langgraph.config import get_store
 from langgraph.types import Command
 
 from csa.runtime.attempts import run_identity
-from csa.runtime.budget import CallBudget
+from csa.runtime.budget import TOKEN_KINDS, CallBudget
 
 OFFICIAL_FETCH_TOOL = "fetch_official_page"
+CACHE_RATE_MULTIPLIERS = {"cache_read": 0.1, "cache_write": 1.25}
 COST_FIELD = "cost_usd"
 # Deep Agent tools a design agent writes its decisions with (and the lead delegates with).
 WORKSPACE_TOOLS = frozenset(
@@ -154,15 +155,31 @@ class BudgetMiddleware(AgentMiddleware):
         self._role = role
         self._usd_per_mtok = dict(usd_per_mtok or {})
 
-    def _model_usd(self, response: ModelResponse[Any]) -> float:
-        usd = 0.0
+    def _rate(self, kind: str) -> float:
+        """USD per MTok; cache rates default to Anthropic's multiples of the input rate."""
+        if kind in self._usd_per_mtok:
+            return self._usd_per_mtok[kind]
+        return self._usd_per_mtok.get("input", 0.0) * CACHE_RATE_MULTIPLIERS.get(kind, 1.0)
+
+    def _model_usage(self, response: ModelResponse[Any]) -> tuple[float, dict[str, int]]:
+        """Price and token counts of the reply. `input_tokens` includes cached input, so the
+        cache reads and writes are taken out and priced at their own rates."""
+        tokens = dict.fromkeys(TOKEN_KINDS, 0)
         for message in response.result:
             usage = getattr(message, "usage_metadata", None) or {}
-            for kind, field in (("input", "input_tokens"), ("output", "output_tokens")):
-                usd += usage.get(field, 0) * self._usd_per_mtok.get(kind, 0.0) / 1_000_000
-        return usd
+            details = usage.get("input_token_details") or {}
+            tokens["input"] += usage.get("input_tokens", 0)
+            tokens["output"] += usage.get("output_tokens", 0)
+            tokens["cache_read"] += details.get("cache_read", 0)
+            tokens["cache_write"] += details.get("cache_creation", 0)
+        uncached = tokens["input"] - tokens["cache_read"] - tokens["cache_write"]
+        priced = {**tokens, "input": max(uncached, 0)}
+        usd = sum(n * self._rate(kind) for kind, n in priced.items()) / 1_000_000
+        return usd, tokens
 
-    async def _charge(self, usd: float, calls: int) -> None:
+    async def _charge(
+        self, usd: float, calls: int, tokens: Mapping[str, int] | None = None
+    ) -> None:
         ident = run_identity()
         await self._budget.charge(
             get_store(),
@@ -172,6 +189,7 @@ class BudgetMiddleware(AgentMiddleware):
             self._role or ident.role,
             usd,
             calls,
+            tokens,
         )
 
     async def awrap_model_call(
@@ -181,9 +199,9 @@ class BudgetMiddleware(AgentMiddleware):
     ) -> ModelResponse[Any]:
         await self._charge(0.0, 1)
         response = await handler(request)
-        usd = self._model_usd(response)
-        if usd > 0:
-            await self._charge(usd, 0)
+        usd, tokens = self._model_usage(response)
+        if usd > 0 or any(tokens.values()):
+            await self._charge(usd, 0, tokens)
         return response
 
     async def awrap_tool_call(

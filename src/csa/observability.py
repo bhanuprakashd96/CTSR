@@ -118,6 +118,8 @@ def run_summary(
         "spend_usd": float(spend.get("usd", 0.0)),
         "model_calls": int(spend.get("calls", 0)),
         "calls_by_role": {role: int(row["calls"]) for role, row in by_role.items()},
+        "tokens": dict(spend.get("tokens", {})),
+        "tokens_by_role": {role: dict(row.get("tokens", {})) for role, row in by_role.items()},
         "stage_durations_ms": dict(stage_durations_ms or {}),
         "unverified_count": len(evidence) - len(sourced),
         "evidence_by_tier": {t: tiers[t] for t in EVIDENCE_TIERS},

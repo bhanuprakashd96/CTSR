@@ -277,6 +277,26 @@ async def test_model_token_usage_is_priced_and_charged(
     assert summary["by_role"]["ciso"]["calls"] == 1
 
 
+async def test_cached_input_is_priced_at_cache_rates_and_tokens_are_recorded(
+    s: Settings, store: BaseStore, tools: list[BaseTool]
+) -> None:
+    budget = CallBudget(s)
+    usage = {
+        "input_tokens": 1_000_000,
+        "output_tokens": 0,
+        "total_tokens": 1_000_000,
+        "input_token_details": {"cache_read": 600_000, "cache_creation": 200_000},
+    }
+    script = [AIMessage(content="done", usage_metadata=usage)]
+    await run_agent(store, tools, [BudgetMiddleware(budget, "ciso", {"input": 1.0})], script)
+    summary = await budget.summary(store, "default", "t1", 1)
+    # 200k uncached at 1.0 + 600k read at 0.1 + 200k written at 1.25 (per MTok)
+    assert summary["usd"] == pytest.approx(0.2 + 0.06 + 0.25)
+    expected = {"input": 1_000_000, "cache_read": 600_000, "cache_write": 200_000, "output": 0}
+    assert summary["tokens"] == expected
+    assert summary["by_role"]["ciso"]["tokens"] == expected
+
+
 async def test_model_spend_past_the_limit_raises(
     s: Settings, store: BaseStore, tools: list[BaseTool]
 ) -> None:

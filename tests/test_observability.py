@@ -166,12 +166,18 @@ def test_run_summary_spend_roles_and_durations() -> None:
     spend = {
         "calls": 3,
         "usd": 0.5,
-        "by_role": {"gcp_lead": {"calls": 2, "usd": 0.4}, "arbiter": {"calls": 1, "usd": 0.1}},
+        "tokens": {"input": 10, "cache_read": 4},
+        "by_role": {
+            "gcp_lead": {"calls": 2, "usd": 0.4, "tokens": {"input": 10, "cache_read": 4}},
+            "arbiter": {"calls": 1, "usd": 0.1},
+        },
     }
     got = run_summary({}, spend=spend, stage_durations_ms={"design": 1200.0})
     assert got["spend_usd"] == 0.5
     assert got["model_calls"] == 3
     assert got["calls_by_role"] == {"gcp_lead": 2, "arbiter": 1}
+    assert got["tokens"] == {"input": 10, "cache_read": 4}
+    assert got["tokens_by_role"]["gcp_lead"] == {"input": 10, "cache_read": 4}
     assert got["stage_durations_ms"] == {"design": 1200.0}
     assert got["unverified_count"] == 0
 

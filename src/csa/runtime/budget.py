@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -13,6 +14,7 @@ from csa.config import Settings
 from csa.memory.store import NS
 
 PAGE_SIZE = 500
+TOKEN_KINDS = ("input", "cache_read", "cache_write", "output")
 
 
 class BudgetExceeded(Exception):
@@ -53,8 +55,10 @@ class CallBudget:
         role: str,
         usd: float,
         calls: int = 1,
+        tokens: Mapping[str, int] | None = None,
     ) -> None:
-        """Record a charge; raise BudgetExceeded once a total is past its limit."""
+        """Record a charge (with the model's token counts, when given); raise BudgetExceeded
+        once a total is past its limit."""
         ns = NS.budget(org_id, thread_id, run_seq)
         async with self._lock:
             if ns not in self._totals:
@@ -62,9 +66,10 @@ class CallBudget:
                 self._totals[ns] = _Totals(
                     sum(r["calls"] for r in records), sum(r["usd"] for r in records)
                 )
-            await store.aput(
-                ns, uuid.uuid4().hex, {"role": role, "usd": usd, "calls": calls}, index=False
-            )
+            record: dict[str, Any] = {"role": role, "usd": usd, "calls": calls}
+            if tokens:
+                record["tokens"] = dict(tokens)
+            await store.aput(ns, uuid.uuid4().hex, record, index=False)
             total = self._totals[ns] = _Totals(
                 self._totals[ns].calls + calls, self._totals[ns].usd + usd
             )
@@ -76,14 +81,21 @@ class CallBudget:
     async def summary(
         self, store: BaseStore, org_id: str, thread_id: str, run_seq: int | str
     ) -> dict[str, Any]:
-        """Totals and per-role breakdown, summed from the stored records."""
-        by_role: dict[str, dict[str, float]] = {}
+        """Totals, token counts and per-role breakdown, summed from the stored records."""
+        by_role: dict[str, dict[str, Any]] = {}
         for r in await self._read(store, NS.budget(org_id, thread_id, run_seq)):
-            row = by_role.setdefault(r["role"], {"calls": 0, "usd": 0.0})
+            row = by_role.setdefault(
+                r["role"], {"calls": 0, "usd": 0.0, "tokens": dict.fromkeys(TOKEN_KINDS, 0)}
+            )
             row["calls"] += r["calls"]
             row["usd"] += r["usd"]
+            for kind, n in r.get("tokens", {}).items():
+                row["tokens"][kind] = row["tokens"].get(kind, 0) + n
         return {
             "calls": int(sum(v["calls"] for v in by_role.values())),
             "usd": sum(v["usd"] for v in by_role.values()),
+            "tokens": {
+                k: sum(v["tokens"].get(k, 0) for v in by_role.values()) for k in TOKEN_KINDS
+            },
             "by_role": by_role,
         }
