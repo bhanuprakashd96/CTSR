@@ -21,6 +21,16 @@ def catalog_key(name: str) -> str:
     return re.sub(r"[^a-z0-9]", "", name.lower())
 
 
+def model_matches(model_id: str, chosen: str) -> bool:
+    """True when `model_id` appears in `chosen` as a complete model identifier."""
+    return bool(
+        re.search(
+            rf"(?<![a-z0-9._:-]){re.escape(model_id.lower())}(?![a-z0-9._:-])",
+            chosen.lower(),
+        )
+    )
+
+
 def status_json(status: str, reason: str | None = None) -> str:
     return json.dumps({"status": status, "reason": reason})
 

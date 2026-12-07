@@ -14,7 +14,24 @@ from langgraph.config import get_store
 from langgraph.store.base import BaseStore
 from langgraph.types import Command
 
-from csa.cloud.collector import CollectResult, collect, seed_files
+from csa.cloud.collector import (
+    APIS,
+    DATA_CLASSES,
+    DATA_MODELS,
+    DIAGRAMS,
+    EDGE_CASES,
+    EVENTS,
+    FMEA,
+    IAM_MATRIX,
+    RESILIENCE_TESTS,
+    SLOS,
+    STATE_MACHINE,
+    TEST_PLAN,
+    THREATS,
+    CollectResult,
+    collect,
+    seed_files,
+)
 from csa.cloud.profiles import library_for_cloud, profile_for, source_map_for, tools_for
 from csa.cloud.specialists import (
     SPECIALIST_SKILLS,
@@ -29,10 +46,14 @@ from csa.cloud.specialists import (
     specialist_specs,
 )
 from csa.context import RunContext
+from csa.deliverables.diagram_agent import bridge_connection_fmeas, generate_design_diagrams
 from csa.graph.routing import next_stage
 from csa.graph.state import DesignState, design_cloud, effective_profile
 from csa.grounding.checks import DECISION_CRITICAL, evidence_defects, model_surface_defects
+from csa.observability import tracing_callbacks
 from csa.runtime.attempts import run_identity
+from csa.runtime.runner import LangChainAgentRunner
+from csa.runtime.stage_cache import load_design_files_checkpoint, payload_hash, save_checkpoint
 from csa.schemas.cloud import Cloud
 from csa.schemas.decision import CoverageArea, DecisionRecord
 from csa.schemas.design import CloudDesign, ExceptionApproval
@@ -44,10 +65,8 @@ LEAD_SKILLS = (*SPECIALIST_SKILLS, "c4-diagramming", "fmea", "stride-threat-mode
 COMPLIANCE_GATE = "compliance_gate"
 PREVIEW = "preview"
 REASK = (
-    "Your design has these defects. Send each record defect to the specialist that owns the "
-    "record: a community-only or `community_unverified` fact must be checked with verify_claim, "
-    "and a value that conflicts with an official source is replaced by the official value. Then "
-    "rewrite every artefact over the full merged record set.\n"
+    "Your design has these defects. Fix ONLY the affected records and artefacts listed below — "
+    "do NOT re-run unaffected specialists or rewrite valid files:\n"
 )
 
 
@@ -197,17 +216,72 @@ def merge_records(
     return [*kept, *emitted]
 
 
-def _design(cloud: Cloud, records: list[DecisionRecord], found: CollectResult) -> CloudDesign:
+def _design(
+    cloud: Cloud,
+    records: list[DecisionRecord],
+    found: CollectResult,
+    *,
+    previous: CloudDesign | None = None,
+    files: dict[str, Any] | None = None,
+) -> CloudDesign:
+    """Assemble the CloudDesign; if a partial re-run omitted an artefact file, keep the prior
+    artefacts rather than wiping them to empty lists."""
+    keep = previous is not None and files is not None
+    has_diagrams = bool(
+        files and any(p.startswith(DIAGRAMS) and p.endswith(".json") for p in files)
+    )
+    has_fmea = bool(files and FMEA in files)
     return CloudDesign(
         cloud=cloud,
         records=records,
-        views=found.views,
-        failure_modes=found.failure_modes,
-        not_applicable=found.not_applicable,
-        threats=found.threats,
-        data_classes=found.data_classes,
-        edge_cases=found.edge_cases,
-        resilience_tests=found.resilience_tests,
+        views=found.views if (not keep or has_diagrams) else previous.views,  # type: ignore[union-attr]
+        failure_modes=found.failure_modes if (not keep or has_fmea) else previous.failure_modes,  # type: ignore[union-attr]
+        not_applicable=found.not_applicable if (not keep or has_fmea) else previous.not_applicable,  # type: ignore[union-attr]
+        threats=found.threats if (not keep or THREATS in files) else previous.threats,  # type: ignore[operator, union-attr]
+        data_classes=(
+            found.data_classes if (not keep or DATA_CLASSES in files) else previous.data_classes  # type: ignore[operator, union-attr]
+        ),
+        edge_cases=found.edge_cases if (not keep or EDGE_CASES in files) else previous.edge_cases,  # type: ignore[operator, union-attr]
+        resilience_tests=(
+            found.resilience_tests
+            if (not keep or RESILIENCE_TESTS in files)  # type: ignore[operator]
+            else previous.resilience_tests  # type: ignore[union-attr]
+        ),
+        api_endpoints=(
+            found.api_endpoints
+            if (not keep or APIS in files)  # type: ignore[operator]
+            else previous.api_endpoints  # type: ignore[union-attr]
+        ),
+        event_contracts=(
+            found.event_contracts
+            if (not keep or EVENTS in files)  # type: ignore[operator]
+            else previous.event_contracts  # type: ignore[union-attr]
+        ),
+        state_transitions=(
+            found.state_transitions
+            if (not keep or STATE_MACHINE in files)  # type: ignore[operator]
+            else previous.state_transitions  # type: ignore[union-attr]
+        ),
+        data_stores=(
+            found.data_stores
+            if (not keep or DATA_MODELS in files)  # type: ignore[operator]
+            else previous.data_stores  # type: ignore[union-attr]
+        ),
+        iam_bindings=(
+            found.iam_bindings
+            if (not keep or IAM_MATRIX in files)  # type: ignore[operator]
+            else previous.iam_bindings  # type: ignore[union-attr]
+        ),
+        slo_targets=(
+            found.slo_targets
+            if (not keep or SLOS in files)  # type: ignore[operator]
+            else previous.slo_targets  # type: ignore[union-attr]
+        ),
+        verification_cases=(
+            found.verification_cases
+            if (not keep or TEST_PLAN in files)  # type: ignore[operator]
+            else previous.verification_cases  # type: ignore[union-attr]
+        ),
     )
 
 
@@ -280,8 +354,36 @@ async def cloud_design_node(state: DesignState, *, ctx: RunContext) -> Command[s
         ctx, cloud, areas, profile=profile, library=library, shared=shared
     )
     seed = {**agent_skill_files(ctx, cloud, areas), **(seed_files(previous) if previous else {})}
-    task = HumanMessage(_task_message(state, areas, previous is not None))
+    ident = run_identity()
+    resumed_files = (
+        await load_design_files_checkpoint(
+            store,
+            org_id=state["org_id"],
+            thread_id=ident.thread_id,
+            run_seq=state.get("run_seq", ident.run_seq),
+        )
+        if ctx.settings.cache.save_intermediate and previous is None
+        else {}
+    )
+    if resumed_files:
+        seed.update(resumed_files)
+    task_text = _task_message(state, areas, previous is not None)
+    if resumed_files:
+        recovered_decisions = sorted(
+            p.removeprefix("/decisions/").removesuffix(".json")
+            for p in resumed_files
+            if p.startswith("/decisions/")
+        )
+        if recovered_decisions:
+            task_text += (
+                "\n\n## Already checkpointed in this run (do NOT re-delegate these): "
+                + ", ".join(recovered_decisions)
+            )
+    task = HumanMessage(task_text)
     known = {r.id for r in state.get("requirements") or []}
+    require_diagrams = not (
+        ctx.settings.diagramming.enabled and isinstance(ctx.runner, LangChainAgentRunner)
+    )
 
     async def check(found: CollectResult) -> list[str]:
         return found.defects + await precheck(
@@ -297,19 +399,54 @@ async def cloud_design_node(state: DesignState, *, ctx: RunContext) -> Command[s
             project_id=state["project_id"],
         )
 
+    callbacks = tracing_callbacks(ctx.settings)
+    invoke_kwargs: dict[str, Any] = {"config": {"callbacks": callbacks}} if callbacks else {}
     out = await agent.ainvoke(
-        {"messages": [task], "files": {p: create_file_data(t) for p, t in seed.items()}}
+        {"messages": [task], "files": {p: create_file_data(t) for p, t in seed.items()}},
+        **invoke_kwargs,
     )
-    found = collect(out["files"])
+    found = collect(out["files"], cloud=cloud, require_diagrams=require_diagrams)
     defects = await check(found)
     if defects:
         reask = HumanMessage(REASK + "\n".join(f"- {d}" for d in defects))
-        out = await agent.ainvoke({"messages": [task, reask], "files": out["files"]})
-        found = collect(out["files"])
+        out = await agent.ainvoke(
+            {"messages": [task, reask], "files": out["files"]}, **invoke_kwargs
+        )
+        found = collect(out["files"], cloud=cloud, require_diagrams=require_diagrams)
         defects = await check(found)
 
-    design = _design(cloud, merge_records(previous, areas, found.records), found)
-    hard = _hard_violations(found.records, library, profile, exceptions)
+    merged_records = merge_records(previous, areas, found.records)
+    design = _design(
+        cloud,
+        merged_records,
+        found,
+        previous=previous if areas is not None else None,
+        files=out["files"],
+    )
+    if ctx.settings.diagramming.enabled and (
+        not design.views or (previous is not None and previous.drawio_xml is not None)
+    ):
+        diagram_result = await generate_design_diagrams(ctx, design, state=state)
+        bridged_fmea = bridge_connection_fmeas(design, diagram_result.views)
+        design = design.model_copy(
+            update={
+                "views": diagram_result.views,
+                "drawio_xml": diagram_result.drawio_xml,
+                "failure_modes": bridged_fmea,
+            }
+        )
+    await save_checkpoint(
+        "cloud_design",
+        payload_hash(
+            {"records": [r.id for r in design.records], "views": [v.id for v in design.views]}
+        ),
+        design,
+        ctx=ctx,
+        project_id=state["project_id"],
+        org_id=state["org_id"],
+        store=store,
+    )
+    hard = _hard_violations(merged_records, library, profile, exceptions)
     hard_defects = {_hard_defect(*h) for h in hard}
     update: dict[str, Any] = {
         "design": design,

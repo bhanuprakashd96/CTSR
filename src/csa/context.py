@@ -34,6 +34,7 @@ class RunContext:
     shared_decisions_for: Callable[..., Any] = shared_decisions_for
     programs: Any | None = None
     docs_map: Any | None = None
+    drawio_mcp_tools: tuple[Any, ...] = ()
 
 
 _UNWIRED = dict.fromkeys(

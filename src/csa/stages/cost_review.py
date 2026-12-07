@@ -195,8 +195,8 @@ def _cost_prompt(state: DesignState, tiers: tuple[str, ...]) -> str:
         "approved_regions": profile.approved_regions,
     }
     return (
-        f"## Pricing request\n{json.dumps(request, indent=2)}\n\n"
-        f"## Design records\n{json.dumps(_records_json(state['design']), indent=2)}"
+        f"## Pricing request\n{json.dumps(request, separators=(',', ':'))}\n\n"
+        f"## Design records\n{json.dumps(_records_json(state['design']), separators=(',', ':'))}"
     )
 
 
@@ -209,18 +209,18 @@ def _pillar_prompt(state: DesignState, cost: CostEstimate, budget: float | None)
         "budget_monthly_usd": budget,
         "within_budget": cost.within_budget,
     }
-    return (
-        f"## Design records\n{json.dumps(_records_json(state['design']), indent=2)}\n\n"
-        f"## Cost estimate\n{json.dumps(summary, indent=2)}"
-    )
+    records = json.dumps(_records_json(state["design"]), separators=(",", ":"))
+    estimate = json.dumps(summary, separators=(",", ":"))
+    return f"## Design records\n{records}\n\n## Cost estimate\n{estimate}"
 
 
 def _cheapest_prompt(cost: CostEstimate, budget: float, gap: float) -> str:
+    by_rec = json.dumps(cost.by_record, separators=(",", ":"))
     return (
         f"The expected monthly cost is ${expected_monthly_usd(cost):,.2f} against a budget of "
         f"${budget:,.2f}, a gap of ${gap:,.2f}.\n\n"
         "Give the cheapest viable variant of this design.\n\n"
-        f"## Cost by record (list price, USD per month)\n{json.dumps(cost.by_record, indent=2)}"
+        f"## Cost by record (list price, USD per month)\n{by_rec}"
     )
 
 

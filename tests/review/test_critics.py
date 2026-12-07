@@ -13,20 +13,31 @@ from csa.review.critics import (
     CRITICS,
     catalog_critic,
     catalog_notes,
+    consistency_critic,
     coverage_critic,
     diagram_critic,
     failure_mode_critic,
     grounding_critic,
+    implementation_critic,
     profile_critic,
     research_completeness_critic,
     right_sizing_critic,
     standards_critic,
     traceability_critic,
 )
+from csa.schemas.brief import Assumption, RequirementBrief
 from csa.schemas.decision import CoverageArea
-from csa.schemas.design import CostEstimate, ExceptionApproval
+from csa.schemas.design import AcceptedRisk, CostEstimate, ExceptionApproval
 from csa.schemas.diagram import DiagramEdge, DiagramNode, DiagramView
 from csa.schemas.failure import FailureCategory, FailureMode, NotApplicable
+from csa.schemas.implementation import (
+    ApiEndpoint,
+    DataStoreSpec,
+    EventContract,
+    IamBinding,
+    SloTarget,
+    VerificationCase,
+)
 from csa.schemas.manifest import Objection
 from csa.schemas.profile import OrgProfile
 from csa.standards.conformance import ControlAssessment
@@ -61,7 +72,7 @@ async def test_coverage_critic(make_ctx: MakeCtx, store: InMemoryStore) -> None:
     assert await run_critic(coverage_critic, ctx, store, design=design(*full_coverage())) == []
     got = await run_critic(coverage_critic, ctx, store, design=design(*full_coverage("cdn")))
     assert texts(got) == ["cdn: no decision record and no not_needed record"]
-    assert got[0].target == "cdn" and got[0].severity == "should"
+    assert got[0].target == "cdn" and got[0].severity == "must"
     bare = full_coverage("cdn") + [
         rec("cdn", "cdn", not_needed=True, alternatives=[], flips_when="")
     ]
@@ -509,4 +520,162 @@ def test_default_critic_panel_lists_every_process_critic() -> None:
         "coverage_critic", "grounding_critic", "catalog_critic", "research_completeness_critic",
         "profile_critic", "diagram_critic", "failure_mode_critic", "traceability_critic",
         "standards_critic", "right_sizing_critic", "program_consistency_critic",
+        "implementation_critic", "consistency_critic",
     ]  # fmt: skip
+
+
+async def test_implementation_critic_flags_missing_views_contracts_and_tests(
+    make_ctx: MakeCtx, store: InMemoryStore
+) -> None:
+    ctx = make_ctx()
+    d = design(
+        rec("r-api", "api_gateway"),
+        rec("r-q", "messaging_eventing"),
+        rec("r-db", "operational_db"),
+        rec("r-iam", "authentication"),
+        rec("r-slo", "availability_slo"),
+        views=good_views(),
+    )
+    missing = await run_critic(implementation_critic, ctx, store, design=d, requirements=[req()])
+    got = texts(missing)
+    assert all(o.severity == "must" for o in missing)
+    assert "diagram: missing required context view" in got
+    assert "diagram: missing required sequence view" in got
+    assert "diagram: missing required deployment view" in got
+    assert "diagram: missing required security view" in got
+    assert "contracts: missing API endpoint specifications (/contracts/apis.json)" in got
+    assert "contracts: missing event/queue contracts (/contracts/events.json)" in got
+    assert "contracts: missing data store specifications (/contracts/data_models.json)" in got
+    assert "contracts: missing IAM permission matrix (/contracts/iam_matrix.json)" in got
+    assert "operations: missing SLI/SLO and alert targets (/operations/slos.json)" in got
+    assert "quality: missing requirement verification test plan (/quality/test_plan.json)" in got
+
+    complete = d.model_copy(
+        update={
+            "views": [
+                *good_views(),
+                view("ctx", "context", [node("u", external=True)]),
+                view("seq", "sequence", [node("u", external=True), node("api", "r-api")]),
+                view("dep", "deployment", [node("api", "r-api")]),
+                view("sec", "security", [node("api", "r-api")]),
+            ],
+            "api_endpoints": [
+                ApiEndpoint(
+                    id="ep-1", method="POST", path="/jobs", auth="IAP",
+                    request_schema="{}", response_schema="{}",
+                )
+            ],
+            "event_contracts": [
+                EventContract(
+                    id="ev-1", channel="jobs", producer="api", consumer="worker",
+                    payload_schema="{}",
+                )
+            ],
+            "data_stores": [
+                DataStoreSpec(
+                    id="ds-1", store="Firestore", entity_or_prefix="jobs",
+                    keys_and_indexes="id", encryption="CMEK", retention_and_deletion="90d",
+                )
+            ],
+            "iam_bindings": [
+                IamBinding(principal="sa-api", resource="jobs", roles=["roles/pubsub.publisher"])
+            ],
+            "slo_targets": [
+                SloTarget(
+                    id="slo-1", service="api", sli="p95", slo="<5m", alert_threshold=">4m"
+                )
+            ],
+            "verification_cases": [
+                VerificationCase(
+                    id="vc-1", kind="load", target="api", scenario="500/day",
+                    expected_result="p95<5m", requirement_ids=["REQ-1"],
+                )
+            ],
+        }
+    )
+    got_complete = await run_critic(
+        implementation_critic, ctx, store, design=complete, requirements=[req()]
+    )
+    assert got_complete == []
+
+
+async def test_consistency_critic_detects_budget_ga_and_missing_facts_contradictions(
+    make_ctx: MakeCtx, store: InMemoryStore
+) -> None:
+    ctx = make_ctx()
+    unverified_ga = rec(
+        "m1",
+        "compute_model",
+        launch_stage="ga",
+        evidence=[evidence("UNVERIFIED", "launch_stage", claim="unverified GA")],
+    )
+    over_budget = CostEstimate(
+        list_price_monthly_usd={"expected": 5000.0},
+        by_record={},
+        evidence=[],
+        within_budget=False,
+    )
+    unpriced = CostEstimate(
+        list_price_monthly_usd={"expected": 100.0},
+        by_record={},
+        evidence=[],
+        within_budget=None,
+    )
+    brief_missing = RequirementBrief(
+        goal="g",
+        functional=[],
+        non_functional={},
+        assumptions=[Assumption(text="a", critical=False)],
+        missing_critical=["Hard ceiling?"],
+        named_clouds=[],
+        named_products=[],
+        usage_volumes={},
+    )
+    got = texts(
+        await run_critic(
+            consistency_critic,
+            ctx,
+            store,
+            design=design(unverified_ga),
+            cost=over_budget,
+            brief=brief_missing,
+        )
+    )
+    assert len(got) == 3
+    assert any("exceeds budget without an accepted overrun" in d for d in got)
+    assert any("launch_stage='ga' while launch_stage evidence is unverified" in d for d in got)
+    assert any("critical missing facts remain unresolved: Hard ceiling?" in d for d in got)
+
+    unpriced_got = texts(
+        await run_critic(consistency_critic, ctx, store, design=design(), cost=unpriced)
+    )
+    assert unpriced_got == [
+        "cost: budget compliance is UNVERIFIED because one or more services lack verified pricing"
+    ]
+    accepted = AcceptedRisk(
+        id="risk:budget", text="accepted", owner="cfo", source="budget", record_ids=[]
+    )
+    assert (
+        await run_critic(
+            consistency_critic,
+            ctx,
+            store,
+            design=design(),
+            cost=over_budget,
+            accepted_risks=[accepted],
+        )
+        == []
+    )
+
+
+async def test_catalog_critic_does_not_match_model_id_prefix_substring(
+    make_ctx: MakeCtx, store: InMemoryStore
+) -> None:
+    models = [catalog_model("gpt-4o", "DEPRECATED"), catalog_model("gpt-4o-mini", "ACTIVE")]
+    ctx = make_ctx(tools={"gcp": FakeCatalogTools(set(), models)})
+    ok = design(rec("m1", "models", chosen="gpt-4o-mini", model_surface="vertex_ai"))
+    assert await run_critic(catalog_critic, ctx, store, design=ok) == []
+    deprecated = design(rec("m1", "models", chosen="gpt-4o", model_surface="vertex_ai"))
+    assert texts(await run_critic(catalog_critic, ctx, store, design=deprecated)) == [
+        "m1: model gpt-4o is DEPRECATED"
+    ]

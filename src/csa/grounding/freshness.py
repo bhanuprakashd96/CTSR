@@ -9,6 +9,7 @@ from datetime import datetime
 
 from csa.cloud.profiles import profile_for
 from csa.config import Settings
+from csa.grounding.backend import model_matches
 from csa.grounding.fetch import FetchedPage
 from csa.grounding.tools import GroundingTools, judge_claim
 from csa.hooks.evidence import UNVERIFIED, Clock, utcnow
@@ -128,6 +129,6 @@ async def revalidate(
             flags += [
                 f"{record.id}: model {m.model_id} is {m.launch_stage or m.version_state}"
                 for m in catalog
-                if m.model_id.lower() in chosen and m.is_retired_or_deprecated
+                if model_matches(m.model_id, chosen) and m.is_retired_or_deprecated
             ]
     return design.model_copy(update={"records": records}), flags

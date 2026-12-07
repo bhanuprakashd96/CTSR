@@ -186,3 +186,43 @@ def test_purge_removes_a_document_or_the_expired_ones(
 def test_purge_needs_expired_or_a_document() -> None:
     with pytest.raises(SystemExit):
         cli.main(["purge"])
+
+
+def test_resume_helper_restarts_from_failed_stage() -> None:
+    from langgraph.graph import END, START, StateGraph
+    from typing_extensions import TypedDict
+
+    class S(TypedDict, total=False):
+        failed_stage: str | None
+        error: str | None
+        ran: list[str]
+
+    attempts_count = {"n": 0}
+
+    async def stage_a(state: S) -> dict[str, Any]:
+        attempts_count["n"] += 1
+        if attempts_count["n"] == 1:
+            return {"error": "stage_a: timeout", "failed_stage": "stage_a"}
+        return {"ran": [*state.get("ran", []), "stage_a"], "error": None, "failed_stage": None}
+
+    async def stage_b(state: S) -> dict[str, Any]:
+        return {"ran": [*state.get("ran", []), "stage_b"]}
+
+    builder = StateGraph(S)
+    builder.add_node("stage_a", stage_a)
+    builder.add_node("stage_b", stage_b)
+    builder.add_edge(START, "stage_a")
+    builder.add_conditional_edges(
+        "stage_a",
+        lambda st: END if st.get("error") else "stage_b",
+        {"stage_b": "stage_b", END: END},
+    )
+    builder.add_edge("stage_b", END)
+    graph = builder.compile(checkpointer=InMemorySaver())
+
+    first = asyncio.run(graph.ainvoke({}, {"configurable": {"thread_id": "t-res"}}))
+    assert first["failed_stage"] == "stage_a"
+
+    resumed = asyncio.run(cli.resume(graph, "t-res"))
+    assert resumed["ran"] == ["stage_a", "stage_b"]
+    assert resumed["failed_stage"] is None

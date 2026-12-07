@@ -227,3 +227,31 @@ async def test_framing_gets_only_cloud_agnostic_packs_until_the_cloud_is_set(
     await graph.ainvoke(human("Build it", **state), cfg())
 
     assert seen == [expected]
+
+
+async def test_requirement_specs_populate_priority_acceptance_and_verification(
+    make_ctx: MakeCtx, store: InMemoryStore
+) -> None:
+    from csa.schemas.brief import RequirementSpec
+
+    specs = [
+        RequirementSpec(
+            text="Generate a video from a prompt",
+            kind="functional",
+            priority="must",
+            acceptance_criteria="Returns 15s 1080p MP4 with brand report",
+            verification_method="e2e",
+        )
+    ]
+    runner = FakeAgentRunner(
+        {"framing": [framed(brief_over={"requirement_specs": specs})]}
+    )
+    graph = build_graph(make_ctx(runner), store)
+    done = await graph.ainvoke(human("Build it"), cfg("specs"))
+    by_text = {r.text: r for r in done["requirements"]}
+    fn_req = by_text["Generate a video from a prompt"]
+    assert fn_req.priority == "must"
+    assert fn_req.acceptance_criteria == "Returns 15s 1080p MP4 with brand report"
+    assert fn_req.verification_method == "e2e"
+    nfr_req = by_text["latency: p95 under 60s"]
+    assert nfr_req.verification_method == "load"

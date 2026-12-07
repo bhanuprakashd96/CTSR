@@ -21,6 +21,7 @@ from csa.cloud.profiles import (
 from csa.context import RunContext
 from csa.graph.state import DesignState, design_cloud, effective_profile
 from csa.grounding.checks import evidence_defects
+from csa.runtime.stage_cache import cached_run, payload_hash
 from csa.schemas.decision import DecisionRecord
 from csa.schemas.profile import OrgProfile
 from csa.skills.registry import load_skill_tool, skills_prompt_section
@@ -114,7 +115,18 @@ async def run_grounded(
             )
         return found
 
-    out = await ctx.runner.run(role, system=system, user=user, schema=schema, tools=tools)
+    out = await cached_run(
+        ctx,
+        role,
+        unit_key=f"grounded:{role}:{schema.__name__}:{payload_hash(user)[:12]}",
+        project_id=state["project_id"],
+        org_id=state["org_id"],
+        system=system,
+        user=user,
+        schema=schema,
+        extra_fingerprint=[t.name for t in tools],
+        run_fn=lambda: ctx.runner.run(role, system=system, user=user, schema=schema, tools=tools),
+    )
     found = await defects(out)
     if found:
         revision = REVISION.format(
@@ -122,7 +134,20 @@ async def run_grounded(
             defects="\n".join(f"- {d}" for d in found),
             previous=out.model_dump_json(),
         )
-        out = await ctx.runner.run(role, system=system, user=revision, schema=schema, tools=tools)
+        out = await cached_run(
+            ctx,
+            role,
+            unit_key=f"grounded_rev:{role}:{schema.__name__}:{payload_hash(revision)[:12]}",
+            project_id=state["project_id"],
+            org_id=state["org_id"],
+            system=system,
+            user=revision,
+            schema=schema,
+            extra_fingerprint=[t.name for t in tools],
+            run_fn=lambda: ctx.runner.run(
+                role, system=system, user=revision, schema=schema, tools=tools
+            ),
+        )
         found = await defects(out)
     return out, found
 

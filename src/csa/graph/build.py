@@ -3,7 +3,10 @@ run-ending error (budget, models, malformed output) ends the run in the composer
 
 from __future__ import annotations
 
+import asyncio
 import json
+import os
+import sys
 from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
 from functools import partial
@@ -37,6 +40,7 @@ from csa.prompts import PromptRegistry
 from csa.review.board import review_board_node
 from csa.review.critics import CRITICS
 from csa.review.external import external_rebut_node, external_review_node
+from csa.runtime.attempts import bind_stream_writer, reset_stream_writer
 from csa.runtime.budget import BudgetExceeded
 from csa.runtime.runner import AllModelsFailed, MalformedModelOutput
 from csa.schemas.profile import OrgProfile
@@ -105,7 +109,9 @@ ROUTES: dict[str, Callable[[DesignState], str]] = {
     "ideation": _to("review_gate_ideation"),
     "review_gate_ideation": lambda s: next_stage("ideation", s),
     "feasibility": _to("review_gate_feasibility"),
-    "review_gate_feasibility": _to("cloud_design"),
+    "review_gate_feasibility": lambda s: (
+        "budget_gate" if s.get("budget_conflict") else "cloud_design"
+    ),
     "cost_review": lambda s: (
         "budget_gate" if s.get("budget_conflict") else "review_gate_cost_review"
     ),
@@ -148,7 +154,7 @@ DESTINATIONS: dict[str, tuple[str, ...]] = {
     "ideation": ("review_gate_ideation",),
     "review_gate_ideation": ("feasibility",),
     "feasibility": ("review_gate_feasibility",),
-    "review_gate_feasibility": ("cloud_design",),
+    "review_gate_feasibility": ("cloud_design", "budget_gate"),
     "cloud_design": ("cost_review", "compliance_gate"),
     "cost_review": ("budget_gate", "review_gate_cost_review"),
     "review_gate_cost_review": ("review_board",),
@@ -210,6 +216,7 @@ def guarded(name: str, node: Bound, settings: Settings) -> Bound:
 
     async def run(state: DesignState) -> Any:
         _event(name, "started")
+        writer_token = bind_stream_writer(get_stream_writer())
         try:
             with run_identity_bound(state):
                 out = await node(state)
@@ -221,7 +228,9 @@ def guarded(name: str, node: Bound, settings: Settings) -> Bound:
             _event(name, "error", detail)
             if name == COMPOSER:
                 return incomplete_package(state, detail, settings)
-            return Command(goto=COMPOSER, update={"error": detail})
+            return Command(goto=COMPOSER, update={"error": detail, "failed_stage": name})
+        finally:
+            reset_stream_writer(writer_token)
         _event(name, "done")
         if route is not None and isinstance(out, dict):
             return Command(update=out, goto=route({**state, **out}))
@@ -255,14 +264,24 @@ def build_graph(
 
 async def production_context(settings: Settings) -> RunContext:
     """RunContext with the real runner, hooks, grounding tools, skills, prompts and standards."""
-    source_maps = load_source_maps(settings.paths.sources_dir)
-    vendors = load_vendors(settings.paths.vendors)
+    source_maps, vendors, skills, prompts = await asyncio.gather(
+        asyncio.to_thread(load_source_maps, settings.paths.sources_dir),
+        asyncio.to_thread(load_vendors, settings.paths.vendors),
+        asyncio.to_thread(SkillRegistry, settings),
+        asyncio.to_thread(PromptRegistry),
+    )
     hosts = all_vendor_hosts(vendors)
     tools = await GroundingTools.create_all(settings, source_maps=source_maps, vendors=vendors)
 
     def middleware(role: str, ctx: RunContext) -> list[AgentMiddleware]:
+        from csa.hooks.compaction import ContextCompactionMiddleware
+
+        compaction = ContextCompactionMiddleware(
+            keep_recent_tools=settings.cache.compact_keep_recent_tools,
+            compact_after_chars=settings.cache.compact_message_chars,
+        )
         extra = refine_middleware(settings) if role == REFINE_ROLE else []
-        return [*middleware_for(role, ctx, vendor_hosts=hosts), *extra]
+        return [*middleware_for(role, ctx, vendor_hosts=hosts), compaction, *extra]
 
     async def library_for(store: BaseStore, profile: OrgProfile, org_id: str) -> Any:
         return await load_library(settings, profile, store, org_id)
@@ -274,15 +293,38 @@ async def production_context(settings: Settings) -> RunContext:
         docs_map=next((t.docs_map for t in tools.values() if t.docs_map is not None), None),
         design_agent_factory=default_design_agent_factory,
         library_for=library_for,
-        skills=SkillRegistry(settings),
-        prompts=PromptRegistry(),
+        skills=skills,
+        prompts=prompts,
         source_maps=source_maps,
         critics=list(CRITICS),
         programs=ProgramService(settings.org_id),
     )
 
 
+_GRAPH_LOCK = asyncio.Lock()
+_GRAPH_CACHE: tuple[tuple[str, int, str], CompiledStateGraph[Any, Any, Any, Any]] | None = None
+
+
+def _ensure_exe_dir_on_path() -> None:
+    """Ensure the virtualenv bin directory (e.g. `dot` for Graphviz) is discoverable on PATH."""
+    exe_dir = str(Path(sys.executable).parent)
+    parts = os.environ.get("PATH", "").split(os.pathsep)
+    if exe_dir not in parts:
+        os.environ["PATH"] = f"{exe_dir}{os.pathsep}{os.environ['PATH']}" if parts[0] else exe_dir
+
+
 async def make_graph() -> CompiledStateGraph[Any, Any, Any, Any]:
-    """Graph factory for `langgraph.json` (the platform supplies checkpointer and store)."""
-    settings = load_settings()
-    return build_graph(await production_context(settings), checkpointer=None, store=None)
+    """Graph factory for `langgraph.json` (the platform supplies checkpointer and store).
+    Caches the compiled graph + MCP grounding tools across requests for the same config."""
+    global _GRAPH_CACHE
+    _ensure_exe_dir_on_path()
+    settings = await asyncio.to_thread(load_settings)
+    key = (settings.model_dump_json(), id(GroundingTools), str(Path.cwd()))
+    if _GRAPH_CACHE is not None and _GRAPH_CACHE[0] == key:
+        return _GRAPH_CACHE[1]
+    async with _GRAPH_LOCK:
+        if _GRAPH_CACHE is not None and _GRAPH_CACHE[0] == key:
+            return _GRAPH_CACHE[1]
+        compiled = build_graph(await production_context(settings), checkpointer=None, store=None)
+        _GRAPH_CACHE = (key, compiled)
+        return compiled

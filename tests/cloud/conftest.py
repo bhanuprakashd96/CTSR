@@ -15,6 +15,7 @@ from csa.context import RunContext, build_context
 from csa.grounding.gcp_backend import GcpBackend
 from csa.grounding.source_map import SourceMap
 from csa.grounding.tools import GroundingTools
+from csa.memory.store import NS
 from csa.prompts import PromptRegistry
 from csa.schemas.decision import DecisionRecord
 from csa.skills.registry import SkillRegistry
@@ -154,7 +155,7 @@ def design_files(records: list[dict[str, Any]], tag: str = "run") -> dict[str, s
 async def ledger(store: BaseStore, *urls: str) -> None:
     for url in urls:
         key = hashlib.sha256(url.encode()).hexdigest()
-        await store.aput(("evidence", ORG, PROJECT), key, {"url": url})
+        await store.aput(NS.evidence(ORG, PROJECT), key, {"url": url})
 
 
 @pytest.fixture

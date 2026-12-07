@@ -20,6 +20,8 @@ STRUCTURAL_SEGMENTS = frozenset(
     {"latest", "docs", "dg", "ug", "userguide", "developerguide", "devguide", "en-us"}
 )
 DEVSITE_FULL_NAV_LINKS = 20
+MAX_DEVSITE_TABS = 5
+_SKIPPED_DEVSITE_TABS = frozenset({"apis", "samples", "resources", "reference", "blog", "support"})
 _WORD_RE = re.compile(r"[A-Za-z0-9]+")
 _AWS_PREFIX_RE = re.compile(r"^AWS(?=[A-Z0-9])")
 _CAMEL_RE = re.compile(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
@@ -39,6 +41,10 @@ class SiteAdapter(Protocol):
     def toc_url(self, guide: Guide) -> str | None: ...
 
     def toc_followup(self, guide: Guide, body: bytes, final_url: str) -> str | None: ...
+
+    def toc_siblings(
+        self, guide: Guide, body: bytes, final_url: str, scope: Scope
+    ) -> list[str]: ...
 
     def parse_toc(self, guide: Guide, body: bytes, base_url: str, scope: Scope) -> list[Node]: ...
 
@@ -209,6 +215,9 @@ class AwsAdapter:
     def toc_followup(self, guide: Guide, body: bytes, final_url: str) -> str | None:
         return None
 
+    def toc_siblings(self, guide: Guide, body: bytes, final_url: str, scope: Scope) -> list[str]:
+        return []
+
     def parse_toc(self, guide: Guide, body: bytes, base_url: str, scope: Scope) -> list[Node]:
         def resolve(href: str) -> str | None:
             url = urldefrag(urljoin(base_url, href))[0]
@@ -254,6 +263,9 @@ class LearnAdapter:
 
     def toc_followup(self, guide: Guide, body: bytes, final_url: str) -> str | None:
         return None
+
+    def toc_siblings(self, guide: Guide, body: bytes, final_url: str, scope: Scope) -> list[str]:
+        return []
 
     def parse_toc(self, guide: Guide, body: bytes, base_url: str, scope: Scope) -> list[Node]:
         def resolve(href: str) -> str | None:
@@ -416,6 +428,31 @@ class DevsiteAdapter:
                 return link
         return None
 
+    def toc_siblings(self, guide: Guide, body: bytes, final_url: str, scope: Scope) -> list[str]:
+        page = _parse_devsite(body)
+        root_key = canonical_key(guide.root)
+        seen = {canonical_key(final_url), root_key}
+        out: list[str] = []
+        for lower, hrefs in page.bars:
+            if not lower:
+                continue
+            for href in hrefs:
+                url = urldefrag(urljoin(final_url, href))[0]
+                key = canonical_key(url)
+                tail = key.rsplit("/", 1)[-1].lower()
+                if (
+                    key in seen
+                    or tail in _SKIPPED_DEVSITE_TABS
+                    or not key.startswith(root_key + "/")
+                    or not in_scope(url, scope)
+                ):
+                    continue
+                seen.add(key)
+                out.append(url)
+                if len(out) >= MAX_DEVSITE_TABS:
+                    return out
+        return out
+
     def parse_toc(self, guide: Guide, body: bytes, base_url: str, scope: Scope) -> list[Node]:
         page = _parse_devsite(body)
         prefix = _product_prefix(guide.root)
@@ -572,6 +609,9 @@ class GenericAdapter:
 
     def toc_followup(self, guide: Guide, body: bytes, final_url: str) -> str | None:
         return None
+
+    def toc_siblings(self, guide: Guide, body: bytes, final_url: str, scope: Scope) -> list[str]:
+        return []
 
     def parse_toc(self, guide: Guide, body: bytes, base_url: str, scope: Scope) -> list[Node]:
         return []

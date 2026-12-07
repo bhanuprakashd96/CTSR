@@ -16,10 +16,14 @@ from csa.context import RunContext
 from csa.graph.routing import cloud_note, select_cloud
 from csa.graph.state import DesignState, design_cloud, effective_profile
 from csa.memory.store import NS
-from csa.requirements.model import RequirementKind
-from csa.requirements.registry import RequirementRegistry
+from csa.requirements.model import (
+    RequirementKind,
+    RequirementPriority,
+    VerificationMethod,
+)
+from csa.requirements.registry import RequirementRegistry, normalise_text
 from csa.schemas.base import Frozen
-from csa.schemas.brief import Assumption, RequirementBrief, ScopeAssessment
+from csa.schemas.brief import Assumption, RequirementBrief, RequirementSpec, ScopeAssessment
 from csa.schemas.cloud import Cloud
 from csa.schemas.profile import OrgProfile
 from csa.skills.registry import load_skill_tool, skills_prompt_section
@@ -143,25 +147,61 @@ async def framing_node(state: DesignState, *, ctx: RunContext) -> Command[Any]:
     return Command(update=update, goto=_next_node(out.scope, block, asking))
 
 
+_NFR_METHODS: dict[str, VerificationMethod] = {
+    "scale": "load",
+    "latency": "load",
+    "availability": "dr",
+    "rto": "dr",
+    "rpo": "dr",
+    "compliance": "security",
+    "security": "security",
+    "budget": "inspection",
+    "residency": "inspection",
+    "team_skills": "inspection",
+}
+
+
+def _spec_for(
+    text: str, kind: RequirementKind, nfr_key: str | None, by_text: dict[str, RequirementSpec]
+) -> tuple[RequirementPriority, str, VerificationMethod]:
+    if hit := by_text.get(normalise_text(text)):
+        return hit.priority, hit.acceptance_criteria, hit.verification_method
+    if nfr_key:
+        if hit := by_text.get(normalise_text(nfr_key)):
+            return hit.priority, hit.acceptance_criteria, hit.verification_method
+        method = _NFR_METHODS.get(nfr_key.strip().lower(), "integration")
+        return "must", text, method
+    return "must", text, "integration"
+
+
 async def register_requirements_node(state: DesignState, *, ctx: RunContext) -> dict[str, Any]:
     brief = state["brief"]
     thread_id = get_config()["configurable"]["thread_id"]
-    items: list[tuple[str, RequirementKind]] = [
-        *((text, "functional") for text in brief.functional),
-        *((f"{name}: {target}", "non_functional") for name, target in brief.non_functional.items()),
+    by_text = {normalise_text(s.text): s for s in brief.requirement_specs}
+    items: list[tuple[str, RequirementKind, str | None]] = [
+        *((text, "functional", None) for text in brief.functional),
+        *(
+            (f"{name}: {target}", "non_functional", name)
+            for name, target in brief.non_functional.items()
+        ),
     ]
     registry = RequirementRegistry(state["org_id"])
     store = get_store()
-    registered = [
-        await registry.register(
-            store,
-            text,
-            kind,
-            state["project_id"],
-            REQUIREMENT_SOURCE,
-            idem_key=f"{thread_id}:{state['run_seq']}:{index}",
-            program_id=state.get("program_id"),
+    registered = []
+    for index, (text, kind, nfr_key) in enumerate(items):
+        priority, criteria, method = _spec_for(text, kind, nfr_key, by_text)
+        registered.append(
+            await registry.register(
+                store,
+                text,
+                kind,
+                state["project_id"],
+                REQUIREMENT_SOURCE,
+                idem_key=f"{thread_id}:{state['run_seq']}:{index}",
+                program_id=state.get("program_id"),
+                priority=priority,
+                acceptance_criteria=criteria,
+                verification_method=method,
+            )
         )
-        for index, (text, kind) in enumerate(items)
-    ]
     return {"requirements": registered}

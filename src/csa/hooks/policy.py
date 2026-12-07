@@ -8,7 +8,7 @@ from urllib.parse import urlsplit
 
 from langchain.agents.middleware import AgentMiddleware
 from langchain.agents.middleware.types import ModelRequest, ModelResponse, ToolCallRequest
-from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+from langchain_core.messages import AIMessage, SystemMessage, ToolMessage
 from langgraph.config import get_store
 from langgraph.types import Command
 
@@ -72,6 +72,12 @@ class ToolPolicyMiddleware(AgentMiddleware):
         name = request.tool_call["name"]
         if name not in self._allowed:
             return _denied(request, f"Tool {name!r} is not permitted for role {self._role!r}.")
+        if name == "task" and request.tool_call["args"].get("subagent_type") == "general-purpose":
+            return _denied(
+                request,
+                "Subagent 'general-purpose' is disabled; invoke the exact named coverage-group "
+                "specialist from 'Specialists to run' instead.",
+            )
         if name == OFFICIAL_FETCH_TOOL:
             url = str(request.tool_call["args"].get("url", ""))
             if not host_allowed(url, self._hosts):
@@ -85,34 +91,40 @@ class ToolPolicyMiddleware(AgentMiddleware):
 
 class ToolTurnLimitMiddleware(AgentMiddleware):
     """Bounds an agent's tool loop. After `max_turns` turns that used a research tool the model
-    is shown only the workspace tools it needs to write its answer; after 2 x `max_turns` tool
-    turns of any kind it is shown no tools. Calls to a hidden tool are dropped from the reply,
-    so the loop ends by 2 x `max_turns` even when the model ignores what it was shown. The
-    forced output tool is never hidden."""
+    is shown only the workspace tools it needs to write its answer; after `max_total_turns`
+    (defaults to 2 x `max_turns`) tool turns of any kind it is shown no tools. Calls to a
+    hidden tool are dropped from the reply, so the loop ends by `max_total_turns` even when
+    the model ignores what it was shown. The forced output tool is never hidden."""
 
-    def __init__(self, max_turns: int) -> None:
+    def __init__(self, max_turns: int, max_total_turns: int | None = None) -> None:
         super().__init__()
         self._max_turns = max_turns
+        self._max_total = 2 * max_turns if max_total_turns is None else max_total_turns
 
     async def awrap_model_call(
         self,
         request: ModelRequest[Any],
         handler: Callable[[ModelRequest[Any]], Awaitable[ModelResponse[Any]]],
     ) -> ModelResponse[Any]:
+        if not request.tools:
+            return await handler(request)
         turns = [
             m.tool_calls for m in request.messages if isinstance(m, AIMessage) and m.tool_calls
         ]
         research = sum(1 for calls in turns if any(c["name"] not in WORKSPACE_TOOLS for c in calls))
-        if research < self._max_turns and len(turns) < 2 * self._max_turns:
+        if research < self._max_turns and len(turns) < self._max_total:
             return await handler(request)
         keep = (
             []
-            if len(turns) >= 2 * self._max_turns
+            if len(turns) >= self._max_total
             else [t for t in request.tools if _tool_name(t) in WORKSPACE_TOOLS]
         )
         hidden = {_tool_name(t) for t in request.tools} - {_tool_name(t) for t in keep}
-        notice = HumanMessage(WRAP_UP_NOTICE)
-        response = await handler(request.override(tools=keep, messages=[*request.messages, notice]))
+        sys_text = request.system_message.text if request.system_message else ""
+        notice = f"{sys_text}\n\n{WRAP_UP_NOTICE}" if sys_text else WRAP_UP_NOTICE
+        response = await handler(
+            request.override(tools=keep, system_message=SystemMessage(content=notice))
+        )
         result = [_without_calls(m, hidden) for m in response.result]
         return ModelResponse(result=result, structured_response=response.structured_response)
 

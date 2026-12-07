@@ -13,6 +13,7 @@ class DiagramNode(Frozen):
     record_ids: list[str]
     expands_to: str | None = None
     external: bool = False
+    group: str | None = None
 
 
 class DiagramEdge(Frozen):
@@ -27,5 +28,7 @@ class DiagramView(Frozen):
     title: str
     kind: Literal["context", "overview", "flow", "deployment", "security", "sequence", "program"]
     c4_level: Literal["L1", "L2", "L3"] | None = None
+    purpose: str = ""
+    direction: Literal["LR", "TB"] = "LR"
     nodes: list[DiagramNode]
     edges: list[DiagramEdge]

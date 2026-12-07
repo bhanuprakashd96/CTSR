@@ -38,6 +38,8 @@ class TraceIndex:
         self._threat_records = {t.id: set(t.record_ids) for t in design.threats}
         self._edge_case_records = {e.id: set(e.record_ids) for e in design.edge_cases}
         self._test_fms = {t.id: set(t.failure_mode_ids) for t in design.resilience_tests}
+        self._verification_reqs = {v.id: set(v.requirement_ids) for v in design.verification_cases}
+        self._verification_records = {v.id: set(v.record_ids) for v in design.verification_cases}
 
     @classmethod
     def build(cls, design: CloudDesign, requirements: Iterable[Requirement]) -> TraceIndex:
@@ -71,6 +73,8 @@ class TraceIndex:
                 known, found = True, found | self._reqs_of_records(by_record[element_id])
         if element_id in self._test_fms:
             known, found = True, found | self._reqs_of_failure_modes(self._test_fms[element_id])
+        if element_id in self._verification_reqs:
+            known, found = True, found | self._verification_reqs[element_id]
         if not known:
             raise KeyError(element_id)
         return sorted(found)
@@ -84,6 +88,7 @@ class TraceIndex:
         found = set(self._node_records.get(element_id, set()))
         found |= self._threat_records.get(element_id, set())
         found |= self._edge_case_records.get(element_id, set())
+        found |= self._verification_records.get(element_id, set())
         target = self._fm_targets.get(element_id)
         if target is not None:
             found |= {target} | self._node_records.get(target, set())
@@ -103,9 +108,15 @@ class TraceIndex:
         views = [v.id for v in self._design.views if any(n.id in node_set for n in v.nodes)]
         failure_modes = [f.id for f in self._design.failure_modes if req_id in self._fm_reqs[f.id]]
         fm_set = set(failure_modes)
-        tests = [e.id for e in self._design.edge_cases if set(e.record_ids) & record_set] + [
-            t.id for t in self._design.resilience_tests if set(t.failure_mode_ids) & fm_set
-        ]
+        tests = (
+            [e.id for e in self._design.edge_cases if set(e.record_ids) & record_set]
+            + [t.id for t in self._design.resilience_tests if set(t.failure_mode_ids) & fm_set]
+            + [
+                v.id
+                for v in self._design.verification_cases
+                if req_id in self._verification_reqs[v.id]
+            ]
+        )
         return {
             "records": records,
             "nodes": nodes,

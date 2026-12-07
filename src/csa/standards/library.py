@@ -137,7 +137,7 @@ async def record_standards_changes(
     existing = await store.aget(ns, pack_id)
     changes = list(existing.value["changes"]) if existing else []
     changes.append({"at": (at or datetime.now(UTC)).isoformat(), "control_ids": list(control_ids)})
-    await store.aput(ns, pack_id, {"changes": changes})
+    await store.aput(ns, pack_id, {"changes": changes}, index=False)
 
 
 def _standards_hosts(library: Sequence[StandardsPack]) -> frozenset[str]:

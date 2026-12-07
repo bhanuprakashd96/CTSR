@@ -4,10 +4,19 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
+from csa.requirements.model import RequirementKind, RequirementPriority, VerificationMethod
 from csa.schemas.base import Frozen
 from csa.schemas.cloud import Cloud
 
 ComplexityClass = Literal["simple", "moderate", "complex", "extreme"]
+
+
+class RequirementSpec(Frozen):
+    text: str
+    kind: RequirementKind = "functional"
+    priority: RequirementPriority = "must"
+    acceptance_criteria: str = ""
+    verification_method: VerificationMethod = "integration"
 
 
 class Assumption(Frozen):
@@ -24,6 +33,7 @@ class RequirementBrief(Frozen):
     named_clouds: list[Cloud]
     named_products: list[str]
     usage_volumes: dict[str, str]
+    requirement_specs: list[RequirementSpec] = []
 
 
 class Approach(Frozen):

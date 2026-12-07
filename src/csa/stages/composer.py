@@ -4,6 +4,8 @@ version and design summary, and posts the chat summary. Makes no model calls."""
 from __future__ import annotations
 
 import inspect
+import json
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
@@ -81,6 +83,12 @@ async def build_manifest(ctx: RunContext, state: DesignState) -> RunManifest:
         for role in settings.roles
         for p in role_skill_paths(ctx, role, cloud)
     }
+    maps = ctx.source_maps
+    source_map_versions = (
+        {c: m.version() for c, m in maps.items()}
+        if isinstance(maps, Mapping)
+        else ({cloud: maps.version()} if maps is not None else {})
+    )
     return RunManifest(
         models={
             "reasoning": settings.models.reasoning,
@@ -91,7 +99,7 @@ async def build_manifest(ctx: RunContext, state: DesignState) -> RunManifest:
         prompts=ctx.prompts.versions(),
         skills=skills,
         standards=await _library_versions(ctx, state),
-        source_maps={cloud: m.version() for cloud, m in ctx.source_maps.items()},
+        source_maps=source_map_versions,
         config_hash=config_hash(settings),
         packages=_package_versions(),
     )
@@ -183,6 +191,7 @@ def _chat_summary(
     spend: dict[str, Any],
     next_project: str | None,
     impact: list[str],
+    thread_id: str | None = None,
 ) -> str:
     lines = [
         f"Design v{saved.version} is {saved.status}. Package: {saved.package_path}",
@@ -190,6 +199,8 @@ def _chat_summary(
     ]
     if error := state.get("error"):
         lines.append(f"The run ended early, so this package is partial: {error}")
+        if thread_id:
+            lines.append(f"Resume from the failed stage with: csa resume --thread {thread_id}")
     if cost := state.get("cost"):
         lines.append(f"Expected monthly cost: ${expected_monthly_usd(cost):,.2f}.")
     lines.append(f"This run used {spend['calls']} model calls costing ${spend['usd']:,.4f}.")
@@ -218,6 +229,7 @@ async def composer_node(state: DesignState, *, ctx: RunContext) -> dict[str, Any
         package_path=str(out),
         status=status,
         manifest=await build_manifest(ctx, state),
+        conformance=list(state.get("assessments") or []),
     )
     program, flags = await _update_program(ctx, state, number, status, changed)
     packaged: DesignState = {
@@ -227,22 +239,43 @@ async def composer_node(state: DesignState, *, ctx: RunContext) -> dict[str, Any
         "manifest": draft.manifest,
     }
     if program is not None:
-        base = state.get("design") or CloudDesign(cloud=design_cloud(state), records=[])
+        base = state.get("design") or CloudDesign(
+            cloud=design_cloud(state), records=all_records(state)
+        )
         views = [*base.views, program_view(program, project)]
         packaged = {**packaged, "design": base.model_copy(update={"views": views})}
     write_package(packaged, out)
     if program is not None:
         (out / PROGRAM_FILE).write_text(program_markdown(program, project, flags), "utf-8")
     notes: list[str] = []
-    try:
-        export_package(out, ctx.settings)
-    except (OSError, RuntimeError) as e:
-        notes.append(f"composer: document export failed: {e}")
+    if status == "incomplete":
+        (out / "status.json").write_text(
+            json.dumps(
+                {
+                    "status": "incomplete",
+                    "error": state.get("error"),
+                    "failed_stage": state.get("failed_stage"),
+                    "project_id": project,
+                    "thread_id": thread,
+                    "resume_command": f"csa resume --thread {thread}",
+                },
+                indent=2,
+            ),
+            encoding="utf-8",
+        )
+        notes.append("composer: skipped DOCX/HTML export because the run is incomplete")
+    else:
+        try:
+            export_package(out, ctx.settings)
+        except (OSError, RuntimeError) as e:
+            notes.append(f"composer: document export failed: {e}")
     saved = await save_version(store, org, project, draft, run_key)
     await _store_summary(state, saved)
     spend = await ctx.budget.summary(store, org, thread, state["run_seq"])
     impact = _impact_lines(program, flags) if program else []
-    text = _chat_summary(state, saved, spend, _next_project(program, project), impact)
+    text = _chat_summary(
+        state, saved, spend, _next_project(program, project), impact, thread_id=thread
+    )
     update: dict[str, Any] = {
         "version": saved,
         "package_path": saved.package_path,

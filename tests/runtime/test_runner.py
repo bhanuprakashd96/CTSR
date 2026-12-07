@@ -200,3 +200,120 @@ async def test_fake_design_agent_returns_its_files() -> None:
     agent = FakeDesignAgent({"/a.md": "x"})
     got = await agent.ainvoke({"messages": []})
     assert got["files"] == {"/a.md": "x"} and len(agent.inputs) == 1
+
+
+async def test_plain_json_content_is_salvaged_without_retry(
+    s: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    model = ScriptedChatModel(script=[AIMessage('```json\n{"answer": "done"}\n```')])
+    out = await runner_with(s, monkeypatch, model).run("lead", system="s", user="q", schema=Out)
+    assert out == Out(answer="done") and model.requests == 1
+
+
+async def test_missing_structured_call_retries_without_research_tools(
+    s: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    model = ScriptedChatModel(script=[AIMessage("I should check docs."), GOOD])
+    out = await runner_with(s, monkeypatch, model).run(
+        "lead", system="s", user="q", schema=Out, tools=[lookup]
+    )
+    assert out == Out(answer="done") and model.requests == 2
+
+
+async def test_max_schema_revisions_zero_skips_revision_call(
+    default_yaml: Any, full_env: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from csa.config import load_settings
+
+    settings = load_settings(
+        default_yaml, {**full_env, "CSA__RESILIENCE__MAX_SCHEMA_REVISIONS": "0"}
+    )
+    model = ScriptedChatModel(script=[BAD, GOOD])
+    with pytest.raises(MalformedModelOutput):
+        await runner_with(settings, monkeypatch, model).run(
+            "lead", system="s", user="q", schema=Out
+        )
+    assert model.requests == 1
+
+
+async def test_schema_revision_uses_fallback_and_strips_input_value(
+    default_yaml: Any, full_env: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from csa.config import load_settings
+    from csa.runtime.runner import _clean_schema_error
+
+    cleaned = _clean_schema_error(
+        ValueError("missing scope [type=missing, input_value={'brief': {}}, input_type=dict]")
+    )
+    assert "input_value=" not in cleaned and "input_type=dict" in cleaned
+
+    settings = load_settings(
+        default_yaml,
+        {**full_env, "CSA__MODELS__FALLBACKS__REASONING": "[fallback-schema-m]"},
+    )
+    primary = ScriptedChatModel(script=[BAD])
+    fallback = ScriptedChatModel(script=[GOOD])
+    seen: list[str] = []
+
+    def fake_init(model_id: str, **_: Any) -> ScriptedChatModel:
+        seen.append(model_id)
+        return fallback if model_id == "fallback-schema-m" else primary
+
+    monkeypatch.setattr(attempts, "init_chat_model", fake_init)
+    out = await LangChainAgentRunner(settings, lambda _r: []).run(
+        "lead", system="s", user="q", schema=Out
+    )
+    assert out == Out(answer="done")
+    assert seen == ["google_genai:reasoning-x", "fallback-schema-m"]
+
+    two = load_settings(
+        default_yaml,
+        {**full_env, "CSA__MODELS__FALLBACKS__REASONING": "[fb-1, fb-2]"},
+    )
+    calls: list[str] = []
+    p2 = ScriptedChatModel(script=[BAD])
+    f1 = ScriptedChatModel(script=[TimeoutError("slow")])
+    f2 = ScriptedChatModel(script=[GOOD])
+
+    def fake_two(model_id: str, **_: Any) -> ScriptedChatModel:
+        calls.append(model_id)
+        return {"fb-1": f1, "fb-2": f2}.get(model_id, p2)
+
+    monkeypatch.setattr(attempts, "init_chat_model", fake_two)
+    out2 = await LangChainAgentRunner(two, lambda _r: []).run(
+        "lead", system="s", user="q", schema=Out
+    )
+    assert out2 == Out(answer="done")
+    assert calls == ["google_genai:reasoning-x", "fb-1", "fb-2"]
+    assert f1.requests == 1 and f2.requests == 1
+
+
+async def test_multiple_structured_calls_are_merged_without_retry(
+    s: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class MultiOut(BaseModel):
+        items: list[str] = []
+        notes: list[str] = []
+
+    msg = AIMessage(
+        content="",
+        tool_calls=[
+            {
+                "name": "MultiOut",
+                "args": {"items": ["a"], "notes": []},
+                "id": "c1",
+                "type": "tool_call",
+            },
+            {
+                "name": "MultiOut",
+                "args": {"items": ["b"], "notes": ["n1"]},
+                "id": "c2",
+                "type": "tool_call",
+            },
+        ],
+    )
+    model = ScriptedChatModel(script=[msg])
+    out = await runner_with(s, monkeypatch, model).run(
+        "lead", system="s", user="q", schema=MultiOut
+    )
+    assert out == MultiOut(items=["a", "b"], notes=["n1"]) and model.requests == 1

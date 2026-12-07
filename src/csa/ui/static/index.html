@@ -1,0 +1,281 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CTSR Architect Studio</title>
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg" />
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <button id="toggle-left-btn" class="icon-btn mobile-only" title="Toggle sidebar" aria-label="Toggle sidebar">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
+        </button>
+        <div class="brand">
+          <div class="brand-mark" aria-hidden="true">CS</div>
+          <div>
+            <div class="brand-title">CTSR Architect Studio</div>
+            <div class="brand-sub" id="model-meta">Loading configuration...</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="health-strip" id="health-strip" aria-live="polite">
+        <span class="health-pill" data-service="langgraph"><span class="dot"></span>LangGraph</span>
+        <span class="health-pill" data-service="postgres"><span class="dot"></span>Postgres</span>
+        <span class="health-pill" data-service="ollama"><span class="dot"></span>Embeddings</span>
+        <span class="health-pill" data-service="graphviz"><span class="dot"></span>Graphviz</span>
+      </div>
+
+      <div class="topbar-actions">
+        <button id="open-profile-btn" class="btn btn-ghost btn-sm" title="Configure Organisation Guardrails">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+          Org Guardrails
+        </button>
+        <button id="toggle-inspector-btn" class="btn btn-ghost btn-sm" title="Toggle Design Inspector">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M15 3v18"/></svg>
+          Inspector
+        </button>
+        <button id="theme-toggle-btn" class="icon-btn" title="Switch theme" aria-label="Switch theme">
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Main 3-Pane Workspace -->
+    <div class="workspace" id="workspace">
+      <!-- Left Sidebar -->
+      <aside class="sidebar" id="left-sidebar">
+        <div class="sidebar-top">
+          <button id="new-chat-btn" class="btn btn-primary btn-block">
+            <span>+ New Architecture Run</span>
+          </button>
+          <div class="search-box">
+            <input id="thread-search-input" type="search" placeholder="Filter conversations..." />
+          </div>
+        </div>
+
+        <div class="sidebar-section-header">
+          <span>Conversations</span>
+          <button id="refresh-threads-btn" class="text-btn" title="Refresh threads">Refresh</button>
+        </div>
+        <div class="thread-list" id="thread-list">
+          <div class="empty-muted">Loading threads...</div>
+        </div>
+
+        <div class="sidebar-footer">
+          <div class="sidebar-hint">
+            First message starts a new design run; follow-up messages refine decisions, challenge components, or update constraints.
+          </div>
+        </div>
+      </aside>
+
+      <!-- Center Chat Area -->
+      <main class="chat-pane">
+        <!-- Stage Pipeline Bar -->
+        <section class="pipeline-bar" id="pipeline-bar" aria-label="Architecture pipeline progress">
+          <div class="pipeline-stages" id="pipeline-stages"></div>
+          <div class="pipeline-detail" id="pipeline-detail">Ready — describe a system requirement to begin.</div>
+        </section>
+
+        <!-- Chat Scroll Area -->
+        <div class="chat-scroll" id="chat-scroll">
+          <!-- Empty Welcome State -->
+          <div class="welcome-state" id="welcome-state">
+            <div class="welcome-badge">Cloud Solution Architect Multi-Agent Pipeline</div>
+            <h1>Design, verify, cost &amp; review your cloud architecture</h1>
+            <p class="welcome-copy">
+              Each run decomposes scope, grounds technology choices in official GCP, AWS, or Azure documentation and pricing, runs FMEA &amp; Review Board debates, and exports a versioned <strong>arc42</strong> package with Mermaid, Draw.io, SVG, Markdown, HTML, and Word deliverables.
+            </p>
+            <div class="starter-grid" id="starter-grid">
+              <button class="starter-card" data-prompt="Design an internal FAQ chatbot for 200 employees on GCP with Cloud Run, Vertex AI Gemini, vector search, and SSO, targeting a $1,200/month budget.">
+                <div class="starter-cloud cloud-gcp">GCP</div>
+                <div class="starter-title">Enterprise FAQ Chatbot</div>
+                <div class="starter-desc">Cloud Run + Vertex AI Gemini + vector search + IAM/SSO with $1.2k/mo target.</div>
+              </button>
+              <button class="starter-card" data-prompt="Build a multi-tenant SaaS analytics API on AWS using ECS Fargate, Aurora Serverless v2 PostgreSQL, S3, and CloudFront with WAF protection.">
+                <div class="starter-cloud cloud-aws">AWS</div>
+                <div class="starter-title">Multi-Tenant SaaS Analytics</div>
+                <div class="starter-desc">ECS Fargate + Aurora Serverless v2 + S3 + CloudFront &amp; AWS WAF.</div>
+              </button>
+              <button class="starter-card" data-prompt="Architect a HIPAA-compliant patient intake workflow on Azure using Azure Container Apps, Azure SQL Database, Azure Key Vault, and Service Bus in westeurope.">
+                <div class="starter-cloud cloud-azure">Azure</div>
+                <div class="starter-title">Healthcare Intake Platform</div>
+                <div class="starter-desc">Container Apps + Azure SQL + Key Vault + Service Bus with compliance guardrails.</div>
+              </button>
+            </div>
+          </div>
+
+          <!-- Transcript Container -->
+          <div class="messages" id="messages"></div>
+
+          <!-- Live Streaming Status Card -->
+          <div class="stream-banner hidden" id="stream-banner">
+            <div class="spinner"></div>
+            <div class="stream-text">
+              <div class="stream-title" id="stream-title">Running architect agents...</div>
+              <div class="stream-sub" id="stream-sub">Initializing workflow</div>
+            </div>
+            <button id="stop-run-btn" class="btn btn-danger btn-sm">Stop</button>
+          </div>
+
+          <!-- Human-in-the-Loop Interrupt Card -->
+          <section class="interrupt-panel hidden" id="interrupt-panel" aria-live="assertive"></section>
+        </div>
+
+        <!-- Composer Footer -->
+        <footer class="composer-wrap">
+          <div class="composer-controls">
+            <label class="chip-control" title="Optionally hint target cloud on the first turn">
+              <span>Cloud:</span>
+              <select id="cloud-select">
+                <option value="">Auto-detect</option>
+                <option value="gcp">GCP</option>
+                <option value="aws">AWS</option>
+                <option value="azure">Azure</option>
+              </select>
+            </label>
+            <label class="chip-toggle" title="Pause for final human stakeholder sign-off before Composer">
+              <input type="checkbox" id="external-review-toggle" checked />
+              <span>Stakeholder Sign-Off Gate</span>
+            </label>
+            <div class="composer-thread-tag" id="active-thread-tag">New session</div>
+          </div>
+          <form class="composer-form" id="composer-form">
+            <textarea
+              id="prompt-input"
+              rows="2"
+              placeholder="Describe the cloud workload to architect (or challenge / refine an active design)..."
+            ></textarea>
+            <button type="submit" id="send-btn" class="btn btn-primary">Send</button>
+          </form>
+        </footer>
+      </main>
+
+      <!-- Right Design Inspector -->
+      <aside class="inspector" id="inspector-pane">
+        <div class="inspector-summary" id="inspector-summary">
+          <div class="metric-card">
+            <span class="metric-label">Cloud</span>
+            <strong class="metric-value" id="metric-cloud">—</strong>
+          </div>
+          <div class="metric-card">
+            <span class="metric-label">Status</span>
+            <strong class="metric-value" id="metric-status">—</strong>
+          </div>
+          <div class="metric-card">
+            <span class="metric-label">Est. Cost / Mo</span>
+            <strong class="metric-value" id="metric-cost">—</strong>
+          </div>
+          <div class="metric-card">
+            <span class="metric-label">Decisions</span>
+            <strong class="metric-value" id="metric-decisions">0</strong>
+          </div>
+        </div>
+
+        <div class="inspector-tabs" role="tablist">
+          <button class="tab-btn active" data-tab="decisions" role="tab">Decisions</button>
+          <button class="tab-btn" data-tab="costs" role="tab">Costs &amp; Risks</button>
+          <button class="tab-btn" data-tab="package" role="tab">Package</button>
+          <button class="tab-btn" data-tab="activity" role="tab">Trace</button>
+        </div>
+
+        <div class="inspector-body">
+          <div class="tab-panel active" id="tab-decisions">
+            <div class="empty-muted">No architecture decisions yet.</div>
+          </div>
+          <div class="tab-panel" id="tab-costs">
+            <div class="empty-muted">No cost estimate or risk register yet.</div>
+          </div>
+          <div class="tab-panel" id="tab-package">
+            <div class="empty-muted">Generated deliverables (`design.md`, diagrams, `.docx`) appear once Composer completes.</div>
+          </div>
+          <div class="tab-panel" id="tab-activity">
+            <div class="empty-muted">Live stage execution events appear here.</div>
+          </div>
+        </div>
+      </aside>
+    </div>
+  </div>
+
+  <!-- Org Profile Guardrails Modal -->
+  <div class="modal-backdrop hidden" id="profile-modal">
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="profile-modal-title">
+      <div class="modal-header">
+        <h2 id="profile-modal-title">Organisation Guardrails Profile</h2>
+        <button id="close-profile-btn" class="icon-btn" aria-label="Close modal">&times;</button>
+      </div>
+      <form id="profile-form" class="modal-body">
+        <p class="modal-hint">Stored in LangGraph Store (`org_id: profile`) and enforced across framing, design, cost, and critic stages.</p>
+        <div class="form-grid">
+          <label>
+            <span>Approved Regions (comma-separated)</span>
+            <input type="text" id="prof-regions" placeholder="us-central1, europe-west1" />
+          </label>
+          <label>
+            <span>Compliance Frameworks</span>
+            <input type="text" id="prof-compliance" placeholder="soc2, gdpr, hipaa" />
+          </label>
+          <label>
+            <span>Preferred Services</span>
+            <input type="text" id="prof-preferred" placeholder="Cloud Run, BigQuery" />
+          </label>
+          <label>
+            <span>Banned Services</span>
+            <input type="text" id="prof-banned" placeholder="App Engine" />
+          </label>
+          <label>
+            <span>Banned Licenses</span>
+            <input type="text" id="prof-licenses" placeholder="AGPL-3.0, GPL-3.0" />
+          </label>
+          <label>
+            <span>Monthly Budget (USD)</span>
+            <input type="number" id="prof-budget-monthly" min="0" step="any" placeholder="5000" />
+          </label>
+          <label>
+            <span>One-Time Budget (USD)</span>
+            <input type="number" id="prof-budget-onetime" min="0" step="any" placeholder="25000" />
+          </label>
+          <label>
+            <span>Identity Provider</span>
+            <input type="text" id="prof-idp" placeholder="Okta" />
+          </label>
+          <label>
+            <span>External Stakeholder Title</span>
+            <input type="text" id="prof-stakeholder" placeholder="Client stakeholder" />
+          </label>
+          <label>
+            <span>Tagging Rules (comma-separated)</span>
+            <input type="text" id="prof-tagging" placeholder="cost-center, owner" />
+          </label>
+        </div>
+        <div id="profile-save-status" class="form-status"></div>
+        <div class="modal-footer">
+          <button type="button" id="cancel-profile-btn" class="btn btn-ghost">Cancel</button>
+          <button type="submit" class="btn btn-primary">Save Guardrails</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Artifact Preview Modal -->
+  <div class="modal-backdrop hidden" id="preview-modal">
+    <div class="modal modal-wide" role="dialog" aria-modal="true">
+      <div class="modal-header">
+        <h2 id="preview-title">Artifact Preview</h2>
+        <div class="preview-header-actions">
+          <a id="preview-download-link" class="btn btn-ghost btn-sm" href="#" download>Download</a>
+          <button id="close-preview-btn" class="icon-btn" aria-label="Close preview">&times;</button>
+        </div>
+      </div>
+      <div class="modal-body preview-body" id="preview-body"></div>
+    </div>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

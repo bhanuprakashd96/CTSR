@@ -310,3 +310,26 @@ async def test_azure_node_uses_the_azure_lead_and_tools(
     files = factory.agent.inputs[0]["files"]
     assert "/skills/azure_lead/official-source-research/SKILL.md" in files
     assert not any(p.startswith(("/skills/gcp_lead/", "/skills/aws_lead/")) for p in files)
+
+
+async def test_partial_rerun_preserves_previous_artefacts_when_files_omitted(
+    make_ctx: Callable[..., RunContext],
+) -> None:
+    only_decisions = {
+        "/decisions/D-db1.json": design_files([rec("D-db1", "operational_db")], "new")[
+            "/decisions/D-db1.json"
+        ]
+    }
+    prev = previous_design()
+    out = await run(
+        make_ctx(design_agent_factory=Factory(FakeDesignAgent(only_decisions))),
+        design=prev,
+        rerun_areas=["operational_db"],
+    )
+    design = out["design"]
+    assert [v.id for v in design.views] == [v.id for v in prev.views]
+    assert [f.id for f in design.failure_modes] == [f.id for f in prev.failure_modes]
+    assert [t.id for t in design.threats] == [t.id for t in prev.threats]
+    assert [d.name for d in design.data_classes] == [d.name for d in prev.data_classes]
+    assert [e.id for e in design.edge_cases] == [e.id for e in prev.edge_cases]
+    assert [r.id for r in design.resilience_tests] == [r.id for r in prev.resilience_tests]

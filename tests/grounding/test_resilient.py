@@ -105,3 +105,24 @@ def test_transient_classification() -> None:
     assert is_transient_failure(status(429))
     assert not is_transient_failure(status(404))
     assert not is_transient_failure(ValueError())
+
+
+async def test_with_fallback_respects_retry_attempts_and_timeout(
+    router: respx.MockRouter, client: httpx.AsyncClient
+) -> None:
+    import asyncio
+
+    route = router.get(URL).mock(side_effect=httpx.ReadTimeout("slow"))
+    zero = await with_fallback(lambda: fetch(client), None, "claim", "docs", retry_attempts=0)
+    assert zero.source == "unverified" and zero.attempts == 1 and route.call_count == 1
+
+    many = await with_fallback(lambda: fetch(client), None, "claim", "docs", retry_attempts=2)
+    assert many.source == "unverified" and many.attempts == 3 and route.call_count == 4
+
+    async def slow() -> str:
+        await asyncio.sleep(0.05)
+        return "late"
+
+    timed_out = await with_fallback(slow, None, "claim", "docs", retry_attempts=1, timeout_s=0.01)
+    assert timed_out.source == "unverified" and timed_out.attempts == 2
+    assert timed_out.error is not None and "TimeoutError" in timed_out.error

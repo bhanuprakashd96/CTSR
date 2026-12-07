@@ -18,6 +18,7 @@ from langgraph.store.base import BaseStore
 from langgraph.types import Command
 
 from csa.cloud.profiles import PROFILES
+from csa.memory.store import NS
 from csa.runtime.attempts import run_identity
 from csa.schemas.decision import Evidence
 
@@ -58,7 +59,7 @@ def canonical_url(url: str, strip_params: Sequence[str]) -> str:
 
 
 def _ledger_namespace(org_id: str, project_id: str) -> tuple[str, ...]:
-    return ("evidence", org_id, project_id)
+    return NS.evidence(org_id, project_id)
 
 
 def _ledger_key(url: str) -> str:
@@ -71,7 +72,10 @@ async def record_evidence(entries: Iterable[dict[str, str]]) -> None:
     store = get_store()
     for entry in entries:
         await store.aput(
-            _ledger_namespace(ident.org_id, ident.project_id), _ledger_key(entry["url"]), entry
+            _ledger_namespace(ident.org_id, ident.project_id),
+            _ledger_key(entry["url"]),
+            entry,
+            index=False,
         )
 
 
@@ -85,11 +89,20 @@ async def cited_ok(evidence: Evidence, store: BaseStore, org_id: str, project_id
 
 
 def _sources(args: dict[str, Any], content: str) -> list[tuple[str, str]]:
-    """(url, text to hash) pairs: the URL argument for page fetches, else every `source_url`
-    or `url` field in a JSON result."""
+    """(url, text to hash) pairs: the URL argument (plus any redirected final `url` in a JSON
+    response) for page fetches, else every `source_url` or `url` field in a JSON result."""
     url = args.get("url")
     if isinstance(url, str) and url.startswith("http"):
-        return [(url, content)]
+        urls = [url]
+        try:
+            parsed = json.loads(content)
+        except ValueError:
+            parsed = None
+        if isinstance(parsed, dict):
+            final = parsed.get("url")
+            if isinstance(final, str) and final.startswith("http") and final not in urls:
+                urls.append(final)
+        return [(u, content) for u in urls]
     try:
         data = json.loads(content)
     except ValueError:

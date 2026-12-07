@@ -224,3 +224,22 @@ def test_azure_profile_names_its_tools() -> None:
     assert (p.docs_tool, p.price_tool, p.model_tool) == (
         "search_azure_docs", "azure_price_lookup", "azure_model_catalog",
     )  # fmt: skip
+
+
+async def test_azure_retries_429_rate_limit(s: Settings, monkeypatch: Any) -> None:
+    async def no_sleep(_: float) -> None:
+        return None
+
+    monkeypatch.setattr("csa.grounding.azure_backend.asyncio.sleep", no_sleep)
+    attempts = 0
+
+    def handler(_: httpx.Request) -> httpx.Response:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            return httpx.Response(429, headers={"Retry-After": "1"})
+        return httpx.Response(200, json={"Items": [item("Standard")]})
+
+    tools, _ = box(s, handler)
+    out = json.loads(await tools["azure_price_lookup"].ainvoke({"service": "Functions"}))
+    assert attempts == 2 and out["total_matches"] == 1

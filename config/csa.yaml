@@ -42,6 +42,12 @@ grounding:
 
 resilience:
   model_timeout_s: 120
+  role_timeouts:
+    feasibility: 180
+    gcp_lead: 240
+    aws_lead: 240
+    azure_lead: 240
+  retry_backoff_s: 0.25
   tool_timeout_s: 30
   max_tool_turns: 12   # per agent: research tools hidden after this many research turns; all tools after 2x tool turns
   run_model_call_ceiling: 20000   # runaway guard only, not a per-run cap
@@ -49,7 +55,20 @@ resilience:
   model_usd_per_mtok: {input: 1.25, output: 10.0}   # flat estimate used to price model usage
 
 cache:
-  tool_ttl_s: {docs: 86400, price: 3600, model: 3600, community: 86400}
+  tool_ttl_s: {docs: 86400, price: 3600, model: 3600, community: 86400, diagrams: 86400}
+  stage_ttl_s: 86400
+  tool_output_max_chars: 6000
+  save_intermediate: true
+  compact_keep_recent_tools: 4
+  compact_message_chars: 1200
+
+diagramming:
+  enabled: true
+  use_mcp: true
+  mcp_command: npx
+  mcp_args: ["-y", "@drawio/mcp"]
+  max_views: 6
+  tier: fast
 
 org_id: default
 
@@ -95,7 +114,10 @@ roles:
   - procurement
   - arbiter
   - devils_advocate
+  - independent_reviewer
   - refine
+  - diagram_planner
+  - diagrammer
   - requirements_analyst
   - document_extractor
   - eval_builder
@@ -111,6 +133,8 @@ skills:
     feasibility: [oss-evaluation, right-sizing]
     finops: [tco-model]
     project_manager: [pmbok-planning]
+    diagram_planner: [c4-diagramming]
+    diagrammer: [c4-diagramming]
 
 standards:
   packs_dir: standards/
@@ -149,6 +173,7 @@ cost:
 
 export:
   pdf_engine: ~          # e.g. xelatex, weasyprint; PDF is exported only when set
+  reference_docx: config/reference.docx
 
 output_dir: out/
 

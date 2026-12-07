@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import os
 import sys
 import uuid
 from collections.abc import Callable, Coroutine, Mapping, Sequence
@@ -15,11 +16,13 @@ from typing import Any
 
 import httpx
 import yaml
+from langchain_core.runnables import RunnableConfig
 from langgraph.graph.state import CompiledStateGraph
+from langgraph.types import Command
 
 from csa.config import Settings, load_settings
 from csa.context import build_context
-from csa.graph.build import build_graph
+from csa.graph.build import build_graph, production_context
 from csa.grounding.fetch import check_links
 from csa.grounding.source_map import SourceMap, load_source_maps
 from csa.grounding.tools import open_docs_map
@@ -44,7 +47,7 @@ FORK_AS_NODE = "composer"
 EXIT_DOCS_MAP_PARTIAL = 3
 EXIT_RENDER_UNAVAILABLE = 2
 
-Command = Callable[[argparse.Namespace, Settings], Coroutine[Any, Any, int]]
+CliHandler = Callable[[argparse.Namespace, Settings], Coroutine[Any, Any, int]]
 
 
 def langgraph_config(settings: Settings) -> dict[str, Any]:
@@ -91,6 +94,26 @@ async def fork(
         as_node=FORK_AS_NODE,
     )
     return new_thread
+
+
+async def resume(
+    graph: CompiledStateGraph[Any, Any, Any, Any],
+    thread: str,
+    answer: Any = None,
+) -> dict[str, Any]:
+    """Resume an interrupted or failed thread from its last checkpoint."""
+    config: RunnableConfig = {"configurable": {"thread_id": thread}}
+    snapshot = await graph.aget_state(config)
+    if not snapshot.values:
+        raise ValueError(f"no state for thread {thread}")
+    failed = snapshot.values.get("failed_stage")
+    if failed:
+        payload: Any = Command(goto=failed, update={"error": None, "failed_stage": None})
+        return dict(await graph.ainvoke(payload, config))
+    if snapshot.next:
+        payload = Command(resume=answer) if answer is not None else None
+        return dict(await graph.ainvoke(payload, config))
+    raise ValueError(f"thread {thread} has no pending or failed stage to resume")
 
 
 async def _emit_langgraph(args: argparse.Namespace, settings: Settings) -> int:
@@ -193,7 +216,7 @@ async def _versions(args: argparse.Namespace, settings: Settings) -> int:
 async def _profile_set(args: argparse.Namespace, settings: Settings) -> int:
     profile = load_profile(args.org)
     await make_store(settings).aput(
-        NS.profile(settings.org_id), PROFILE_KEY, profile.model_dump(mode="json")
+        NS.profile(settings.org_id), PROFILE_KEY, profile.model_dump(mode="json"), index=False
     )
     print(f"profile set for org {settings.org_id}")
     return 0
@@ -235,8 +258,29 @@ async def _purge(args: argparse.Namespace, settings: Settings) -> int:
 
 async def _fork(args: argparse.Namespace, settings: Settings) -> int:
     saver = await make_checkpointer(settings)
-    graph = build_graph(build_context(settings), checkpointer=saver, store=None)
-    print(await fork(graph, args.thread, args.checkpoint, parse_sets(args.set)))
+    try:
+        graph = build_graph(build_context(settings), checkpointer=saver, store=None)
+        print(await fork(graph, args.thread, args.checkpoint, parse_sets(args.set)))
+    finally:
+        conn = getattr(saver, "conn", None)
+        if conn is not None:
+            await conn.close()
+    return 0
+
+
+async def _resume(args: argparse.Namespace, settings: Settings) -> int:
+    saver = await make_checkpointer(settings)
+    store = make_store(settings)
+    try:
+        ctx = await production_context(settings)
+        graph = build_graph(ctx, checkpointer=saver, store=store)
+        answer = json.loads(args.answer) if args.answer else None
+        result = await resume(graph, args.thread, answer=answer)
+    finally:
+        conn = getattr(saver, "conn", None)
+        if conn is not None:
+            await conn.close()
+    print(f"resumed {args.thread}: status={result.get('status', 'ok')}")
     return 0
 
 
@@ -374,13 +418,56 @@ def _parser() -> argparse.ArgumentParser:
     branch.add_argument("--set", action="append", default=[], metavar="KEY=VALUE")
     branch.set_defaults(run=_fork)
 
+    res = groups.add_parser("resume", help="resume a failed or interrupted thread")
+    res.add_argument("--thread", required=True)
+    res.add_argument("--answer", help="optional JSON resume payload for an interrupted gate")
+    res.set_defaults(run=_resume)
+
     _program_parser(groups)
+
+    ui = groups.add_parser("ui", help="launch the dedicated Architect Studio web UI")
+    ui.add_argument("--host", default="127.0.0.1")
+    ui.add_argument("--port", type=int, default=3000)
+    ui.add_argument("--langgraph-url", default="http://127.0.0.1:2024")
+    ui.add_argument("--open", action="store_true", help="open browser automatically")
+    ui.set_defaults(run=_ui)
     return parser
 
 
+async def _ui(args: argparse.Namespace, settings: Settings) -> int:
+    import webbrowser
+
+    import uvicorn
+
+    from csa.ui.server import create_app
+
+    app = create_app(settings, langgraph_url=args.langgraph_url)
+    url = f"http://{args.host}:{args.port}/"
+    print(f"CTSR Architect Studio running at {url} (LangGraph: {args.langgraph_url})", flush=True)
+    if args.open:
+        webbrowser.open(url)
+    config = uvicorn.Config(app, host=args.host, port=args.port, log_level="info")
+    server = uvicorn.Server(config)
+    await server.serve()
+    return 0
+
+
+def _load_dotenv(path: Path = Path(".env")) -> None:
+    if not path.is_file():
+        return
+    for raw in path.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        os.environ.setdefault(key.strip(), value.strip().strip("\"'"))
+
+
 def main(argv: Sequence[str] | None = None, settings: Settings | None = None) -> int:
+    if settings is None:
+        _load_dotenv()
     args = _parser().parse_args(argv)
-    run: Command = args.run
+    run: CliHandler = args.run
     return asyncio.run(run(args, settings or load_settings()))
 
 

@@ -16,9 +16,11 @@ from csa.config import model_for
 from csa.context import RunContext
 from csa.grounding.evidence import all_vendor_hosts, load_vendors
 from csa.grounding.source_map import SourceMap
+from csa.hooks.compaction import ContextCompactionMiddleware
 from csa.hooks.stack import middleware_for
 from csa.program.model import SharedDecision
 from csa.runtime.attempts import AttemptBudgetMiddleware, build_model
+from csa.runtime.stage_cache import IntermediateFilesMiddleware
 from csa.schemas.cloud import Cloud
 from csa.schemas.decision import COVERAGE_GROUPS, CoverageArea
 from csa.schemas.profile import OrgProfile
@@ -40,17 +42,27 @@ def groups_for(areas: Iterable[CoverageArea | str] | None) -> list[str]:
 
 
 def agent_middleware(ctx: RunContext, role: str, tier: str) -> list[AgentMiddleware]:
-    """The attempt budget first, then the role's hook stack with the vendor fetch allow-list."""
+    """The attempt budget first, the role's hook stack, outbound ToolMessage compaction, and
+    optional incremental design file checkpointing."""
     vendors = all_vendor_hosts(load_vendors(ctx.settings.paths.vendors))
+    compaction = ContextCompactionMiddleware(
+        keep_recent_tools=ctx.settings.cache.compact_keep_recent_tools,
+        compact_after_chars=ctx.settings.cache.compact_message_chars,
+    )
+    extra: list[AgentMiddleware] = (
+        [IntermediateFilesMiddleware(ctx.settings)] if ctx.settings.cache.save_intermediate else []
+    )
     return [
         AttemptBudgetMiddleware(ctx.settings, tier, role=role),
         *middleware_for(role, ctx, vendor_hosts=vendors),
+        compaction,
+        *extra,
     ]
 
 
 def role_model(ctx: RunContext, role: str, tier: str) -> Any:
     """The role's chat model, built with the configured request timeout."""
-    return build_model(ctx.settings, model_for(ctx.settings, role, tier))
+    return build_model(ctx.settings, model_for(ctx.settings, role, tier), role=role)
 
 
 def role_skills(ctx: RunContext, role: str, base: Sequence[str]) -> list[Path]:

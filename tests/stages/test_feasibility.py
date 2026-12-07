@@ -134,3 +134,26 @@ async def test_defects_left_after_the_revision_become_stage_notes(
     result, runner = await run(make_grounded_ctx, run_node, bad, bad)
     assert len(runner.calls) == 2
     assert any("no oss evidence" in n for n in result["stage_notes"])
+
+
+async def test_feasibility_surfaces_early_budget_conflict(
+    make_grounded_ctx: MakeGroundedCtx, run_node: Callable[..., Any]
+) -> None:
+    over = FeasibilityOutput(
+        complexity="moderate",
+        records=[complexity()],
+        budget_conflict_reason="Managed video rate is $23,457/mo vs $3,000/mo ceiling",
+        estimated_monthly_usd=23457.0,
+        cheapest_viable_description="Reduce volume to 1,900 videos/mo",
+    )
+    result, runner = await run(
+        make_grounded_ctx,
+        run_node,
+        over,
+        profile=OrgProfile(budget_monthly_usd=3000.0),
+    )
+    assert "3,000.00" in runner.calls[0][2]
+    conflict = result["budget_conflict"]
+    assert conflict["origin"] == "feasibility"
+    assert conflict["gap_usd"] == 20457.0
+    assert conflict["cheapest_option"]["expected_monthly_usd"] == 23457.0

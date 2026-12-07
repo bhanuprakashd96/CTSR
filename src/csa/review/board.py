@@ -27,6 +27,7 @@ from csa.review.stakeholders import (
     stakeholder,
     stakeholder_review,
 )
+from csa.runtime.stage_cache import cached_run, payload_hash
 from csa.schemas.base import Frozen
 from csa.schemas.decision import CoverageArea, DecisionRecord
 from csa.schemas.design import REVIEW_RISK_SOURCES, AcceptedRisk, SignOff
@@ -36,6 +37,7 @@ from csa.standards.guardrails import violation_rule
 
 ARBITER = "arbiter"
 PROMPT = "arbiter"
+INDEPENDENT_REVIEWER = "independent_reviewer"
 MUST_RISK_OWNER = "enterprise_architect"
 # A critic's objections withhold its owner's sign-off.
 CRITIC_OWNERS = {"failure_mode_critic": "sre", "program_consistency_critic": MUST_RISK_OWNER}
@@ -58,6 +60,17 @@ class Rebuttal(Frozen):
 
 class RebuttalOutput(Frozen):
     rebuttals: list[Rebuttal] = []
+
+
+class IndependentFinding(Frozen):
+    record_id: str | None = None
+    target: str | None = None
+    text: str
+    blocking: bool = True
+
+
+class IndependentReviewOutput(Frozen):
+    findings: list[IndependentFinding] = []
 
 
 def objection_areas(objections: Sequence[Objection], state: DesignState) -> list[str]:
@@ -103,7 +116,9 @@ def _system(ctx: RunContext) -> str:
 
 def _objections_json(objections: Sequence[Objection]) -> str:
     keep = {"id", "raised_by", "record_id", "target", "text", "severity", "is_human"}
-    return json.dumps([o.model_dump(mode="json", include=keep) for o in objections], indent=1)
+    return json.dumps(
+        [o.model_dump(mode="json", include=keep) for o in objections], separators=(",", ":")
+    )
 
 
 async def arbiter_rule(
@@ -119,12 +134,22 @@ async def arbiter_rule(
         "Rule on every objection: upheld, revise or overruled. A `must` objection and a human "
         "objection cannot be overruled."
     )
-    out: ArbiterOutput = await ctx.runner.run(
+    system = _system(ctx)
+    tools = role_tools(ctx, state, ARBITER)
+    debate_round = state.get("debate_round", 0)
+    out: ArbiterOutput = await cached_run(
+        ctx,
         ARBITER,
-        system=_system(ctx),
+        unit_key=f"arbiter_rule:r{debate_round}",
+        project_id=state["project_id"],
+        org_id=state["org_id"],
+        system=system,
         user=user,
         schema=ArbiterOutput,
-        tools=role_tools(ctx, state, ARBITER),
+        extra_fingerprint=payload_hash([t.name for t in tools]),
+        run_fn=lambda: ctx.runner.run(
+            ARBITER, system=system, user=user, schema=ArbiterOutput, tools=tools
+        ),
     )
     given = {r.objection_id: r for r in out.rulings}
     return [_enforce(o, given.get(o.id)) for o in objections]
@@ -313,6 +338,69 @@ async def _run_critic(critic: Any, state: DesignState, ctx: RunContext) -> list[
     return list(await found if inspect.isawaitable(found) else found)
 
 
+async def independent_review(state: DesignState, ctx: RunContext) -> list[Objection]:
+    """Optional Gate-9 adversarial review pass, enabled when `independent_reviewer` has a model
+    override or `review.independent_review` is true."""
+    enabled = (
+        ctx.settings.review.independent_review
+        or INDEPENDENT_REVIEWER in ctx.settings.models.overrides
+    )
+    if not enabled:
+        return []
+    design = state["design"]
+    payload: dict[str, Any] = {
+        "records": json.loads(records_json(design)),
+        "views": [v.id for v in design.views],
+        "api_endpoints": len(design.api_endpoints),
+        "event_contracts": len(design.event_contracts),
+        "data_stores": len(design.data_stores),
+        "iam_bindings": len(design.iam_bindings),
+        "slo_targets": len(design.slo_targets),
+        "verification_cases": len(design.verification_cases),
+    }
+    if brief := state.get("brief"):
+        payload["brief"] = brief.model_dump(mode="json")
+    if cost := state.get("cost"):
+        payload["cost"] = cost.model_dump(mode="json", exclude={"evidence"})
+    user = (
+        f"## Architecture package summary\n{json.dumps(payload, separators=(',', ':'))}\n\n"
+        "Inspect for contradictions, unsupported claims, missing decisions, and technical "
+        "feasibility gaps."
+    )
+    system = str(ctx.prompts.get(INDEPENDENT_REVIEWER).text)
+    tools = role_tools(ctx, state, INDEPENDENT_REVIEWER)
+    out: IndependentReviewOutput = await cached_run(
+        ctx,
+        INDEPENDENT_REVIEWER,
+        unit_key=f"independent_review:r{state.get('debate_round', 0)}",
+        project_id=state["project_id"],
+        org_id=state["org_id"],
+        system=system,
+        user=user,
+        schema=IndependentReviewOutput,
+        extra_fingerprint=payload_hash([t.name for t in tools]),
+        run_fn=lambda: ctx.runner.run(
+            INDEPENDENT_REVIEWER,
+            system=system,
+            user=user,
+            schema=IndependentReviewOutput,
+            tools=tools,
+        ),
+    )
+    from csa.review.critics import make_objection
+
+    return [
+        make_objection(
+            INDEPENDENT_REVIEWER,
+            f.text,
+            record_id=f.record_id,
+            target=f.target,
+            severity="must" if f.blocking else "should",
+        )
+        for f in out.findings
+    ]
+
+
 async def review_board_node(state: DesignState, *, ctx: RunContext) -> Command[Any]:
     """One debate round. Revisions go back to design while `debate_round` is under the limit;
     otherwise the board settles and hands over to the external stakeholder."""
@@ -325,6 +413,7 @@ async def review_board_node(state: DesignState, *, ctx: RunContext) -> Command[A
     reviewed: DesignState = {**state, "assessments": assessments}
     for critic in ctx.critics:
         raised += await _run_critic(critic, reviewed, ctx)
+    raised += await independent_review(reviewed, ctx)
     notes = [*notes, *await catalog_notes(reviewed, ctx)]
     agent = list({o.id: o for o in raised}.values())
     human = list(state.get("human_objections") or [])

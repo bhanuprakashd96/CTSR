@@ -202,3 +202,164 @@ async def test_failure_names_the_role_given_to_the_middleware(s: Settings) -> No
     with pytest.raises(AllModelsFailed) as e:
         await agent.ainvoke({"messages": [HumanMessage("hi")]})
     assert e.value.role == "feasibility"
+
+
+def test_build_model_routes_deeprelay_to_openai_compatible_endpoint(
+    default_yaml: Any, full_env: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[tuple[str, dict[str, Any]]] = []
+
+    def fake_init(model_id: str, **kwargs: Any) -> ScriptedChatModel:
+        calls.append((model_id, kwargs))
+        return ScriptedChatModel(script=[])
+
+    monkeypatch.setattr(attempts, "init_chat_model", fake_init)
+    settings = load_settings(
+        default_yaml,
+        {**full_env, "DEEPRELAY_API_KEY": "deeprelay_live_test"},
+    )
+    attempts.build_model(settings, "deeprelay/deepseek-v4.1-flash")
+    assert calls == [
+        (
+            "deeprelay/deepseek-v4.1-flash",
+            {
+                "timeout": 120.0,
+                "max_retries": 0,
+                "model_provider": "openai",
+                "base_url": attempts.DEEPRELAY_BASE_URL,
+                "api_key": "deeprelay_live_test",
+            },
+        )
+    ]
+
+
+async def test_multi_fallback_chain_tries_all_fallbacks_and_role_timeout(
+    default_yaml: Any, full_env: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings = load_settings(
+        default_yaml,
+        {
+            **full_env,
+            "CSA__MODELS__FALLBACKS__REASONING": "[fb-1, fb-2]",
+            "CSA__RESILIENCE__ROLE_TIMEOUTS__FEASIBILITY": "0.05",
+        },
+    )
+    primary = ScriptedChatModel(script=[TimeoutError("p")])
+    fb1 = ScriptedChatModel(script=[TimeoutError("f1")])
+    fb2 = ScriptedChatModel(script=[FINAL])
+    built: list[str] = []
+
+    def fake_init(model_id: str, **_: Any) -> ScriptedChatModel:
+        built.append(model_id)
+        return fb1 if model_id == "fb-1" else fb2
+
+    monkeypatch.setattr(attempts, "init_chat_model", fake_init)
+    agent = create_agent(
+        model=primary,
+        tools=[step],
+        response_format=ToolStrategy(Out, handle_errors=False),
+        middleware=[AttemptBudgetMiddleware(settings, role="feasibility")],
+    )
+    result = await agent.ainvoke({"messages": [HumanMessage("hi")]})
+    assert result["structured_response"] == Out(answer="done")
+    assert built == ["fb-1", "fb-2"]
+    assert (primary.requests, fb1.requests, fb2.requests) == (1, 1, 1)
+
+
+async def test_max_concurrent_model_calls_caps_parallel_requests(
+    default_yaml: Any, full_env: dict[str, str]
+) -> None:
+    import asyncio
+
+    settings = load_settings(
+        default_yaml,
+        {**full_env, "CSA__RESILIENCE__MAX_CONCURRENT_MODEL_CALLS": "2"},
+    )
+    mw = AttemptBudgetMiddleware(settings)
+    active = 0
+    peak = 0
+
+    async def slow_handler(_: Any) -> Any:
+        nonlocal active, peak
+        active += 1
+        peak = max(peak, active)
+        await asyncio.sleep(0.03)
+        active -= 1
+        return "ok"
+
+    got = await asyncio.gather(*(mw.awrap_model_call(None, slow_handler) for _ in range(5)))  # type: ignore[arg-type]
+    assert got == ["ok"] * 5 and peak == 2
+
+
+async def test_max_model_retries_caps_fallbacks_and_zero_disables_retries(
+    default_yaml: Any, full_env: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    capped = load_settings(
+        default_yaml,
+        {
+            **full_env,
+            "CSA__MODELS__FALLBACKS__REASONING": "[fb-1, fb-2]",
+            "CSA__RESILIENCE__MAX_MODEL_RETRIES": "1",
+        },
+    )
+    built: list[str] = []
+    primary = ScriptedChatModel(script=[TimeoutError("p")])
+    fb1 = ScriptedChatModel(script=[TimeoutError("f1")])
+    monkeypatch.setattr(
+        attempts,
+        "init_chat_model",
+        lambda model_id, **_: built.append(model_id) or fb1,
+    )
+    with pytest.raises(AllModelsFailed):
+        await invoke(make_agent(primary, capped))
+    assert built == ["fb-1"] and (primary.requests, fb1.requests) == (1, 1)
+
+    no_retry = load_settings(
+        default_yaml,
+        {**full_env, "CSA__RESILIENCE__MAX_MODEL_RETRIES": "0"},
+    )
+    once = ScriptedChatModel(script=[TimeoutError("p"), FINAL])
+    with pytest.raises(AllModelsFailed):
+        await invoke(make_agent(once, no_retry))
+    assert once.requests == 1
+
+
+def test_role_timeout_propagates_to_build_model(
+    default_yaml: Any, full_env: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    timeouts: list[float] = []
+
+    def fake_init(model_id: str, **kwargs: Any) -> ScriptedChatModel:
+        timeouts.append(kwargs["timeout"])
+        return ScriptedChatModel(script=[])
+
+    monkeypatch.setattr(attempts, "init_chat_model", fake_init)
+    settings = load_settings(
+        default_yaml,
+        {
+            **full_env,
+            "CSA__RESILIENCE__MODEL_TIMEOUT_S": "90",
+            "CSA__RESILIENCE__ROLE_TIMEOUTS__FEASIBILITY": "180",
+        },
+    )
+    attempts.build_model(settings, "google_genai:x", role="feasibility")
+    attempts.build_model(settings, "google_genai:y", role="framing")
+    assert timeouts == [180.0, 90.0]
+
+
+async def test_openai_connection_error_is_transient_and_retried(
+    with_fallback: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import httpx as _httpx
+    from langchain_openai.chat_models.base import OpenAIConnectionError, OpenAITimeoutError
+
+    req = _httpx.Request("POST", "https://api.example.com")
+    err = OpenAIConnectionError(message="Connection error.", request=req)
+    assert attempts.is_transient(err) is True
+    assert attempts.is_transient(OpenAITimeoutError(request=req)) is True
+    primary = ScriptedChatModel(script=[err])
+    fallback = ScriptedChatModel(script=[FINAL])
+    monkeypatch.setattr(attempts, "init_chat_model", lambda *_, **__: fallback)
+    result = await invoke(make_agent(primary, with_fallback))
+    assert result["structured_response"] == Out(answer="done")
+    assert (primary.requests, fallback.requests) == (1, 1)

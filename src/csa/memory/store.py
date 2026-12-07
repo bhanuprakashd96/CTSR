@@ -3,11 +3,13 @@ the store namespace builders every other module uses."""
 
 from __future__ import annotations
 
+import os
 from typing import Any
 
 import psycopg
 from langchain.embeddings import init_embeddings
 from langchain_core.embeddings import Embeddings
+from langchain_openai import OpenAIEmbeddings
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
@@ -15,8 +17,9 @@ from langgraph.store.base import BaseStore
 from langgraph.store.memory import InMemoryStore
 from langgraph.store.postgres import PostgresStore
 from psycopg.rows import dict_row
+from pydantic import SecretStr
 
-from csa.config import Settings
+from csa.config import Settings, load_settings
 
 
 class NS:
@@ -92,13 +95,50 @@ def _connect(uri: str) -> psycopg.Connection[Any]:
     return psycopg.connect(uri, autocommit=True, prepare_threshold=0, row_factory=dict_row)
 
 
+def build_embeddings(model: str) -> Embeddings:
+    """Resolve an embedding model id, falling back to Ollama's OpenAI-compatible `/v1/embeddings`
+    endpoint when `ollama:<model>` is configured without `langchain-ollama`."""
+    if model.startswith("ollama:"):
+        try:
+            return init_embeddings(model)
+        except (ImportError, ValueError):
+            host = os.environ.get("OLLAMA_HOST", "http://127.0.0.1:11434").rstrip("/")
+            base_url = host if host.endswith("/v1") else f"{host}/v1"
+            return OpenAIEmbeddings(
+                model=model.removeprefix("ollama:"),
+                openai_api_base=base_url,
+                openai_api_key=SecretStr("ollama"),
+                check_embedding_ctx_length=False,
+            )
+    return init_embeddings(model)
+
+
+_STORE_EMBEDDINGS: Embeddings | None = None
+
+
+def make_embeddings() -> Embeddings:
+    """Embeddings factory for CTSR settings."""
+    model = load_settings().models.embedding_model
+    if not model:
+        raise ValueError("models.embedding_model is not configured")
+    return build_embeddings(model)
+
+
+async def aembed_texts(texts: list[str]) -> list[list[float]]:
+    """Async embedding callback for `langgraph.json`'s `store.index.embed`."""
+    global _STORE_EMBEDDINGS
+    if _STORE_EMBEDDINGS is None:
+        _STORE_EMBEDDINGS = make_embeddings()
+    return await _STORE_EMBEDDINGS.aembed_documents(list(texts))
+
+
 def make_store(settings: Settings, *, embed: Embeddings | None = None) -> BaseStore:
     """Store: Postgres when `CSA_POSTGRES_URI` is set, else in-memory. Search is semantic when an
     embedding model is configured (or `embed` is given, for tests), else filter-only."""
     model = settings.models.embedding_model
     index: Any = None
     if embed is None and model:
-        embed = init_embeddings(model)
+        embed = build_embeddings(model)
     if embed is not None:
         index = {"dims": settings.models.embedding_dims, "embed": embed}
     uri = settings.secrets.postgres_uri

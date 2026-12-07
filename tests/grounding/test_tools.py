@@ -12,7 +12,7 @@ import respx
 from csa.config import Settings, load_settings
 from csa.grounding.tools import GroundingTools, judge_claim
 from tests.conftest import REPO_ROOT
-from tests.grounding.conftest import MODEL_PAGE, RUN_PAGE
+from tests.grounding.conftest import MODEL_PAGE, RUN_PAGE, VENDORS
 
 MakeTools = Callable[..., GroundingTools]
 CLAIM = "Gemini 2.5 Pro has a 1048576 token context window"
@@ -417,3 +417,80 @@ def test_bedrock_region_honours_aws_region(
     for name, value in env.items():
         monkeypatch.setenv(name, value)
     assert bedrock_region() == expected
+
+
+async def test_search_standards_reads_library_and_imported_sops(
+    make_tools: MakeTools, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from langgraph.store.memory import InMemoryStore
+
+    from csa.memory.store import NS
+    from tests.fakes import FakeEmbeddings
+
+    store = InMemoryStore(index={"dims": 64, "embed": FakeEmbeddings()})
+    await store.aput(
+        NS.org_docs("default"),
+        "sop-1",
+        {"text": "rotate customer encryption keys every 90 days", "source": "sop.md"},
+        index=["text"],
+    )
+    monkeypatch.setattr("csa.grounding.tools.get_store", lambda: store)
+
+    raw = await call(make_tools(), "gcp_lead", "search_standards", query="encryption")
+    hits = json.loads(raw)
+    assert isinstance(hits, list) and hits
+    assert any(h.get("kind") == "sop" and h.get("source") == "sop.md" for h in hits)
+
+
+async def test_gcp_backend_public_pricing_fallback_without_api_key(
+    router: respx.MockRouter, client: httpx.AsyncClient
+) -> None:
+    from csa.grounding.gcp_backend import GcpBackend
+
+    url = "https://cloud.google.com/run/pricing"
+    router.get(url).respond(
+        200,
+        text=(
+            "<html><body><h1>Cloud Run pricing</h1>"
+            "<p>CPU (Tier 1)</p><p>$0.00002400</p><p>per vCPU-second</p>"
+            "<p>Memory</p><p>$0.00000250</p><p>per GiB-second</p>"
+            "</body></html>"
+        ),
+    )
+    backend = GcpBackend("", client)
+    out = json.loads(await backend.price_lookup("Cloud Run", "us-central1", "vCPU", 5))
+    assert out["mode"] == "public_pricing_page"
+    assert out["source_url"] == url
+    assert out["query_matched"] is True and out["total_matches"] == 1
+    assert "$0.00002400" in out["excerpts"][0]
+    assert await backend.service_names() is None
+
+
+async def test_grounding_tools_honors_config_retry_attempts(
+    router: respx.MockRouter,
+    default_yaml: Path,
+    full_env: dict[str, str],
+    source_maps: Any,
+) -> None:
+    from csa.grounding.azure_backend import AzureBackend
+
+    cfg = load_settings(default_yaml, {**full_env, "CSA__GROUNDING__RETRY_ATTEMPTS": "0"})
+    calls = 0
+
+    def handler(_: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        return httpx.Response(503)
+
+    router.get(RUN_PAGE).mock(side_effect=handler)
+    async with httpx.AsyncClient() as c:
+        tools = GroundingTools(
+            cfg,
+            cloud="gcp",
+            backend=AzureBackend(c),
+            source_maps=source_maps,
+            vendors=VENDORS,
+            client=c,
+        )
+        out = json.loads(await call(tools, "gcp_lead", "fetch_official_page", url=RUN_PAGE))
+    assert out["status"] == "UNVERIFIED" and calls == 1

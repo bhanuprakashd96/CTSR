@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, SecretStr, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError
 
 from sitemapper.models import MapConfig
 
@@ -48,6 +48,7 @@ class Review(_Frozen):
     max_external_rounds: int
     external_review_default: bool
     review_gates_default: tuple[str, ...]
+    independent_review: bool = False
 
 
 class WebSearch(_Frozen):
@@ -63,10 +64,10 @@ class Community(_Frozen):
 class Grounding(_Frozen):
     official_first: bool
     max_evidence_age_days: dict[str, int]
-    retry_attempts: int
-    backoff_base_s: float
-    max_page_chars: int
-    verify_max_pages: int
+    retry_attempts: int = Field(ge=0)
+    backoff_base_s: float = Field(ge=0)
+    max_page_chars: int = Field(ge=1)
+    verify_max_pages: int = Field(ge=1)
     verify_subject_match: float
     strip_query_params: tuple[str, ...]
     web_search: WebSearch
@@ -75,16 +76,35 @@ class Grounding(_Frozen):
 
 
 class Resilience(_Frozen):
-    model_timeout_s: float
-    tool_timeout_s: float
-    max_tool_turns: int
-    run_model_call_ceiling: int
-    run_spend_limit_usd: float | None
+    model_timeout_s: float = Field(gt=0)
+    tool_timeout_s: float = Field(gt=0)
+    max_tool_turns: int = Field(ge=1)
+    run_model_call_ceiling: int = Field(ge=1)
+    run_spend_limit_usd: float | None = Field(default=None, ge=0)
     model_usd_per_mtok: dict[str, float]
+    role_timeouts: dict[str, float] = {}
+    retry_backoff_s: float = Field(default=0.25, ge=0)
+    max_concurrent_model_calls: int = Field(default=4, ge=0)
+    max_model_retries: int | None = Field(default=None, ge=0)
+    max_schema_revisions: int = Field(default=1, ge=0)
 
 
 class Cache(_Frozen):
     tool_ttl_s: dict[str, int]
+    stage_ttl_s: int = Field(default=86400, ge=0)
+    tool_output_max_chars: int = Field(default=6000, ge=0)
+    save_intermediate: bool = True
+    compact_keep_recent_tools: int = Field(default=4, ge=1)
+    compact_message_chars: int = Field(default=1200, ge=0)
+
+
+class Diagramming(_Frozen):
+    enabled: bool = True
+    use_mcp: bool = True
+    mcp_command: str = "npx"
+    mcp_args: tuple[str, ...] = ("-y", "@drawio/mcp")
+    max_views: int = Field(default=6, ge=2, le=10)
+    tier: Literal["reasoning", "fast"] = "fast"
 
 
 class Hooks(_Frozen):
@@ -137,6 +157,7 @@ class Cost(_Frozen):
 
 class Export(_Frozen):
     pdf_engine: str | None
+    reference_docx: str | None = None
 
 
 class Paths(_Frozen):
@@ -151,6 +172,8 @@ class Secrets(_Frozen):
     google_cloud_project: str | None = None
     google_application_credentials: str | None = None
     anthropic_api_key: SecretStr | None = None
+    deeprelay_api_key: SecretStr | None = None
+    deeprelay_base_url: str | None = None
     web_search_api_key: SecretStr | None = None
     postgres_uri: SecretStr | None = None
     langfuse_public_key: SecretStr | None = None
@@ -164,6 +187,7 @@ class Settings(_Frozen):
     grounding: Grounding
     resilience: Resilience
     cache: Cache
+    diagramming: Diagramming = Diagramming()
     org_id: str
     roles: tuple[str, ...]
     hooks: Hooks
@@ -236,6 +260,8 @@ def _secrets_from_env(env: Mapping[str, str]) -> dict[str, str | None]:
         "google_cloud_project": get("GOOGLE_CLOUD_PROJECT"),
         "google_application_credentials": get("GOOGLE_APPLICATION_CREDENTIALS"),
         "anthropic_api_key": get("ANTHROPIC_API_KEY"),
+        "deeprelay_api_key": get("DEEPRELAY_API_KEY"),
+        "deeprelay_base_url": get("DEEPRELAY_BASE_URL"),
         "web_search_api_key": get(WEB_SEARCH_KEY),
         "postgres_uri": get("CSA_POSTGRES_URI"),
         "langfuse_public_key": get("LANGFUSE_PUBLIC_KEY"),

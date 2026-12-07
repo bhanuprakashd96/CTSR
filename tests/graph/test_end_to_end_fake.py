@@ -11,7 +11,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.store.memory import InMemoryStore
 from langgraph.types import Command
 
-from csa.cli import fork
+from csa.cli import fork, resume
 from csa.graph import build
 from csa.graph.state import ConstraintDelta, DesignState
 from csa.memory.versions import list_versions
@@ -99,7 +99,9 @@ async def test_budget_exceeded_ends_with_incomplete_package(
     state = await state_of(graph)
     assert state["status"] == "incomplete"
     assert state["error"].startswith("framing: ")
+    assert state["failed_stage"] == "framing"
     assert (Path(state["package_path"]) / "design.md").is_file()
+    assert not (Path(state["package_path"]) / "design.docx").exists()
     assert "partial" in state["messages"][-1].text
 
 
@@ -190,3 +192,68 @@ async def test_a_forked_thread_refines_independently(graph_for: Graph, stubs: St
     ran = await executed(graph, {"messages": [HumanMessage("why Cloud Run?")]}, variant)
     assert ran == ["intake", "refine"]
     assert len((await state_of(graph))["messages"]) == 2
+
+
+async def test_feasibility_timeout_recovers_via_resume_without_partial_docx(
+    make_ctx: Callable[..., Any],
+    store: InMemoryStore,
+    stubs: Stubs,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls = {"n": 0}
+
+    async def flaky_feasibility(state: DesignState, *, ctx: Any) -> dict[str, Any]:
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise AllModelsFailed("feasibility", "TimeoutError: ; TimeoutError:")
+        return {"complexity": "moderate", "feasibility_records": []}
+
+    monkeypatch.setitem(build.NODES, "feasibility", flaky_feasibility)
+    graph = build.build_graph(
+        make_ctx(SchemaRunner()), checkpointer=InMemorySaver(), store=store
+    )
+    ran = await executed(graph, first_turn(), thread="t-rec")
+    assert ran == ["intake", "framing", "ideation", "feasibility", "composer"]
+    partial = await state_of(graph, "t-rec")
+    assert partial["status"] == "incomplete"
+    assert partial["failed_stage"] == "feasibility"
+    assert not (Path(partial["package_path"]) / "design.docx").exists()
+
+    recovered = await resume(graph, "t-rec")
+    assert recovered["status"] == "draft"
+    assert recovered.get("failed_stage") is None
+    assert (Path(recovered["package_path"]) / "design.docx").is_file()
+
+
+async def test_early_feasibility_budget_conflict_pauses_before_cloud_design(
+    make_ctx: Callable[..., Any],
+    store: InMemoryStore,
+    stubs: Stubs,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def conflict_feasibility(state: DesignState, *, ctx: Any) -> dict[str, Any]:
+        return {
+            "complexity": "moderate",
+            "feasibility_records": [],
+            "budget_conflict": {
+                "origin": "feasibility",
+                "reason": "over budget",
+                "gap_usd": 5000.0,
+                "estimated_monthly_usd": 8000.0,
+                "cheapest_option": {"description": "cut volume", "expected_monthly_usd": 2500.0},
+            },
+        }
+
+    monkeypatch.setitem(build.NODES, "feasibility", conflict_feasibility)
+    await put_profile(store, budget_monthly_usd=3000.0)
+    graph = build.build_graph(
+        make_ctx(SchemaRunner()), checkpointer=InMemorySaver(), store=store
+    )
+    paused = await graph.ainvoke(first_turn(), cfg("t-early"))
+    assert paused["__interrupt__"][0].value["origin"] == "feasibility"
+    assert stubs.design_calls == []
+
+    done = await graph.ainvoke(
+        Command(resume={"action": "accept_overrun", "owner": "cfo"}), cfg("t-early")
+    )
+    assert done["status"] == "draft" and len(stubs.design_calls) == 1

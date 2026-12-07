@@ -62,7 +62,9 @@ class CallBudget:
                 self._totals[ns] = _Totals(
                     sum(r["calls"] for r in records), sum(r["usd"] for r in records)
                 )
-            await store.aput(ns, uuid.uuid4().hex, {"role": role, "usd": usd, "calls": calls})
+            await store.aput(
+                ns, uuid.uuid4().hex, {"role": role, "usd": usd, "calls": calls}, index=False
+            )
             total = self._totals[ns] = _Totals(
                 self._totals[ns].calls + calls, self._totals[ns].usd + usd
             )

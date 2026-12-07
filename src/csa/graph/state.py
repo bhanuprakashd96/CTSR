@@ -125,6 +125,7 @@ class DesignState(TypedDict, total=False):
     version: Any
     status: Literal["draft", "final", "incomplete"]
     error: str | None
+    failed_stage: str | None
     pending_inputs: list[str]
     impacted_by: Any
     stage_notes: Annotated[list[str], append_or_reset]
@@ -175,6 +176,7 @@ def refine_reset(state: DesignState) -> dict[str, Any]:
         "budget_conflict": None,
         "budget_decision": None,
         "error": None,
+        "failed_stage": None,
         "stop_after_ideation": False,
         "clarification_round": 0,
         "stage_notes": Reset([]),

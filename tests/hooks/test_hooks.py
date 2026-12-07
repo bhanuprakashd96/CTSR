@@ -52,7 +52,7 @@ async def test_critic_cannot_call_write_tool(
     [denied] = tool_messages(messages)
     assert denied.status == "error" and "not permitted for role 'ciso'" in str(denied.text)
     assert calls.write == 0
-    audit = await values(store, "audit", "default", "t1")
+    audit = await values(store, "default", "audit", "t1")
     ends = [a for a in audit if a["event"] == "tool_end"]
     assert [(a["tool"], a["status"]) for a in ends] == [("write_file", "error")]
     assert {a["event"] for a in audit} >= {"agent_start", "agent_end", "tool_start"}
@@ -158,7 +158,7 @@ async def test_cache_hit_is_recorded_in_evidence_ledger(
     await run_agent(store, tools, [policy({"fetch_official_page"}), *mw], script, config("p1"))
     clock.advance(10)
     await run_agent(store, tools, [policy({"fetch_official_page"}), *mw], script, config("p2"))
-    [entry] = await values(store, "evidence", "default", "p2")
+    [entry] = await values(store, "default", "evidence", "p2")
     assert entry["url"] == PAGE
     assert entry["tier"] == "official"
     assert entry["retrieved_at"].startswith("2026-12-04T12:00:00")
@@ -336,7 +336,7 @@ async def test_stack_denies_by_default_and_uses_source_map_hosts(
     statuses = [m.status for m in tool_messages(messages)]
     assert statuses == ["error", "error", "success"]
     assert (calls.write, calls.fetch) == (0, 1)
-    [entry] = await values(store, "evidence", "default", "p1")
+    [entry] = await values(store, "default", "evidence", "p1")
     assert entry["url"] == PAGE
     unknown = await run_agent(
         store,
@@ -409,5 +409,91 @@ async def test_vendor_host_is_allowed_and_ledgered_as_vendor(
     mw = middleware_for("ciso", ctx, vendor_hosts=frozenset({"grafana.com"}))
     messages = await run_agent(store, tools, mw, script)
     assert [m.status for m in tool_messages(messages)] == ["success", "error"]
-    [entry] = await values(store, "evidence", "default", "p1")
+    [entry] = await values(store, "default", "evidence", "p1")
     assert (entry["url"], entry["tier"]) == (vendor_page, "vendor")
+
+
+async def test_redirected_fetch_records_both_requested_and_final_urls(
+    store: BaseStore, clock: Clock
+) -> None:
+    import json
+
+    from langchain_core.tools import tool
+
+    requested = "https://cloud.google.com/run/short"
+    final = "https://cloud.google.com/run/docs/final"
+
+    @tool
+    def fetch_official_page(url: str) -> str:
+        """Fetch an official page."""
+        return json.dumps({"url": final, "title": "Cloud Run", "text": f"fetched {url}"})
+
+    mw = [policy({"fetch_official_page"}), EvidenceStampMiddleware(STRIP, official_tier, clock)]
+    script = [tool_call("fetch_official_page", {"url": requested}, "c1"), DONE]
+    await run_agent(store, [fetch_official_page], mw, script)
+    entries = await values(store, "default", "evidence", "p1")
+    assert {entry["url"] for entry in entries} == {requested, final}
+
+
+async def test_turn_limit_uses_system_notice_and_allows_provider_final_turn(
+    s: Settings, tools: list[BaseTool]
+) -> None:
+    from langchain.agents.middleware.types import ModelRequest, ModelResponse
+    from langchain_core.messages import SystemMessage
+
+    from csa.hooks.policy import WRAP_UP_NOTICE
+
+    seen_requests: list[ModelRequest] = []
+
+    async def handler(request: ModelRequest) -> ModelResponse:
+        seen_requests.append(request)
+        return ModelResponse(result=[DONE])
+
+    limit = ToolTurnLimitMiddleware(max_turns=1, max_total_turns=2)
+    at_limit = ModelRequest(
+        model=ScriptedChatModel(script=[]),
+        messages=[HumanMessage("go"), fetch(0), write(0)],
+        system_message=SystemMessage("sys"),
+        tools=tools,
+    )
+    await limit.awrap_model_call(at_limit, handler)
+    assert seen_requests[-1].tools == []
+    assert seen_requests[-1].messages == at_limit.messages
+    assert seen_requests[-1].system_message is not None
+    assert WRAP_UP_NOTICE in str(seen_requests[-1].system_message.content)
+
+    # Provider structured-output final step runs with tools=[] and must never be blocked.
+    provider_final = ModelRequest(
+        model=ScriptedChatModel(script=[]),
+        messages=[HumanMessage("go"), fetch(0), fetch(1), write(0), write(1)],
+        tools=[],
+    )
+    await limit.awrap_model_call(provider_final, handler)
+    assert len(seen_requests) == 2
+
+    from csa.hooks.stack import LEAD_MIN_WORKSPACE_TURNS
+
+    lead_limit = next(
+        m for m in middleware_for("gcp_lead", make_ctx(s)) if isinstance(m, ToolTurnLimitMiddleware)
+    )
+    assert lead_limit._max_total == LEAD_MIN_WORKSPACE_TURNS
+
+
+async def test_policy_blocks_general_purpose_subagent(s: Settings) -> None:
+    from langchain_core.messages import ToolMessage
+
+    policy = next(
+        m for m in middleware_for("gcp_lead", make_ctx(s)) if isinstance(m, ToolPolicyMiddleware)
+    )
+
+    class Req:
+        def __init__(self, args: dict[str, Any]) -> None:
+            self.tool_call = {"name": "task", "args": args, "id": "t1"}
+
+    async def ok(_: Any) -> ToolMessage:
+        return ToolMessage(content="ok", tool_call_id="t1", name="task")
+
+    blocked = await policy.awrap_tool_call(Req({"subagent_type": "general-purpose"}), ok)  # type: ignore[arg-type]
+    assert isinstance(blocked, ToolMessage) and blocked.status == "error"
+    allowed = await policy.awrap_tool_call(Req({"subagent_type": "edge"}), ok)  # type: ignore[arg-type]
+    assert isinstance(allowed, ToolMessage) and allowed.content == "ok"

@@ -102,3 +102,28 @@ def test_postgres_store_semantic_search(postgres_settings: Settings) -> None:
     hits = store.search(ns, query="all data must stay in the EU", limit=1)
     assert [h.key for h in hits] == ["k1"]
     store.conn.close()  # type: ignore[union-attr]
+
+
+def test_build_embeddings_routes_ollama_without_tokenizing() -> None:
+    from langchain_openai import OpenAIEmbeddings
+
+    from csa.memory.store import build_embeddings
+
+    emb = build_embeddings("ollama:nomic-embed-text:latest")
+    assert isinstance(emb, OpenAIEmbeddings)
+    assert emb.model == "nomic-embed-text:latest"
+    assert emb.check_embedding_ctx_length is False
+    assert str(emb.openai_api_base).rstrip("/") == "http://127.0.0.1:11434/v1"
+
+
+async def test_aembed_texts_conforms_to_langgraph_ensure_embeddings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from langgraph.store.base import ensure_embeddings
+
+    from csa.memory import store as store_mod
+
+    monkeypatch.setattr(store_mod, "_STORE_EMBEDDINGS", FakeEmbeddings(768))
+    wrapped = ensure_embeddings(store_mod.aembed_texts)
+    vectors = await wrapped.aembed_documents(["brand guidelines video"])
+    assert len(vectors) == 1 and len(vectors[0]) == 768

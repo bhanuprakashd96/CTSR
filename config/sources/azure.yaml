@@ -389,6 +389,10 @@ docs_map:
       name: Azure Policy
       aliases: governance compliance initiative
       areas: [resource_hierarchy, org_policies, environments, compliance_mapping]
+    - root: https://learn.microsoft.com/en-us/azure/governance/management-groups/
+      name: Azure Management Groups
+      aliases: management groups hierarchy subscriptions governance
+      areas: [resource_hierarchy]
     - root: https://learn.microsoft.com/en-us/azure/virtual-network/
       name: Azure Virtual Network
       aliases: vnet subnet nsg
@@ -461,6 +465,10 @@ docs_map:
       name: Azure DNS
       aliases: dns zone
       areas: [networking, regions_residency]
+    - root: https://learn.microsoft.com/en-us/azure/cost-management-billing/costs/
+      name: Azure Cost Management
+      aliases: cost budget spending alerts billing
+      areas: [cost, tagging_cost_governance, quotas_limits]
     - root: https://learn.microsoft.com/en-us/azure/cost-management-billing/
       name: Microsoft Cost Management
       aliases: cost budget billing

@@ -134,9 +134,13 @@ class ReviewGateAck(Frozen):
 async def ask_missing_facts_node(state: DesignState, *, ctx: RunContext) -> Command[Any]:
     questions = list(state["brief"].missing_critical)
     reply = ask({"type": "missing_facts", "questions": questions}, MissingFactsAnswer)
+    answer = reply.answer.strip()
+    current = state["requirement"]
+    marker = f"Clarification: {answer}"
+    updated = current if marker in current else f"{current}\n\n{marker}"
     return Command(
         update={
-            "requirement": f"{state['requirement']}\n\nClarification: {reply.answer}",
+            "requirement": updated,
             "clarification_round": state.get("clarification_round", 0) + 1,
         },
         goto="framing",
@@ -263,14 +267,21 @@ class BudgetDecision(Frozen):
 async def budget_gate_node(state: DesignState, *, ctx: RunContext) -> Command[Any]:
     conflict = state["budget_conflict"]
     gap = conflict["gap_usd"]
-    payload = {
+    cost = state.get("cost")
+    expected = (
+        expected_monthly_usd(cost) if cost is not None else conflict.get("estimated_monthly_usd")
+    )
+    payload: dict[str, Any] = {
         "type": "budget_infeasible",
+        "origin": conflict.get("origin", "cost_review"),
         "gap_usd": gap,
         "cheapest_option": conflict["cheapest_option"],
         "budget_monthly_usd": effective_profile(state).budget_monthly_usd,
-        "expected_monthly_usd": expected_monthly_usd(state["cost"]),
+        "expected_monthly_usd": expected,
         "options": ["accept_overrun", "new_budget", "reduce_scope"],
     }
+    if reason := conflict.get("reason"):
+        payload["reason"] = reason
     reply = ask(payload, BudgetDecision)
     if reply.action == "accept_overrun":
         risk = AcceptedRisk(
@@ -283,19 +294,29 @@ async def budget_gate_node(state: DesignState, *, ctx: RunContext) -> Command[An
         decision = {"action": "accept_overrun", "accepted_gap_usd": gap}
         kept = [r for r in state.get("accepted_risks") or [] if r.source != "budget"]
         return Command(
-            update={"accepted_risks": Reset([*kept, risk]), "budget_decision": decision},
-            goto="review_board",
+            update={
+                "accepted_risks": Reset([*kept, risk]),
+                "budget_decision": decision,
+                "budget_conflict": None,
+            },
+            goto="review_board" if state.get("design") is not None else "cloud_design",
         )
     if reply.action == "new_budget":
-        areas = cost_driving_areas(state["cost"], state["design"])
+        design = state.get("design")
+        areas = (
+            cost_driving_areas(cost, design)
+            if (cost is not None and design is not None)
+            else []
+        )
         return Command(
             update={
+                "budget_conflict": None,
                 "budget_decision": {"action": "new_budget", "monthly_usd": reply.monthly_usd},
                 "profile_overrides": {
                     **state.get("profile_overrides", {}),
                     "budget_monthly_usd": reply.monthly_usd,
                 },
-                "rerun_areas": [a.value for a in areas],
+                "rerun_areas": [a.value for a in areas] or None,
                 "start_stage": "cloud_design",
             },
             goto="cloud_design",
@@ -456,13 +477,35 @@ async def requirement_placement_node(state: DesignState, *, ctx: RunContext) -> 
         update["program_id"] = final.target_program_id
     if target != here and final.placement == "existing_project":
         text = f"Placed in project {target}; refine that project to design it."
-        return _ended(state, text, {"reopen_notes": None})
+        return _ended(state, text, update)
     if target != here:
+        update |= refine_reset(state)
         update |= await _reopened(state, ctx)
         update |= {
-            "project_id": target, "requirement": final.requirement_text, "design": None,
-            "requirements": [], "rerun_areas": None, "start_stage": "framing",
-        }  # fmt: skip
+            "project_id": target,
+            "requirement": final.requirement_text,
+            "design": None,
+            "requirements": [],
+            "approaches": [],
+            "approach_record": None,
+            "stop_after_ideation": False,
+            "complexity": None,
+            "feasibility_records": [],
+            "cost": None,
+            "pillar_review": [],
+            "plan": None,
+            "package_path": None,
+            "manifest": None,
+            "version": None,
+            "compliance_block": None,
+            "budget_decision": None,
+            "approved_decomposition": None,
+            "clarification_round": 0,
+            "accepted_risks": Reset([]),
+            "exceptions": Reset([]),
+            "rerun_areas": None,
+            "start_stage": "framing",
+        }
         return Command(update=update, goto="framing")
     if not is_change:
         return Command(update=update, goto="framing")

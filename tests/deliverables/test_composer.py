@@ -163,14 +163,25 @@ async def test_error_gives_an_incomplete_partial_package(
     make_composer_ctx: Callable[..., RunContext], run_composer: Run, store: InMemoryStore
 ) -> None:
     ctx = make_composer_ctx()
-    state = make_state(error="spend limit exceeded", signoffs=[signed_by_human()])
+    state = make_state(
+        error="spend limit exceeded",
+        failed_stage="feasibility",
+        signoffs=[signed_by_human()],
+    )
     state.pop("design")  # type: ignore[misc]
 
     result = await run_composer(ctx, state)
 
     assert result["status"] == "incomplete"
-    assert "INCOMPLETE" in (Path(result["package_path"]) / "design.md").read_text()
+    pkg = Path(result["package_path"])
+    assert "INCOMPLETE" in (pkg / "design.md").read_text()
+    assert not (pkg / "design.docx").exists()
+    status_data = json.loads((pkg / "status.json").read_text())
+    assert status_data["status"] == "incomplete"
+    assert status_data["failed_stage"] == "feasibility"
+    assert status_data["resume_command"] == f"csa resume --thread {THREAD}"
     assert "partial: spend limit exceeded" in chat_text(result)
+    assert f"csa resume --thread {THREAD}" in chat_text(result)
     assert [v.status for v in await list_versions(store, ORG, PROJECT)] == ["incomplete"]
 
 
@@ -242,3 +253,29 @@ def test_blocking_risk_blocks_final_unless_its_rule_has_an_exception() -> None:
         design_status(make_state(signoffs=[signed_by_human()], accepted_risks=[nonblocking]))
         == "final"
     )
+
+
+async def test_version_conformance_feeds_impacted_by_standards(
+    make_composer_ctx: Callable[..., RunContext], run_composer: Run, store: InMemoryStore
+) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    from csa.standards.conformance import ControlAssessment, impacted_by_standards
+
+    ctx = make_composer_ctx()
+    assessment = ControlAssessment(
+        pack_id="owasp-top10",
+        control_id="A01",
+        status="met",
+        linked_ids=["rec-api_gateway"],
+    )
+    result = await run_composer(ctx, make_state(assessments=[assessment]))
+    assert result["version"].conformance == [assessment]
+
+    later = (datetime.now(UTC) + timedelta(seconds=10)).isoformat()
+    await store.aput(
+        NS.standards_changes(ORG),
+        "owasp-top10",
+        {"changes": [{"at": later, "control_ids": ["A01"]}]},
+    )
+    assert await impacted_by_standards(store, ORG) == [(PROJECT, ["A01"])]

@@ -112,3 +112,40 @@ def test_azure_view_uses_azure_icons(tmp_path: Path) -> None:
     assert "resources/azure/compute/function-apps.png" in svg
     assert "resources/azure/database/cosmos-db.png" in svg
     assert "resources/gcp" not in svg
+
+
+def test_mermaid_renders_sequence_view_as_sequence_diagram_and_groups_flowchart() -> None:
+    seq = DiagramView(
+        id="seq-job",
+        title="Async Video Job",
+        kind="sequence",
+        nodes=[
+            DiagramNode(id="u", label="Marketer", record_ids=[], external=True),
+            DiagramNode(id="api", label="Job API", record_ids=["r1"]),
+            DiagramNode(id="q", label="Pub/Sub", record_ids=["r2"]),
+        ],
+        edges=[
+            DiagramEdge(src="u", dst="api", label="POST /jobs", protocol="HTTPS"),
+            DiagramEdge(src="api", dst="q", label="publish async job", protocol="pubsub"),
+        ],
+    )
+    seq_text = to_mermaid(seq)
+    assert seq_text.startswith("%% Async Video Job\nsequenceDiagram")
+    assert 'actor n0 as "Marketer"' in seq_text
+    assert 'participant n1 as "Job API"' in seq_text
+    assert "n0->>n1: POST /jobs (HTTPS)" in seq_text
+    assert "n1-->>n2: publish async job (pubsub)" in seq_text
+
+    grouped = DiagramView(
+        id="sec",
+        title="Security",
+        kind="security",
+        nodes=[
+            DiagramNode(id="u", label="User", record_ids=[], external=True),
+            DiagramNode(id="api", label="Cloud Run", record_ids=["r1"], group="VPC Perimeter"),
+        ],
+        edges=[DiagramEdge(src="u", dst="api", label="IAP")],
+    )
+    sec_text = to_mermaid(grouped)
+    assert 'subgraph g0["VPC Perimeter"]' in sec_text
+    assert 'n1["Cloud Run"]' in sec_text

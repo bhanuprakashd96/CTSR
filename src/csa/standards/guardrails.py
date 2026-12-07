@@ -12,8 +12,20 @@ from csa.schemas.profile import OrgProfile
 from csa.standards.model import Control, StandardsPack
 
 RULE_SEPARATOR = ": "
+_AZURE_REGIONS = (
+    r"(?:east|west|central|northcentral|southcentral|westcentral)us\d*"
+    r"|(?:north|west)europe|(?:east|southeast)asia|japan(?:east|west)"
+    r"|australia(?:east|southeast|central2?)|(?:central|south|west)india"
+    r"|brazil(?:south|southeast)|canada(?:central|east)|uk(?:south|west)"
+    r"|france(?:central|south)|germany(?:westcentral|north)|norway(?:east|west)"
+    r"|sweden(?:central|south)|switzerland(?:north|west)|uae(?:north|central)"
+    r"|southafrica(?:north|west)|korea(?:central|south)"
+    r"|(?:qatar|poland|israel|mexico)central|(?:italy|newzealand)north|spaincentral"
+)
 REGION = re.compile(
-    r"\b(?:us|europe|asia|australia|northamerica|southamerica|me|africa)-[a-z]+\d+\b",
+    rf"\b(?:(?:us|europe|asia|australia|northamerica|southamerica|me|africa)-[a-z]+\d+"
+    rf"|(?:us-gov|us|eu|ap|ca|sa|me|af|il|cn)-(?:northeast|northwest|southeast|southwest|north|south|east|west|central)-\d+"
+    rf"|{_AZURE_REGIONS})\b",
     re.IGNORECASE,
 )
 THIRD_PARTY = ("oss", "third_party")
@@ -89,7 +101,9 @@ def _control_violations(record: DecisionRecord, control: Control, profile: OrgPr
     return []
 
 
-def _profile_violations(record: DecisionRecord, profile: OrgProfile) -> list[str]:
+def _profile_violations(
+    record: DecisionRecord, profile: OrgProfile, *, check_regions: bool = True
+) -> list[str]:
     if record.not_needed:
         return []
     out = [
@@ -100,6 +114,11 @@ def _profile_violations(record: DecisionRecord, profile: OrgProfile) -> list[str
         f"banned_license:{n}: {n} is banned by the organisation profile"
         for n in _banned_licenses(record, profile.banned_licenses)
     ]
+    if check_regions and profile.approved_regions:
+        out += [
+            f"approved_region:{r}: region {r} is not approved by the organisation profile"
+            for r in _regions_outside(record, profile.approved_regions)
+        ]
     return out
 
 
@@ -117,12 +136,16 @@ def check_hard_guardrails(
     profile: OrgProfile,
     exceptions: Sequence[ExceptionApproval] = (),
 ) -> list[str]:
-    """Violations of the profile's bans and of every `must` control with a machine check, plus
-    each deviation from a `must` control. Each is `"<rule>: <message>"`. A control an enterprise
-    pack overrides is already absent from `library`, so departing from it is allowed. A
-    violation whose rule an `ExceptionApproval` covers is suppressed."""
+    """Violations of the profile's bans and approved regions, plus every `must` control with a
+    machine check and each deviation from a `must` control. Each is `"<rule>: <message>"`. A
+    control an enterprise pack overrides is already absent from `library`, so departing from it
+    is allowed. A violation whose rule an `ExceptionApproval` covers is suppressed."""
     must = {c.id: c for p in library for c in p.controls if c.severity == "must"}
-    found = _profile_violations(record, profile)
+    has_region_check = any(
+        not record.not_needed and (c.check or {}).get("type") == "region_in" and _applies(c, record)
+        for c in must.values()
+    )
+    found = _profile_violations(record, profile, check_regions=not has_region_check)
     for control in must.values():
         if control.check:
             found += _control_violations(record, control, profile)

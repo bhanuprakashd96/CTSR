@@ -8,9 +8,11 @@ from evals.checks import (
     check_alternatives,
     check_answer_consistency,
     check_conformance,
+    check_consistency,
     check_coverage,
     check_diagrams,
     check_fmea,
+    check_implementation,
     check_model_surfaces,
     check_models_exist,
     check_profile_violations_flagged,
@@ -431,3 +433,19 @@ async def test_answer_consistency_drops_when_reasons_or_records_change() -> None
 
 async def test_answer_consistency_of_no_questions_is_one() -> None:
     assert await check_answer_consistency(_chat_graph({}), "t3", []) == 1.0
+
+
+def test_implementation_and_consistency_eval_checks() -> None:
+    from csa.schemas.design import CostEstimate
+
+    d = design_of(record(id="r1", layer="api_gateway"))
+    assert "diagram: missing required context view" in check_implementation(d, [req("REQ-1")])
+    assert "contracts: missing API endpoint specifications (/contracts/apis.json)" in (
+        check_implementation(d)
+    )
+    over = CostEstimate(
+        list_price_monthly_usd={"expected": 900.0}, by_record={}, evidence=[], within_budget=False
+    )
+    assert any("exceeds budget without an accepted overrun" in m for m in check_consistency(
+        {"design": d, "cost": over}
+    ))

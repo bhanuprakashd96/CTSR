@@ -417,3 +417,61 @@ async def test_aws_catalog_ids_such_as_amazon_s3_pass_the_catalog_critic(
     assert _catalog_defects(records, services, "aws") == [  # type: ignore[arg-type]
         "r2: catalog id 'Amazon Funky' is not in the AWS price list"
     ]
+
+
+async def test_aws_bulk_pricing_fallback_without_credentials(
+    s: Settings, client: httpx.AsyncClient, router: respx.MockRouter
+) -> None:
+    from csa.grounding.aws_backend import BULK_BASE_URL, BULK_INDEX_URL, PRICING_HOME_URL
+
+    router.get(BULK_INDEX_URL).respond(
+        json={
+            "offers": {
+                "AWSLambda": {
+                    "offerCode": "AWSLambda",
+                    "currentRegionIndexUrl": "/offers/v1.0/aws/AWSLambda/current/region_index.json",
+                    "currentVersionUrl": "/offers/v1.0/aws/AWSLambda/current/index.json",
+                }
+            }
+        }
+    )
+    router.get(f"{BULK_BASE_URL}/offers/v1.0/aws/AWSLambda/current/region_index.json").respond(
+        json={
+            "regions": {
+                "us-east-1": {
+                    "regionCode": "us-east-1",
+                    "currentVersionUrl": "/offers/v1.0/aws/AWSLambda/20261201/us-east-1/index.json",
+                }
+            }
+        }
+    )
+    sku_item = json.loads(product("S1", "Serverless", "USE1-Request", "0.0000002"))
+    router.get(
+        f"{BULK_BASE_URL}/offers/v1.0/aws/AWSLambda/20261201/us-east-1/index.json"
+    ).respond(
+        json={
+            "products": {"S1": sku_item["product"]},
+            "terms": {"OnDemand": {"S1": sku_item["terms"]["OnDemand"]}},
+        }
+    )
+    backend = AwsBackend(pricing=NoCredentials(), bedrock=NoCredentials(), client=client)
+    maps = {"aws": SourceMap.load(REPO_ROOT / "config" / "sources" / "aws.yaml")}
+    tools = GroundingTools(
+        s, cloud="aws", backend=backend, source_maps=maps, vendors=VENDORS, client=client,
+        clock=lambda: NOW,
+    )  # fmt: skip
+    out = json.loads(
+        await tools["aws_price_lookup"].ainvoke(
+            {"service": "Lambda", "region": "us-east-1", "query": "request"}
+        )
+    )
+    assert out["service"] == "AWSLambda" and out["total_matches"] == 1
+    assert out["source_url"] == PRICING_HOME_URL
+    assert out["products"][0]["sku"] == "S1"
+    assert await tools.service_names() == {"awslambda", "lambda"}
+    missing_region = json.loads(
+        await tools["aws_price_lookup"].ainvoke({"service": "Lambda", "region": "ap-south-9"})
+    )
+    assert missing_region["total_matches"] == 0 and missing_region["products"] == []
+    missing_service = json.loads(await tools["aws_price_lookup"].ainvoke({"service": "Nope"}))
+    assert missing_service["status"] == "NOT_FOUND"

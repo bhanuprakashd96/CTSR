@@ -262,3 +262,98 @@ async def test_review_gate_pauses_only_when_stage_listed(
     assert pause(bad)["error"]
     done = await graph.ainvoke(Command(resume={"decision": "continue"}), cfg("b"))
     assert done["stage_notes"][-1] == "reached:ideation"
+
+
+async def test_new_project_placement_clears_prior_project_design_state(
+    make_ctx: Callable[..., RunContext], store: InMemoryStore
+) -> None:
+    from datetime import UTC, datetime
+    from functools import partial
+
+    from langgraph.checkpoint.memory import InMemorySaver
+    from langgraph.graph import END, START, StateGraph
+
+    from csa.graph.state import DesignState
+    from csa.requirements.intake import IntakeResult
+    from csa.schemas.brief import Approach
+    from csa.schemas.design import AcceptedRisk, CloudDesign, CostEstimate, ExceptionApproval
+    from csa.stages.gates import requirement_placement_node
+
+    ctx = make_ctx(FakeAgentRunner({}))
+    builder = StateGraph(DesignState)
+    builder.add_node("requirement_placement", partial(requirement_placement_node, ctx=ctx))
+    builder.add_node("framing", lambda _state: {})
+    builder.add_edge(START, "requirement_placement")
+    builder.add_edge("framing", END)
+    mini = builder.compile(checkpointer=InMemorySaver(), store=store)
+
+    initial: dict[str, Any] = {
+        "org_id": "default",
+        "project_id": "p1",
+        "thread_id": "t1",
+        "requirement": "Old project",
+        "design": CloudDesign(cloud="gcp", records=[]),
+        "intake_result": IntakeResult(
+            requirement_text="New standalone service",
+            placement="new_project",
+            target_project_id="p2",
+        ),
+        "approaches": [Approach(name="A", kind="build", summary="x")],
+        "complexity": "complex",
+        "cost": CostEstimate(
+            list_price_monthly_usd={"expected": 250.0}, by_record={}, evidence=[]
+        ),
+        "plan": "step 1",
+        "package_path": "/tmp/pkg",
+        "budget_decision": {"action": "accept_risk"},
+        "accepted_risks": [
+            AcceptedRisk(id="r1", text="old risk", owner="alice", source="fmea", record_ids=[])
+        ],
+        "exceptions": [
+            ExceptionApproval(
+                id="e1",
+                rule="sec:1",
+                approver="alice",
+                reason="legacy",
+                at=datetime(2026, 12, 4, tzinfo=UTC),
+            )
+        ],
+        "clarification_round": 2,
+    }
+    paused = await mini.ainvoke(initial, cfg("t1"))
+    assert pause(paused)["type"] == "requirement_placement"
+    done = await mini.ainvoke(Command(resume={"decision": "accept"}), cfg("t1"))
+    assert done["project_id"] and done["project_id"] != "p1"
+    assert done["requirement"] == "New standalone service"
+    assert done["design"] is None
+    assert done["approaches"] == []
+    assert done["complexity"] is None
+    assert done["cost"] is None
+    assert done["plan"] is None
+    assert done["package_path"] is None
+    assert done["budget_decision"] is None
+    assert done["accepted_risks"] == []
+    assert done["exceptions"] == []
+    assert done["clarification_round"] == 0
+
+
+async def test_repeated_clarification_answer_is_not_duplicated(
+    make_ctx: MakeCtx, store: InMemoryStore
+) -> None:
+    runner = FakeAgentRunner(
+        {
+            "framing": [
+                framed(brief_over={"missing_critical": ["budget?"]}),
+                framed(brief_over={"missing_critical": ["budget?"]}),
+                framed(),
+            ]
+        }
+    )
+    graph = build_graph(make_ctx(runner), store)
+    config = cfg("dedup")
+
+    await graph.ainvoke(human("Video pipeline"), config)
+    await graph.ainvoke(Command(resume={"answer": "Budget is $3k/mo."}), config)
+    done = await graph.ainvoke(Command(resume={"answer": "Budget is $3k/mo."}), config)
+
+    assert done["requirement"].count("Clarification: Budget is $3k/mo.") == 1

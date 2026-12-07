@@ -18,6 +18,9 @@ from csa.hooks.policy import (
     host_allowed,
 )
 from csa.hooks.validation import OutputValidationMiddleware, Validator
+from csa.schemas.decision import COVERAGE_GROUPS
+
+LEAD_MIN_WORKSPACE_TURNS = len(COVERAGE_GROUPS) * 2 + 40
 
 
 def official_hosts(source_maps: Any) -> frozenset[str]:
@@ -46,14 +49,18 @@ def middleware_for(
     from the vendor registry; with the official hosts they form the fetch allow-list."""
     official = official_hosts(ctx.source_maps)
     allowed_hosts = official | vendor_hosts
+    allowed = set(ctx.settings.hooks.tool_policy.get(role, ()))
+    max_turns = ctx.settings.resilience.max_tool_turns
+    max_total = max(2 * max_turns, LEAD_MIN_WORKSPACE_TURNS) if "task" in allowed else None
     return [
         AuditMiddleware(role),
         BudgetMiddleware(ctx.budget, role, ctx.settings.resilience.model_usd_per_mtok),
-        ToolPolicyMiddleware(
-            role, set(ctx.settings.hooks.tool_policy.get(role, ())), allowed_hosts
+        ToolPolicyMiddleware(role, allowed, allowed_hosts),
+        ToolTurnLimitMiddleware(max_turns, max_total_turns=max_total),
+        ToolCacheMiddleware(
+            ctx.settings.cache.tool_ttl_s,
+            max_output_chars=ctx.settings.cache.tool_output_max_chars,
         ),
-        ToolTurnLimitMiddleware(ctx.settings.resilience.max_tool_turns),
-        ToolCacheMiddleware(ctx.settings.cache.tool_ttl_s),
         EvidenceStampMiddleware(
             ctx.settings.grounding.strip_query_params,
             lambda url: _tier(url, official, vendor_hosts),

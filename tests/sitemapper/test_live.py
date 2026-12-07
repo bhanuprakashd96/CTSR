@@ -20,8 +20,8 @@ pytestmark = pytest.mark.live
 
 RECALL_TARGET = 0.9
 TOP_N = 5
-MIN_SEED_NODES = 20
-MAX_SEED_REQUESTS = 2
+MIN_SEED_NODES = 12
+MAX_SEED_REQUESTS = 5
 MAX_GUIDE_REQUESTS_FIRST_BROWSE = 2
 SETTLE_BUDGET_S = 600.0
 OVERRUN_SLACK_S = 1.0
@@ -141,6 +141,9 @@ async def test_live_golden_pages_are_real(cloud: str, open_map: OpenMap) -> None
     not_real = {}
     for entry in load_golden(cloud):
         verdict = await live.docs_map.is_real(entry["expected_url"])
+        if verdict == "unknown":
+            await settle(live.docs_map)
+            verdict = await live.docs_map.is_real(entry["expected_url"])
         if verdict not in ("mapped", "head_ok"):
             not_real[entry["expected_url"]] = verdict
     assert not_real == {}

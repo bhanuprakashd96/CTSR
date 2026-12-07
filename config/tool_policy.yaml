@@ -95,7 +95,11 @@ arbiter: [load_skill, search_documents, search_standards, source_map_lookup, sea
   browse_docs, fetch_official_page, verify_claim]
 devils_advocate: [load_skill, search_documents, search_standards, source_map_lookup, search_gcp_docs, search_aws_docs, search_azure_docs,
   browse_docs, fetch_official_page, oss_project_info, web_search, fetch_community_page, verify_claim]
+independent_reviewer: [load_skill, search_documents, search_standards, source_map_lookup, search_gcp_docs, search_aws_docs, search_azure_docs,
+  browse_docs, fetch_official_page, verify_claim]
 refine: [load_skill, search_documents, search_standards]
+diagram_planner: [load_skill, search_documents, search_standards]
+diagrammer: [load_skill, search_shapes, get_drawio_reference, create_drawio_file, list_pages, get_page, set_page, open_drawio_xml, open_drawio_mermaid]
 requirements_analyst: [load_skill, search_documents, search_standards]
 document_extractor: [load_skill]
 eval_builder: [load_skill, search_gcp_docs, search_aws_docs, search_azure_docs, browse_docs, fetch_official_page, source_map_lookup]

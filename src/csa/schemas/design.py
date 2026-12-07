@@ -17,6 +17,15 @@ from csa.schemas.failure import (
     ResilienceTest,
     Threat,
 )
+from csa.schemas.implementation import (
+    ApiEndpoint,
+    DataStoreSpec,
+    EventContract,
+    IamBinding,
+    SloTarget,
+    StateTransition,
+    VerificationCase,
+)
 
 RiskSource = Literal[
     "budget", "compliance", "standards", "human_open", "signoff_withheld", "fmea",
@@ -54,6 +63,14 @@ class CloudDesign(Frozen):
     data_classes: list[DataClass] = []
     edge_cases: list[EdgeCase] = []
     resilience_tests: list[ResilienceTest] = []
+    api_endpoints: list[ApiEndpoint] = []
+    event_contracts: list[EventContract] = []
+    state_transitions: list[StateTransition] = []
+    data_stores: list[DataStoreSpec] = []
+    iam_bindings: list[IamBinding] = []
+    slo_targets: list[SloTarget] = []
+    verification_cases: list[VerificationCase] = []
+    drawio_xml: str | None = None
 
     def record(self, record_id: str) -> DecisionRecord:
         for r in self.records:

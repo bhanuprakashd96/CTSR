@@ -21,9 +21,11 @@ from csa.requirements.model import Requirement
 from csa.requirements.trace import TraceIndex
 from csa.review.critics import (
     conformance_defects,
+    consistency_defects,
     coverage_defects,
     diagram_defects,
     fmea_defects,
+    implementation_defects,
     model_defects,
     right_sizing_defects,
 )
@@ -164,6 +166,20 @@ def check_conformance(
     """Every in-scope control is assessed completely, and no `must` control stands as an
     unexcepted gap."""
     return [text for _, text, _ in conformance_defects(design, library, assessments, exceptions)]
+
+
+def check_implementation(
+    design: CloudDesign, requirements: Sequence[Requirement] = ()
+) -> list[str]:
+    """Required C4/sequence/deployment/security views, API/event/data/IAM/SLO contracts, and
+    requirement-linked verification tests."""
+    return implementation_defects(design, requirements)
+
+
+def check_consistency(state: Any) -> list[str]:
+    """Cross-document consistency across budget, pricing verification, launch stage, and
+    critical missing facts."""
+    return consistency_defects(state)
 
 
 def fmea_recall(design: CloudDesign, reference_failure_modes: Sequence[str]) -> float:

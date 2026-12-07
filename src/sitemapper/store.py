@@ -7,6 +7,7 @@ import threading
 from collections.abc import Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from datetime import UTC, datetime
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Literal, cast
 from urllib.parse import urlsplit
@@ -15,7 +16,25 @@ from sitemapper.models import Guide, GuideHit, GuideState, Node, NodeHit
 from sitemapper.urls import canonical_key
 
 NODE_BM25_WEIGHTS = (5.0, 3.0, 2.0)
+GUIDE_BM25_WEIGHTS = (3.0, 1.0)
 _TERM_RE = re.compile(r"[a-z0-9]+")
+_RAW_WORD_RE = re.compile(r"[A-Za-z0-9]+")
+_AWS_PREFIX_RE = re.compile(r"^AWS(?=[A-Z0-9])")
+_CAMEL_RE = re.compile(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
+_CONCEPT_RE = re.compile(r"\b(overview|concepts?|what is|introduction|fundamentals|about)\b")
+_GENERIC_GUIDE_WORDS = frozenset(
+    {
+        "aws", "amazon", "azure", "microsoft", "google", "cloud",
+        "service", "services", "management", "managed", "platform",
+        "reference", "guide", "system", "overview",
+    }
+)
+_GUIDE_BOILERPLATE = _GENERIC_GUIDE_WORDS | frozenset({"function", "functions", "key", "keys"})
+_EXAMPLE_NOISE_WORDS = (
+    "example", "cfn", "cli", "terraform", "sdk", "powershell", "tutorials",
+    "how-to", "howto", "troubleshoot", "migrat", "console", "api", "debug",
+    "getting-started", "release-notes", "changelog",
+)
 # Question filler. As prefix terms these ("a"*, "to"*) would match nearly every title and guide.
 _STOPWORDS = frozenset(
     "a about after again all also am an and any are as at be because been before being both but"
@@ -25,7 +44,7 @@ _STOPWORDS = frozenset(
     " using very was we were what when where which while who why will with would you your".split()
 )
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 _TABLES = ("sites", "guides", "guides_fts", "nodes", "nodes_fts", "robots", "aliases", "links")
 
 _SCHEMA = """
@@ -73,6 +92,159 @@ def _dt(value: str | None) -> datetime | None:
 def _terms(query: str) -> str:
     seen = dict.fromkeys(t for t in _TERM_RE.findall(query.lower()) if t not in _STOPWORDS)
     return " OR ".join(f'"{term}"*' for term in seen)
+
+
+def _query_terms(query: str) -> list[str]:
+    return list(dict.fromkeys(t for t in _TERM_RE.findall(query.lower()) if t not in _STOPWORDS))
+
+
+@lru_cache(maxsize=4096)
+def _segment_tokens(seg: str) -> tuple[str, ...]:
+    spaced = _CAMEL_RE.sub(" ", _AWS_PREFIX_RE.sub("AWS ", seg.replace("_", " ")))
+    return tuple(w.lower() for w in _RAW_WORD_RE.findall(spaced))
+
+
+def _url_tokens(url: str) -> str:
+    parts: list[str] = []
+    for seg in urlsplit(url).path.split("/"):
+        if seg:
+            parts.extend(_segment_tokens(seg))
+    return " ".join(parts)
+
+
+def _has_specific_guide_match(query_terms: Sequence[str], name: str, tokens: str) -> bool:
+    vocab = set(_TERM_RE.findall(name.lower())) | set(_TERM_RE.findall(tokens.lower()))
+    return any(
+        len(term) >= 2
+        and term not in _GENERIC_GUIDE_WORDS
+        and any(w.startswith(term) for w in vocab)
+        for term in query_terms
+    )
+
+
+def _route_score(
+    query_terms: Sequence[str],
+    name: str,
+    tokens: str,
+    bm25_neg: float,
+) -> float:
+    name_tokens = set(_TERM_RE.findall(name.lower()))
+    token_set = set(_TERM_RE.findall(tokens.lower()))
+    score = bm25_neg * 0.25
+    for term in query_terms:
+        if len(term) < 2:
+            continue
+        weight = 0.2 if term in _GUIDE_BOILERPLATE else 1.0
+        if any(w.startswith(term) for w in name_tokens):
+            score += 4.0 * weight
+        elif any(w.startswith(term) for w in token_set):
+            score += 1.6 * weight
+    return score
+
+
+@lru_cache(maxsize=8192)
+def _stem(word: str) -> str:
+    """Lightweight suffix stripper for title/slug rerank matching."""
+    w = word
+    if len(w) > 4 and w.endswith("ies"):
+        w = w[:-3] + "y"
+    elif len(w) > 4 and w.endswith("es") and w[-3] in "sxz":
+        w = w[:-2]
+    elif len(w) > 3 and w.endswith("s") and not w.endswith(("ss", "us", "is")):
+        w = w[:-1]
+    for suffix in ("ment", "ing", "ion", "ed"):
+        if len(w) - len(suffix) >= 3 and w.endswith(suffix):
+            w = w[: -len(suffix)]
+            break
+    if len(w) > 3 and w.endswith("e") and w[-2] not in "aeioy":
+        w = w[:-1]
+    return w
+
+
+def _term_matches(term: str, vocab: set[str]) -> bool:
+    if term in vocab or f"{term}s" in vocab:
+        return True
+    if len(term) <= 3:
+        return False
+    st = _stem(term)
+    for w in vocab:
+        if w.startswith(term):
+            return True
+        sw = _stem(w)
+        if sw == st:
+            return True
+        if len(st) >= 5 and len(sw) >= 5 and (sw.startswith(st) or st.startswith(sw)):
+            return True
+    return False
+
+
+def _rerank_score(
+    query_terms: Sequence[str],
+    guide_terms: set[str],
+    title: str,
+    url: str,
+    depth: int,
+    has_children: bool,
+    bm25_neg: float,
+) -> float:
+    title_low = title.lower()
+    title_tokens = [t for t in _TERM_RE.findall(title_low) if t not in _STOPWORDS]
+    title_set = set(title_tokens)
+    segs = [s for s in urlsplit(url).path.split("/") if s]
+    seg_toks = [_segment_tokens(s) for s in segs]
+    url_set = {t for toks in seg_toks for t in toks if t not in _STOPWORDS and t != "html"}
+    url_slug = segs[-1].lower() if segs else ""
+    slug_set = (
+        {t for t in seg_toks[-1] if t not in _STOPWORDS and t != "html"} if seg_toks else set()
+    )
+    combined = title_set | url_set
+
+    # Scale FTS5 BM25 down so rare-leaf IDF spikes don't overwhelm canonical conceptual pages.
+    score = bm25_neg * 0.25
+    distinct_hits = 0
+    matched_title = 0
+    matched_slug = 0
+    for term in query_terms:
+        if len(term) < 2:
+            continue
+        in_title = _term_matches(term, title_set)
+        in_url = _term_matches(term, url_set)
+        in_slug = in_url and _term_matches(term, slug_set)
+        if in_title:
+            matched_title += 1
+        if in_slug:
+            matched_slug += 1
+        if in_title or in_url:
+            weight = 0.7 if term in guide_terms else 1.5
+            score += (3.2 if in_title else 1.8) * weight
+            distinct_hits += 1
+
+    if len(query_terms) > 1:
+        score += 3.0 * (distinct_hits / len(query_terms))
+    if title_set and matched_title:
+        score += 4.0 * (matched_title / len(title_set))
+    if slug_set and matched_slug:
+        score += 3.5 * (matched_slug / len(slug_set))
+
+    # Conceptual/overview nodes live near the top of a guide tree; deep leaves often repeat
+    # sub-terms in long tutorial/example slugs.
+    score += max(0, 3 - depth) * 1.1
+    if has_children and depth <= 1 and distinct_hits > 0:
+        score += 1.6
+    if (_CONCEPT_RE.search(title_low) or "overview" in slug_set) and distinct_hits > 0:
+        score += 1.8
+
+    query_set = set(query_terms)
+    for noise in _EXAMPLE_NOISE_WORDS:
+        if noise in query_set:
+            continue
+        if noise in ("release-notes", "changelog") and noise in url_slug:
+            score -= 6.0
+        elif "-" in noise and noise in url_slug:
+            score -= 3.0
+        elif "-" not in noise and any(w.startswith(noise) for w in combined):
+            score -= 2.8
+    return score
 
 
 def _guide_from(row: Sequence[Any]) -> Guide:
@@ -319,7 +491,7 @@ class MapStore:
         if node.url is not None:
             db.execute(
                 "INSERT INTO nodes_fts(rowid, title, breadcrumbs, url_tokens) VALUES(?,?,?,?)",
-                (cur.lastrowid, node.title, " ".join(node.breadcrumbs), urlsplit(node.url).path),
+                (cur.lastrowid, node.title, " ".join(node.breadcrumbs), _url_tokens(node.url)),
             )
 
     def replace_guide_tree(
@@ -443,42 +615,97 @@ class MapStore:
         match = _terms(query)
         if not match:
             return []
+        pool = max(limit * 8, 40)
         rows = self._query(
             # seeded guides are the ones chosen for the caller's areas, so any match among them
             # beats an unseeded guide that happens to share a prefix (startupadvisor, "start"*)
-            "SELECT g.root, g.name, bm25(guides_fts) FROM guides_fts"
+            "SELECT g.root, g.name, bm25(guides_fts, ?, ?), g.tokens, g.seeded FROM guides_fts"
             " JOIN guides g ON g.id = guides_fts.rowid"
             " WHERE guides_fts MATCH ? AND g.site = ? AND COALESCE(g.toc_kind, '') != 'none'"
-            " ORDER BY g.seeded DESC, bm25(guides_fts) LIMIT ?",
-            (match, site, limit),
+            " ORDER BY g.seeded DESC, bm25(guides_fts, ?, ?) LIMIT ?",
+            (*GUIDE_BM25_WEIGHTS, match, site, *GUIDE_BM25_WEIGHTS, pool),
         )
-        return [GuideHit(root=r[0], name=r[1], score=-r[2]) for r in rows]
+        q_terms = _query_terms(query)
+        specific = [
+            pair
+            for pair in enumerate(rows)
+            if _has_specific_guide_match(q_terms, pair[1][1], pair[1][3])
+        ]
+        pool_rows = specific if specific else list(enumerate(rows))
+        ranked = sorted(
+            pool_rows,
+            key=lambda pair: (
+                0 if pair[1][4] else 1,
+                -_route_score(q_terms, pair[1][1], pair[1][3], -pair[1][2]),
+                pair[0],
+            ),
+        )
+        return [GuideHit(root=row[0], name=row[1], score=-row[2]) for _, row in ranked[:limit]]
 
     def search(self, query: str, *, guide_root: str, limit: int = 15) -> list[NodeHit]:
         match = _terms(query)
         if not match:
             return []
         rows = self._query(
-            f"SELECT {_NODE_HIT_COLUMNS} FROM nodes_fts JOIN nodes n ON n.rowid = nodes_fts.rowid"
+            f"SELECT {_NODE_HIT_COLUMNS}, n.depth, bm25(nodes_fts, ?, ?, ?), g.name"
+            " FROM nodes_fts JOIN nodes n ON n.rowid = nodes_fts.rowid"
             " JOIN guides g ON g.id = n.guide_id"
             " WHERE nodes_fts MATCH ? AND g.root = ? AND n.url IS NOT NULL"
-            " ORDER BY bm25(nodes_fts, ?, ?, ?) LIMIT ?",
-            (match, guide_root, *NODE_BM25_WEIGHTS, limit),
+            " ORDER BY bm25(nodes_fts, ?, ?, ?)",
+            (*NODE_BM25_WEIGHTS, match, guide_root, *NODE_BM25_WEIGHTS),
         )
-        return [_hit_from(r) for r in rows]
+        if not rows:
+            return []
+        q_terms = _query_terms(query)
+        guide_terms = set(_TERM_RE.findall(str(rows[0][8]).lower()))
+        ranked = sorted(
+            enumerate(rows),
+            key=lambda pair: (
+                -_rerank_score(
+                    q_terms,
+                    guide_terms,
+                    pair[1][0],
+                    pair[1][2],
+                    pair[1][6],
+                    bool(pair[1][5]),
+                    -pair[1][7],
+                ),
+                pair[0],
+            ),
+        )
+        return [_hit_from(row[:6]) for _, row in ranked[:limit]]
 
     def search_site(self, query: str, *, site: str, limit: int = 15) -> list[tuple[str, NodeHit]]:
         match = _terms(query)
         if not match:
             return []
+        pool = max(limit * 4, 60)
         rows = self._query(
-            f"SELECT g.root, {_NODE_HIT_COLUMNS} FROM nodes_fts"
+            f"SELECT g.root, {_NODE_HIT_COLUMNS}, n.depth, bm25(nodes_fts, ?, ?, ?), g.name,"
+            " g.seeded FROM nodes_fts"
             " JOIN nodes n ON n.rowid = nodes_fts.rowid JOIN guides g ON g.id = n.guide_id"
             " WHERE nodes_fts MATCH ? AND g.site = ? AND g.complete = 1 AND n.url IS NOT NULL"
             " ORDER BY bm25(nodes_fts, ?, ?, ?), g.seeded DESC LIMIT ?",
-            (match, site, *NODE_BM25_WEIGHTS, limit),
+            (*NODE_BM25_WEIGHTS, match, site, *NODE_BM25_WEIGHTS, pool),
         )
-        return [(r[0], _hit_from(r[1:])) for r in rows]
+        q_terms = _query_terms(query)
+        ranked = sorted(
+            enumerate(rows),
+            key=lambda pair: (
+                -_rerank_score(
+                    q_terms,
+                    set(_TERM_RE.findall(str(pair[1][9]).lower())),
+                    pair[1][1],
+                    pair[1][3],
+                    pair[1][7],
+                    bool(pair[1][6]),
+                    -pair[1][8],
+                )
+                - (0.5 if pair[1][10] else 0.0),
+                pair[0],
+            ),
+        )
+        return [(row[0], _hit_from(row[1:7])) for _, row in ranked[:limit]]
 
     def children_of(
         self, guide_root: str, parent_key: str | None, *, limit: int = 15, offset: int = 0

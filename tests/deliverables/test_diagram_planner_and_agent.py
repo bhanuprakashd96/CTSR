@@ -1,0 +1,289 @@
+from __future__ import annotations
+
+import shutil
+from pathlib import Path
+from xml.etree import ElementTree as ET
+
+import pytest
+from langchain_core.tools import tool
+
+from csa.config import Settings
+from csa.context import build_context
+from csa.deliverables.diagram_agent import (
+    DiagrammerOutput,
+    bridge_connection_fmeas,
+    generate_design_diagrams,
+    is_valid_drawio_xml,
+)
+from csa.deliverables.diagram_planner import (
+    DiagramPlan,
+    DiagramZone,
+    PlannedDiagram,
+    fallback_diagram_plan,
+    plan_diagrams,
+)
+from csa.deliverables.package import write_package
+from csa.prompts import PromptRegistry
+from csa.review.critics import diagram_defects
+from csa.schemas.decision import CoverageArea, DecisionRecord
+from csa.schemas.design import CloudDesign
+from csa.schemas.diagram import DiagramEdge, DiagramNode, DiagramView
+from csa.schemas.failure import Threat
+from csa.schemas.implementation import (
+    ApiEndpoint,
+    DataStoreSpec,
+    EventContract,
+    IamBinding,
+)
+from csa.skills.registry import SkillRegistry
+from tests.deliverables.conftest import MANIFEST, ORG, PROJECT, rec
+from tests.fakes import FakeAgentRunner
+
+
+def _rich_gcp_design() -> CloudDesign:
+    areas = [
+        (CoverageArea.waf_ddos, "Cloud Armor WAF"),
+        (CoverageArea.api_gateway, "Cloud Endpoints / Apigee"),
+        (CoverageArea.authentication, "Identity Platform OIDC"),
+        (CoverageArea.authorization, "IAM & RBAC"),
+        (CoverageArea.encryption, "Cloud KMS (CMEK)"),
+        (CoverageArea.networking, "Shared VPC + Private Service Connect"),
+        (CoverageArea.compute_model, "Cloud Run"),
+        (CoverageArea.models, "Gemini 2.5 Pro via Vertex AI"),
+        (CoverageArea.vector_db, "Vertex AI Vector Search"),
+        (CoverageArea.operational_db, "Cloud SQL for PostgreSQL"),
+        (CoverageArea.messaging_eventing, "Cloud Pub/Sub"),
+        (CoverageArea.monitoring, "Cloud Monitoring & Logging"),
+    ]
+    records: list[DecisionRecord] = []
+    for idx, (area, chosen) in enumerate(areas, 1):
+        records.append(rec(area, id=f"R-{idx:02d}", chosen=chosen))
+    return CloudDesign(
+        cloud="gcp",
+        records=records,
+        api_endpoints=[
+            ApiEndpoint(
+                id="API-01",
+                method="POST",
+                path="/v1/chat",
+                auth="OIDC Bearer JWT",
+                request_schema="query:str",
+                response_schema="answer:str,citations:list",
+                error_codes=["401", "429"],
+                idempotency="Idempotency-Key header",
+                rate_limit="100 req/min/user",
+                record_ids=["R-02", "R-07"],
+                requirement_ids=["R-1"],
+            )
+        ],
+        event_contracts=[
+            EventContract(
+                id="EV-01",
+                channel="projects/p/topics/ingest-docs",
+                producer="cloud-run-api",
+                consumer="index-worker",
+                payload_schema="doc_id:str,uri:str",
+                ordering_key="doc_id",
+                retry_policy="exponential backoff max 5",
+                dlq="projects/p/topics/ingest-dlq",
+                record_ids=["R-11"],
+                requirement_ids=["R-1"],
+            )
+        ],
+        data_stores=[
+            DataStoreSpec(
+                id="DS-01",
+                store="Cloud SQL PostgreSQL",
+                entity_or_prefix="sessions,messages",
+                keys_and_indexes="PRIMARY KEY (id), INDEX (user_id)",
+                encryption="CMEK Cloud KMS",
+                retention_and_deletion="90d retention, hard delete",
+                record_ids=["R-10"],
+                requirement_ids=["R-1"],
+            )
+        ],
+        iam_bindings=[
+            IamBinding(
+                principal="sa-api@p.iam.gserviceaccount.com",
+                resource="projects/p/topics/ingest-docs",
+                roles=["roles/pubsub.publisher"],
+                condition="resource.name.startsWith('projects/p/')",
+                trust_boundary="Compute -> Messaging",
+                record_ids=["R-04", "R-11"],
+            )
+        ],
+        threats=[
+            Threat(
+                id="T-01",
+                target="Edge Ingress",
+                stride="S",
+                description="Forged JWT",
+                mitigation="Verify OIDC signature via Identity Platform",
+                record_ids=["R-03"],
+            )
+        ],
+    )
+
+
+def test_fallback_diagram_plan_and_views_satisfy_all_c4_invariants(s: Settings) -> None:
+    design = _rich_gcp_design()
+    plan = fallback_diagram_plan(design, max_views=6)
+    kinds = [d.kind for d in plan.diagrams]
+    assert kinds[0] == "overview"
+    assert {"context", "deployment", "security", "sequence", "flow"} <= set(kinds)
+
+    ctx = build_context(s, runner=None)
+    import asyncio
+
+    result = asyncio.run(generate_design_diagrams(ctx, design))
+    assert diagram_defects(design.model_copy(update={"views": result.views})) == []
+    assert is_valid_drawio_xml(result.drawio_xml)
+    # Grouped views emit swimlane containers in Draw.io XML
+    pages = ET.fromstring(result.drawio_xml).findall("diagram")
+    assert pages[0].get("id") == "overview"
+    assert any("swimlane" in (c.get("style") or "") for c in pages[0].iter("mxCell"))
+
+
+async def test_diagram_planner_and_drawio_mcp_agent_pipeline(
+    s: Settings, tmp_path: Path
+) -> None:
+    design = _rich_gcp_design()
+    plan = DiagramPlan(
+        rationale="Two-tier plan with overview and request sequence.",
+        diagrams=[
+            PlannedDiagram(
+                id="overview",
+                title="Solution Overview",
+                kind="overview",
+                c4_level="L2",
+                purpose="Core tiers",
+                zones=[DiagramZone(name="Compute", record_ids=[r.id for r in design.records])],
+                record_ids=[r.id for r in design.records],
+                expands_to=["sequence"],
+            ),
+            PlannedDiagram(
+                id="sequence",
+                title="Chat Flow Sequence",
+                kind="sequence",
+                purpose="Request path",
+                layout_direction="TB",
+                record_ids=["R-02", "R-07", "R-08"],
+            ),
+        ],
+    )
+
+    @tool
+    def search_shapes(query: str) -> str:
+        """Fake @drawio/mcp shape search."""
+        return f"shape={query}"
+
+    @tool
+    def create_drawio_file(path: str, content: str) -> str:
+        """Fake @drawio/mcp create_drawio_file."""
+        return f"wrote {path}"
+
+    custom_xml = (
+        '<mxfile host="drawio-mcp">'
+        '<diagram id="overview" name="Solution Overview"><mxGraphModel><root>'
+        '<mxCell id="0"/><mxCell id="1" parent="0"/>'
+        '</root></mxGraphModel></diagram>'
+        '<diagram id="sequence" name="Chat Flow Sequence"><mxGraphModel><root>'
+        '<mxCell id="0"/><mxCell id="1" parent="0"/>'
+        "</root></mxGraphModel></diagram>"
+        "</mxfile>"
+    )
+    views = [
+        DiagramView(
+            id="overview",
+            title="Solution Overview",
+            kind="overview",
+            c4_level="L2",
+            nodes=[
+                DiagramNode(id="usr", label="User", record_ids=[], external=True, group="Users"),
+                DiagramNode(
+                    id="core",
+                    label="Cloud Run",
+                    record_ids=[r.id for r in design.records],
+                    expands_to="sequence",
+                    group="Compute",
+                ),
+            ],
+            edges=[DiagramEdge(src="usr", dst="core", label="HTTPS", protocol="https")],
+        ),
+        DiagramView(
+            id="sequence",
+            title="Chat Flow Sequence",
+            kind="sequence",
+            direction="TB",
+            nodes=[
+                DiagramNode(id="usr", label="User", record_ids=[], external=True),
+                DiagramNode(id="gw", label="API Gateway", record_ids=["R-02"]),
+                DiagramNode(id="run", label="Cloud Run", record_ids=["R-07"]),
+            ],
+            edges=[
+                DiagramEdge(src="usr", dst="gw", label="1. POST /v1/chat", protocol="https"),
+                DiagramEdge(src="gw", dst="run", label="2. Invoke Gemini", protocol="grpc"),
+            ],
+        ),
+    ]
+    runner = FakeAgentRunner(
+        {
+            "diagram_planner": [plan],
+            "diagrammer": [DiagrammerOutput(views=views, drawio_xml=custom_xml)],
+        }
+    )
+    ctx = build_context(
+        s,
+        runner=runner,
+        skills=SkillRegistry(s),
+        prompts=PromptRegistry(),
+        drawio_mcp_tools=(search_shapes, create_drawio_file),
+    )
+    planned = await plan_diagrams(ctx, design)
+    assert [d.id for d in planned.diagrams] == ["overview", "sequence"]
+
+    result = await generate_design_diagrams(
+        ctx, design, state={"project_id": PROJECT, "org_id": ORG}
+    )
+    assert result.used_mcp is True
+    assert result.drawio_xml == custom_xml
+    assert diagram_defects(design.model_copy(update={"views": result.views})) == []
+    # Verify MCP tools were exposed to diagrammer agent
+    diagrammer_call = next(c for c in runner.calls if c[0] == "diagrammer")
+    assert {"search_shapes", "create_drawio_file"} <= set(diagrammer_call[4])
+
+
+@pytest.mark.skipif(shutil.which("dot") is None, reason="graphviz not installed")
+def test_rendered_multi_tier_diagrams_and_drawio_output(s: Settings, tmp_path: Path) -> None:
+    design = _rich_gcp_design()
+    plan = fallback_diagram_plan(design, max_views=6)
+    assert len(plan.diagrams) >= 4
+    ctx = build_context(s, runner=None)
+    import asyncio
+
+    result = asyncio.run(generate_design_diagrams(ctx, design))
+    enriched = design.model_copy(
+        update={
+            "views": result.views,
+            "drawio_xml": result.drawio_xml,
+            "failure_modes": bridge_connection_fmeas(design, result.views),
+        }
+    )
+    pkg_dir = write_package(
+        {
+            "org_id": ORG,
+            "project_id": PROJECT,
+            "design": enriched,
+            "manifest": MANIFEST,
+            "requirements": [],
+        },
+        tmp_path / "pkg",
+    )
+    diagrams_dir = pkg_dir / "diagrams"
+    assert (diagrams_dir / "diagrams.drawio").is_file()
+    assert (diagrams_dir / "overview.png").stat().st_size > 1000
+    assert (diagrams_dir / "sequence.png").stat().st_size > 1000
+    assert "xmlns=\"http://www.w3.org/2000/svg\"" in (diagrams_dir / "sequence.svg").read_text()
+    # Check bridged FMEAs cover all view edges
+    targets = {f.target for f in enriched.failure_modes}
+    assert any("->" in t for t in targets)

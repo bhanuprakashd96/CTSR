@@ -14,7 +14,17 @@ from csa.deliverables.package import write_package
 from csa.deliverables.render import NOTE_FILE
 from csa.schemas.cloud import Cloud
 from csa.schemas.decision import COVERAGE_GROUPS, UNVERIFIED, CoverageArea
+from csa.schemas.design import CostEstimate
 from csa.schemas.diagram import DiagramEdge, DiagramView
+from csa.schemas.implementation import (
+    ApiEndpoint,
+    DataStoreSpec,
+    EventContract,
+    IamBinding,
+    SloTarget,
+    StateTransition,
+    VerificationCase,
+)
 from csa.schemas.manifest import RunManifest
 from tests.deliverables.conftest import BRIEF, MANIFEST, make_design, make_state, rec
 from tests.grounding.conftest import evidence
@@ -258,6 +268,8 @@ def test_export_adds_pdf_when_an_engine_is_configured(
 
     assert [p.name for p in outputs][-1] == "design.pdf"
     assert "--pdf-engine=xelatex" in calls[-1]
+    assert "--toc" in calls[0]
+    assert any(a.startswith("--reference-doc=") for a in calls[0])
 
 
 def test_not_needed_record_does_not_break_the_adr_section(package: Path) -> None:
@@ -323,3 +335,81 @@ def test_package_renders_with_the_design_cloud(
     write_package(state, tmp_path / "pkg")
 
     assert seen == ["aws"]
+
+
+def test_partial_post_ideation_package_keeps_traceability_and_preliminary_diagrams(
+    tmp_path: Path,
+) -> None:
+    state = make_state(manifest=MANIFEST, status="incomplete", error="feasibility timeout")
+    del state["design"]
+    out = write_package(state, tmp_path / "pkg")
+
+    trace = (out / "traceability.md").read_text()
+    assert "approach-1" in trace
+    assert (out / "diagrams" / "overview.mmd").is_file()
+    assert (out / "diagrams" / "diagrams.drawio").is_file()
+    assert "### Overview" in (out / "design.md").read_text()
+
+
+def test_implementation_tables_and_unverified_finops_gate_render(tmp_path: Path) -> None:
+    design = make_design().model_copy(
+        update={
+            "api_endpoints": [
+                ApiEndpoint(
+                    id="ep-1", method="POST", path="/jobs", auth="IAP",
+                    request_schema="{image_uri}", response_schema="{job_id}",
+                    error_codes=["403"], idempotency="key", rate_limit="30/min",
+                )
+            ],
+            "event_contracts": [
+                EventContract(
+                    id="ev-1", channel="jobs", producer="api", consumer="worker",
+                    payload_schema="{job_id}", dlq="jobs-dlq",
+                )
+            ],
+            "state_transitions": [
+                StateTransition(
+                    entity="Job", from_state="queued", trigger="pull", to_state="running"
+                )
+            ],
+            "data_stores": [
+                DataStoreSpec(
+                    id="ds-1", store="Firestore", entity_or_prefix="jobs",
+                    keys_and_indexes="id", encryption="CMEK", retention_and_deletion="90d",
+                )
+            ],
+            "iam_bindings": [
+                IamBinding(
+                    principal="sa-worker", resource="jobs", roles=["roles/pubsub.subscriber"]
+                )
+            ],
+            "slo_targets": [
+                SloTarget(id="slo-1", service="api", sli="p95", slo="<5m", alert_threshold=">4m")
+            ],
+            "verification_cases": [
+                VerificationCase(
+                    id="vc-1", kind="load", target="api", scenario="500/day",
+                    expected_result="p95<5m", requirement_ids=["REQ-1"],
+                )
+            ],
+        }
+    )
+    unverified_cost = CostEstimate(
+        list_price_monthly_usd={"low": 10.0, "expected": 20.0, "peak": 30.0},
+        by_record={},
+        evidence=[],
+        within_budget=None,
+    )
+    state = make_state(design=design, cost=unverified_cost, manifest=MANIFEST)
+    out = write_package(state, tmp_path / "pkg")
+    text = (out / "design.md").read_text()
+
+    assert "| ep-1 | POST | /jobs |" in text
+    assert "| ev-1 | jobs | api | worker |" in text
+    assert "| Job | queued | pull | running |" in text
+    assert "| ds-1 | Firestore | jobs | id | CMEK | 90d |" in text
+    assert "| sa-worker | jobs | roles/pubsub.subscriber |" in text
+    assert "| slo-1 | api | p95 | <5m |" in text
+    assert "| vc-1 | load | api | 500/day |" in text
+    assert "| Gate 7: FinOps & TCO Estimate | CONDITIONAL |" in text
+    assert "[Assumed at clarification cap] one region" in text

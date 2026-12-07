@@ -139,3 +139,40 @@ def test_guardrails_for_is_empty_when_nothing_applies() -> None:
         )
         == ""
     )
+
+
+def test_aws_and_azure_regions_matched_by_region_check_and_profile_regions() -> None:
+    lib = lib_with(
+        control(
+            "reg:eu", "must", check={"type": "region_in", "regions": ["eu-west-1", "westeurope"]}
+        )
+    )
+    assert (
+        check_hard_guardrails(record(chosen="Lambda", how="Deploy in eu-west-1"), lib, OrgProfile())
+        == []
+    )
+    assert (
+        check_hard_guardrails(
+            record(chosen="Functions", how="Deploy in westeurope"), lib, OrgProfile()
+        )
+        == []
+    )
+    assert [
+        violation_rule(v)
+        for v in check_hard_guardrails(
+            record(chosen="Lambda", how="Deploy in us-east-1"), lib, OrgProfile()
+        )
+    ] == ["reg:eu"]
+
+    # Without an applicable must region_in control, profile.approved_regions enforces region.
+    profile = OrgProfile(approved_regions=["eu-west-1", "westeurope"])
+    assert (
+        check_hard_guardrails(record(chosen="Lambda", how="Deploy in eu-west-1"), [], profile)
+        == []
+    )
+    assert [
+        violation_rule(v)
+        for v in check_hard_guardrails(
+            record(chosen="Functions", how="Deploy in eastus"), [], profile
+        )
+    ] == ["approved_region:eastus"]

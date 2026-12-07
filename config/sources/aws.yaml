@@ -403,10 +403,11 @@ docs_map:
               ai_evaluation, guardrails]
     - root: https://docs.aws.amazon.com/wellarchitected/latest/framework/
       name: AWS Well-Architected Framework
-      aliases: pillars best practices
+      aliases: pillars best practices cost allocation tags
       areas: [disaster_recovery, multizone_failover, availability_slo, ci_cd, versioning,
               release_strategy, rollback, incident_management, runbooks, testing_strategy,
-              evaluation, output_delivery, circuit_breaking, graceful_degradation]
+              evaluation, output_delivery, circuit_breaking, graceful_degradation,
+              cost, tagging_cost_governance]
     - root: https://docs.aws.amazon.com/general/latest/gr/
       name: AWS General Reference
       aliases: service quotas endpoints

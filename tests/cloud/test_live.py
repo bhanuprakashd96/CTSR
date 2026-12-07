@@ -7,7 +7,9 @@ import os
 from functools import partial
 from typing import Any
 
+import google.auth
 import pytest
+from google.auth.exceptions import DefaultCredentialsError
 from langgraph.graph import END, START, StateGraph
 from langgraph.store.memory import InMemoryStore
 
@@ -29,6 +31,21 @@ from csa.standards.library import load_library
 from tests.conftest import REPO_ROOT
 
 pytestmark = pytest.mark.live
+
+
+def _has_gcp_credentials() -> bool:
+    if not os.environ.get("GOOGLE_API_KEY"):
+        return False
+    try:
+        google.auth.default()
+    except DefaultCredentialsError:
+        return False
+    return True
+
+
+needs_gcp_credentials = pytest.mark.skipif(
+    not _has_gcp_credentials(), reason="no GOOGLE_API_KEY or GCP ADC"
+)
 
 
 async def design_for(requirement: str) -> CloudDesign:
@@ -76,6 +93,7 @@ async def design_for(requirement: str) -> CloudDesign:
     return out["design"]  # type: ignore[no-any-return]
 
 
+@needs_gcp_credentials
 async def test_faq_chatbot_covers_every_group_with_official_evidence() -> None:
     design = await design_for("An internal FAQ chatbot for 200 employees.")
     layers = {r.layer for r in design.records}
@@ -87,6 +105,7 @@ async def test_faq_chatbot_covers_every_group_with_official_evidence() -> None:
     assert [v.kind for v in design.views].count("overview") == 1
 
 
+@needs_gcp_credentials
 async def test_named_video_model_cites_both_surfaces() -> None:
     design = await design_for(
         "Generate 8-second product videos from catalogue photos using Veo 3 for our web shop."

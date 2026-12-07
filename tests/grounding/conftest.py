@@ -16,6 +16,7 @@ from csa.grounding.evidence import load_vendors
 from csa.grounding.gcp_backend import GcpBackend
 from csa.grounding.source_map import SourceMap, load_source_maps
 from csa.grounding.tools import GroundingTools
+from csa.memory.store import NS
 from csa.schemas.decision import Alternative, DecisionRecord, Evidence
 from tests.conftest import REPO_ROOT
 
@@ -116,7 +117,7 @@ async def ledger(
 ) -> None:
     for url in urls:
         await store.aput(
-            ("evidence", org, project),
+            NS.evidence(org, project),
             hashlib.sha256(url.encode()).hexdigest(),
             {"url": url, "sha256": "x", "retrieved_at": NOW.isoformat(), "tier": "official"},
         )

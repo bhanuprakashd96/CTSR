@@ -45,15 +45,14 @@ cp .env.example .env         # secrets and the required model ids; see below
    Tables are created on first use.
 3. **Graphviz.** Install it (`brew install graphviz`) so `dot` is on `PATH`; without it the
    package is still produced but diagram PNG/SVG files are skipped, with a note in the package.
-4. **Dev server and chat UI.** Generate `langgraph.json` (it carries the store's embedding model
-   and dimensions from config), then start the server:
+4. **Dev server and dedicated chat UI.** Generate `langgraph.json` (it carries the store's embedding model
+   and dimensions from config), start the LangGraph dev server, and launch the dedicated Architect Studio UI:
    ```bash
    uv run csa config emit-langgraph
-   uv run langgraph dev
+   uv run langgraph dev --allow-blocking
+   uv run csa ui              # http://127.0.0.1:3000
    ```
-   Open the [Agent Chat UI](https://github.com/langchain-ai/agent-chat-ui) and point it at the
-   dev server (graph id `csa`). Chat there: the first message is the requirement, and human
-   pauses appear as interrupts you answer in the UI.
+   Open `http://127.0.0.1:3000` (or [Agent Chat UI](https://github.com/langchain-ai/agent-chat-ui) pointed at `:2024`). Chat there: the first message is the requirement, human pauses appear as interactive forms, and generated `arc42` deliverables/diagrams preview inline in the right workbench.
 
 ## Configuration
 

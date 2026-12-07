@@ -20,6 +20,9 @@ from csa.schemas.cloud import Cloud
 SEARCH_TOOL_MARKER = "docs_search"
 PRICES_URL = "https://prices.azure.com/api/retail/prices"
 AZURE_MAX_PAGES = 10
+AZURE_RATE_LIMIT_RETRIES = 3
+AZURE_RETRY_BASE_S = 1.0
+AZURE_MAX_RETRY_DELAY_S = 10.0
 PRICE_FIELDS = (
     "skuName", "productName", "serviceName", "armRegionName", "meterName", "unitOfMeasure",
     "retailPrice", "currencyCode", "type", "effectiveStartDate",
@@ -30,6 +33,16 @@ DEFAULT_TOOL_TIMEOUT_S = 30.0
 
 def _odata_literal(value: str) -> str:
     return "'" + value.replace("'", "''") + "'"
+
+
+def _retry_delay_s(response: httpx.Response, attempt: int) -> float:
+    raw = response.headers.get("retry-after")
+    if raw:
+        try:
+            return min(max(float(raw), 0.5), AZURE_MAX_RETRY_DELAY_S)
+        except ValueError:
+            pass
+    return float(min(AZURE_RETRY_BASE_S * (2**attempt), AZURE_MAX_RETRY_DELAY_S))
 
 
 def project_price(item: dict[str, Any]) -> dict[str, Any]:
@@ -75,9 +88,7 @@ class AzureBackend:
         items: list[dict[str, Any]] = []
         next_url = source_url
         for _ in range(AZURE_MAX_PAGES):
-            response = await self._client.get(next_url)
-            response.raise_for_status()
-            body = response.json()
+            body = await self._get_json(next_url)
             items += body.get("Items", [])
             next_url = body.get("NextPageLink") or ""
             if not next_url:
@@ -118,11 +129,22 @@ class AzureBackend:
         async with asyncio.timeout(self._timeout_s):
             return {name for name in wanted if await self._has_service(name)}
 
+    async def _get_json(
+        self, url: str, *, params: dict[str, str] | None = None
+    ) -> dict[str, Any]:
+        for attempt in range(AZURE_RATE_LIMIT_RETRIES + 1):
+            response = await self._client.get(url, params=params)
+            if response.status_code == 429 and attempt < AZURE_RATE_LIMIT_RETRIES:
+                await asyncio.sleep(_retry_delay_s(response, attempt))
+                continue
+            response.raise_for_status()
+            return dict(response.json())
+        raise AssertionError("unreachable")  # pragma: no cover
+
     async def _has_service(self, name: str) -> bool:
         if name not in self._known_services:
             # serviceName eq is case-sensitive and the API ignores $top
             odata = f"tolower(serviceName) eq {_odata_literal(name.lower())}"
-            response = await self._client.get(PRICES_URL, params={"$filter": odata})
-            response.raise_for_status()
-            self._known_services[name] = bool(response.json().get("Items"))
+            body = await self._get_json(PRICES_URL, params={"$filter": odata})
+            self._known_services[name] = bool(body.get("Items"))
         return self._known_services[name]

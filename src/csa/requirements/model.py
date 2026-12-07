@@ -9,6 +9,10 @@ from csa.schemas.base import Frozen
 
 RequirementKind = Literal["functional", "non_functional"]
 RequirementStatus = Literal["active", "changed", "withdrawn"]
+RequirementPriority = Literal["must", "should", "could"]
+VerificationMethod = Literal[
+    "unit", "integration", "e2e", "load", "security", "dr", "ai_eval", "inspection"
+]
 
 
 class RequirementRevision(Frozen):
@@ -27,6 +31,9 @@ class Requirement(Frozen):
     project_id: str
     program_id: str | None = None
     history: list[RequirementRevision]
+    priority: RequirementPriority = "must"
+    acceptance_criteria: str = ""
+    verification_method: VerificationMethod = "integration"
 
     @property
     def is_live(self) -> bool:

@@ -19,7 +19,7 @@ import httpx
 from langchain_core.tools import BaseTool, StructuredTool
 from langgraph.config import get_store
 
-from csa.cloud.profiles import profile_for
+from csa.cloud.profiles import library_for_cloud, profile_for
 from csa.config import Settings
 from csa.grounding import fetch as fetching
 from csa.grounding.aws_backend import AwsBackend, client_config, price_pages
@@ -53,9 +53,12 @@ from csa.grounding.source_map import SourceMap
 from csa.hooks.evidence import Clock, utcnow
 from csa.hooks.policy import host_allowed
 from csa.memory.documents import search_documents as find_documents
-from csa.runtime.attempts import run_identity
+from csa.memory.store import NS
+from csa.runtime.attempts import run_config, run_identity
 from csa.schemas.cloud import Cloud
 from csa.schemas.decision import CoverageArea, Evidence, EvidenceKind
+from csa.schemas.profile import OrgProfile
+from csa.standards.library import _standards_hosts, load_library, standards_search_tool
 from sitemapper.docsmap import BrowseResult, DocsMap
 from sitemapper.models import NodeHit, approx_tokens
 from sitemapper.store import MapStore
@@ -241,6 +244,7 @@ class GroundingTools:
         self._docs_map = docs_map
         self._allowed = self._map.official_hosts() | all_vendor_hosts(vendors)
         self._oss = OssClient(client)
+        self._standards_cache: tuple[tuple[Any, ...], BaseTool] | None = None
         self._tools = self._build_tools()
 
     @classmethod
@@ -256,7 +260,10 @@ class GroundingTools:
         key = settings.secrets.google_api_key
         api_key = key.get_secret_value() if key else ""
         if not api_key:
-            log.warning("GOOGLE_API_KEY unset; GCP docs search and pricing report UNVERIFIED")
+            log.warning(
+                "GOOGLE_API_KEY unset; GCP pricing uses public cloud.google.com pricing pages "
+                "and GCP docs search relies on browse_docs"
+            )
         else:
             try:
                 docs_tools = await load_gcp_docs_tools(api_key)
@@ -278,11 +285,18 @@ class GroundingTools:
         config = client_config(timeout_s)
         docs_map = open_docs_map(settings, source_maps, client)
         backends: dict[Cloud, CloudBackend] = {
-            "gcp": GcpBackend(api_key, client, docs_tools=docs_tools),
+            "gcp": GcpBackend(
+                api_key,
+                client,
+                docs_tools=docs_tools,
+                timeout_s=timeout_s,
+                price_page_urls=price_pages(source_maps["gcp"]),
+            ),
             "aws": AwsBackend(
                 docs_tools=aws_docs_tools,
                 pricing=boto3.client("pricing", region_name=PRICE_LIST_REGION, config=config),
                 bedrock=boto3.client("bedrock", region_name=bedrock_region(), config=config),
+                client=client,
                 timeout_s=timeout_s,
                 price_page_urls=price_pages(source_maps["aws"]),
             ),
@@ -327,7 +341,13 @@ class GroundingTools:
         fallback: Callable[[], Awaitable[Any]] | None = None,
     ) -> GroundedResult:
         return await with_fallback(
-            primary, fallback, claim, kind, backoff_s=self.settings.grounding.backoff_base_s
+            primary,
+            fallback,
+            claim,
+            kind,
+            backoff_s=self.settings.grounding.backoff_base_s,
+            retry_attempts=self.settings.grounding.retry_attempts,
+            timeout_s=self.settings.resilience.tool_timeout_s,
         )
 
     async def _official_page(self, url: str) -> FetchedPage:
@@ -552,21 +572,62 @@ class GroundingTools:
             except (RuntimeError, KeyError):
                 return "[]"  # outside a graph run there is no store
             try:
-                hits = await find_documents(
-                    store,
-                    self.settings.org_id,
-                    run_identity().project_id,
-                    query,
-                    self.settings.memory.search_limit,
-                )
+                async with asyncio.timeout(self.settings.resilience.tool_timeout_s):
+                    hits = await find_documents(
+                        store,
+                        self.settings.org_id,
+                        run_identity().project_id,
+                        query,
+                        self.settings.memory.search_limit,
+                    )
             except Exception as e:
                 log.warning("document search failed", exc_info=True)
                 return status_json("UNVERIFIED", type(e).__name__)
             return json.dumps(hits)
 
-        async def search_standards(query: str) -> str:
-            """Search the applicable standards and controls."""
-            return "[]"
+        async def search_standards(query: str = "", url: str | None = None) -> str:
+            """Search the applicable standards, controls and the organisation's imported SOPs. Pass
+            `url` (an official standards page cited by a control) for a deeper lookup of that
+            page."""
+            try:
+                store = get_store()
+            except (RuntimeError, KeyError):
+                return "[]"
+            org_id = str(run_config().get("org_id", self.settings.org_id))
+            try:
+                async with asyncio.timeout(self.settings.resilience.tool_timeout_s):
+                    item = await store.aget(NS.profile(org_id), "current")
+                    profile = OrgProfile.model_validate(item.value) if item else OrgProfile()
+                    library = library_for_cloud(
+                        await load_library(self.settings, profile, store, org_id), self.cloud
+                    )
+                    key = (
+                        id(store),
+                        org_id,
+                        tuple((p.id, p.version, len(p.controls)) for p in library),
+                    )
+                    if self._standards_cache is None or self._standards_cache[0] != key:
+                        hosts = _standards_hosts(library)
+
+                        async def fetch_standard(target: str) -> FetchedPage:
+                            return await fetching.fetch_official_page(
+                                target, client=self._client, allowed=hosts
+                            )
+
+                        tool = standards_search_tool(
+                            library,
+                            store,
+                            fetch_standard,
+                            org_id=org_id,
+                            max_page_chars=max_chars,
+                        )
+                        self._standards_cache = (key, tool)
+                    return str(
+                        await self._standards_cache[1].ainvoke({"query": query, "url": url})
+                    )
+            except Exception as e:
+                log.warning("standards search failed", exc_info=True)
+                return status_json("UNVERIFIED", type(e).__name__)
 
         async def browse_docs(
             query: str = "", guide: str | None = None, node: str | None = None, offset: int = 0

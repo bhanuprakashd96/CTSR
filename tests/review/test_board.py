@@ -6,7 +6,14 @@ from langgraph.store.memory import InMemoryStore
 from langgraph.types import Command
 
 from csa.graph.state import DesignState
-from csa.review.board import ArbiterOutput, arbiter_rebut, arbiter_rule, signoffs_for
+from csa.review.board import (
+    ArbiterOutput,
+    IndependentFinding,
+    IndependentReviewOutput,
+    arbiter_rebut,
+    arbiter_rule,
+    signoffs_for,
+)
 from csa.review.critics import make_objection
 from csa.review.external import final_blockers
 from csa.review.stakeholders import RaisedObjection, StakeholderOutput
@@ -222,3 +229,30 @@ def test_final_blockers_need_the_human_signoff_even_when_external_review_is_off(
                          record_ids=[])  # fmt: skip
     off: Any = {"external_review": False, "accepted_risks": [open_]}
     assert final_blockers(off) == [unsigned, "open human objection: use AlloyDB"]
+
+
+async def test_independent_reviewer_runs_when_model_override_configured(
+    make_ctx: MakeCtx, store: InMemoryStore, s: Any
+) -> None:
+    from dataclasses import replace
+
+    finding = IndependentFinding(
+        record_id="r1",
+        text="ADR claims $3k budget fit despite $23k projection",
+        blocking=True,
+    )
+    runner = ReviewRunner(
+        {"independent_reviewer": [IndependentReviewOutput(findings=[finding])]}
+    )
+    models = s.models.model_copy(
+        update={"overrides": {"independent_reviewer": "anthropic:claude-sonnet"}}
+    )
+    custom = s.model_copy(update={"models": models})
+    ctx = replace(make_ctx(runner), settings=custom)
+    values, _ = await settle(ctx, store, debate_round=3)
+    assert "independent_reviewer" in runner.roles()
+    assert any(
+        o.raised_by == "independent_reviewer" and o.severity == "must"
+        for o in values["objections"]
+    )
+    assert any("independent_reviewer" in b for b in final_blockers(values))

@@ -14,7 +14,7 @@ from csa.cloud.profiles import library_for_cloud, profile_for, source_map_for
 from csa.config import load_thresholds
 from csa.context import RunContext
 from csa.graph.state import DesignState, design_cloud, effective_profile
-from csa.grounding.backend import catalog_key
+from csa.grounding.backend import catalog_key, model_matches
 from csa.grounding.checks import evidence_defects, model_surface_defects
 from csa.program.model import Interface, Program, SharedDecision
 from csa.requirements.registry import RequirementRegistry
@@ -94,7 +94,7 @@ async def coverage_critic(state: DesignState, ctx: RunContext) -> list[Objection
     """Every coverage area has a decision or a `not_needed` record with a reason and a flip
     condition."""
     return [
-        make_objection("coverage_critic", text, target=area)
+        make_objection("coverage_critic", text, target=area, severity="must")
         for area, text in coverage_defects(state["design"])
     ]
 
@@ -115,7 +115,7 @@ async def grounding_critic(state: DesignState, ctx: RunContext) -> list[Objectio
             docs_map=ctx.docs_map,
         )  # fmt: skip
         out += [
-            make_objection("grounding_critic", d, record_id=r.id)
+            make_objection("grounding_critic", d, record_id=r.id, severity="must")
             for d in defects
             if not _missing_kind(r, d)
         ]
@@ -133,7 +133,10 @@ async def research_completeness_critic(state: DesignState, ctx: RunContext) -> l
         missing = sorted(source_map.required_kinds(r, profile) - present)
         defects = [f"{r.id}: missing {k} evidence" for k in missing]
         defects += model_surface_defects(r, source_map, design_cloud(state))
-        out += [make_objection("research_completeness_critic", d, record_id=r.id) for d in defects]
+        out += [
+            make_objection("research_completeness_critic", d, record_id=r.id, severity="must")
+            for d in defects
+        ]
     return out
 
 
@@ -166,7 +169,7 @@ def model_defects(
             out.append(f"{r.id}: model lifecycle could not be read from the catalog")
             continue
         chosen = r.chosen.lower()
-        hits = [m for m in catalog if m.model_id.lower() in chosen]
+        hits = [m for m in catalog if model_matches(m.model_id, chosen)]
         out += [
             f"{r.id}: model {m.model_id} is {m.launch_stage or m.version_state}"
             for m in hits
@@ -283,7 +286,7 @@ def diagram_defects(design: CloudDesign) -> list[str]:
 async def diagram_critic(state: DesignState, ctx: RunContext) -> list[Objection]:
     """The diagram defects of the design (see `diagram_defects`) as objections."""
     return [
-        make_objection("diagram_critic", d, target=d.split(":", 1)[0])
+        make_objection("diagram_critic", d, target=d.split(":", 1)[0], severity="must")
         for d in diagram_defects(state["design"])
     ]
 
@@ -327,7 +330,7 @@ def fmea_defects(design: CloudDesign) -> list[str]:
 async def failure_mode_critic(state: DesignState, ctx: RunContext) -> list[Objection]:
     """The FMEA defects of the design (see `fmea_defects`) as objections."""
     return [
-        make_objection("failure_mode_critic", d, target=d.split(":", 1)[0])
+        make_objection("failure_mode_critic", d, target=d.split(":", 1)[0], severity="must")
         for d in fmea_defects(state["design"])
     ]
 
@@ -354,6 +357,7 @@ async def traceability_critic(state: DesignState, ctx: RunContext) -> list[Objec
                 text,
                 record_id=o if o in records else None,
                 target=None if o in records else o,
+                severity="must",
             )
         )
     return out
@@ -529,6 +533,135 @@ async def program_consistency_critic(state: DesignState, ctx: RunContext) -> lis
     return out
 
 
+REQUIRED_VIEWS = ("context", "overview", "sequence", "deployment", "security")
+_API_AREAS = frozenset(
+    {
+        CoverageArea.api_gateway,
+        CoverageArea.api_integration,
+        CoverageArea.compute_model,
+        CoverageArea.output_delivery,
+    }
+)
+_EVENT_AREAS = frozenset({CoverageArea.messaging_eventing, CoverageArea.workflow_orchestration})
+_DATA_AREAS = frozenset(
+    {
+        CoverageArea.operational_db,
+        CoverageArea.analytical_db,
+        CoverageArea.vector_db,
+        CoverageArea.caching,
+        CoverageArea.storage,
+        CoverageArea.backup_retention,
+    }
+)
+_IAM_AREAS = frozenset(
+    {
+        CoverageArea.authentication,
+        CoverageArea.authorization,
+        CoverageArea.access_control,
+        CoverageArea.encryption,
+    }
+)
+_SLO_AREAS = frozenset(
+    {
+        CoverageArea.availability_slo,
+        CoverageArea.monitoring,
+        CoverageArea.observability,
+        CoverageArea.alerting,
+    }
+)
+
+
+def implementation_defects(
+    design: CloudDesign, requirements: Sequence[Any] = ()
+) -> list[str]:
+    """Missing enterprise implementation deliverables: required C4/sequence/deployment/security
+    views, API/event/data/IAM/SLO specs for active layers, and requirement-linked test cases."""
+    out: list[str] = []
+    kinds = {v.kind for v in design.views}
+    for req_kind in REQUIRED_VIEWS:
+        if req_kind not in kinds:
+            out.append(f"diagram: missing required {req_kind} view")
+    active_layers = {r.layer for r in _active(design) if r.layer is not None}
+    if active_layers & _API_AREAS and not design.api_endpoints:
+        out.append("contracts: missing API endpoint specifications (/contracts/apis.json)")
+    if active_layers & _EVENT_AREAS and not design.event_contracts:
+        out.append("contracts: missing event/queue contracts (/contracts/events.json)")
+    if active_layers & _DATA_AREAS and not design.data_stores:
+        out.append("contracts: missing data store specifications (/contracts/data_models.json)")
+    if active_layers & _IAM_AREAS and not design.iam_bindings:
+        out.append("contracts: missing IAM permission matrix (/contracts/iam_matrix.json)")
+    if active_layers & _SLO_AREAS and not design.slo_targets:
+        out.append("operations: missing SLI/SLO and alert targets (/operations/slos.json)")
+    live = [r for r in requirements if hasattr(r, "id") and r.is_live]
+    if live:
+        if not design.verification_cases:
+            out.append(
+                "quality: missing requirement verification test plan (/quality/test_plan.json)"
+            )
+        else:
+            index = TraceIndex.build(design, live)
+            for req in live:
+                if not index.touches(req.id)["tests"]:
+                    out.append(f"{req.id}: live requirement has no linked verification test")
+    return out
+
+
+async def implementation_critic(state: DesignState, ctx: RunContext) -> list[Objection]:
+    """Requires C4/sequence/deployment/security views, API/event/data/IAM/SLO contracts, and
+    requirement-linked verification tests."""
+    out = implementation_defects(state["design"], state.get("requirements") or [])
+    return [
+        make_objection("implementation_critic", d, target=d.split(":", 1)[0], severity="must")
+        for d in out
+    ]
+
+
+def consistency_defects(state: DesignState) -> list[str]:
+    """Cross-document contradictions: unresolved budget/price/launch-stage conflicts or
+    unacknowledged critical gaps."""
+    out: list[str] = []
+    cost = state.get("cost")
+    accepted_budget = any(r.source == "budget" for r in state.get("accepted_risks") or [])
+    if cost is not None:
+        if cost.within_budget is False and not accepted_budget:
+            out.append(
+                "cost: expected monthly cost exceeds budget without an accepted overrun or "
+                "scope/budget resolution"
+            )
+        elif cost.within_budget is None:
+            out.append(
+                "cost: budget compliance is UNVERIFIED because one or more services lack "
+                "verified pricing"
+            )
+    design = state.get("design")
+    if design is not None:
+        for r in _active(design):
+            if r.launch_stage == "ga" and any(
+                e.kind == "launch_stage"
+                and (e.source_url == "UNVERIFIED" or e.verification != "verified")
+                for e in r.evidence
+            ):
+                out.append(
+                    f"{r.id}: claims launch_stage='ga' while launch_stage evidence is unverified"
+                )
+    brief = state.get("brief")
+    if brief is not None and brief.missing_critical:
+        out.append(
+            "brief: critical missing facts remain unresolved: "
+            + "; ".join(brief.missing_critical)
+        )
+    return out
+
+
+async def consistency_critic(state: DesignState, ctx: RunContext) -> list[Objection]:
+    """Detects cross-stage contradictions across budget, pricing verification, launch stage, and
+    unresolved critical facts."""
+    return [
+        make_objection("consistency_critic", d, target=d.split(":", 1)[0], severity="must")
+        for d in consistency_defects(state)
+    ]
+
+
 CRITICS: tuple[Critic, ...] = (
     coverage_critic,
     grounding_critic,
@@ -541,4 +674,6 @@ CRITICS: tuple[Critic, ...] = (
     standards_critic,
     right_sizing_critic,
     program_consistency_critic,
+    implementation_critic,
+    consistency_critic,
 )

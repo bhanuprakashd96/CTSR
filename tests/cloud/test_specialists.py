@@ -90,7 +90,7 @@ def test_factory_builds_lead_without_checkpointer_and_with_budget_first(
     )
     assert seen["checkpointer"] is False
     assert seen["model"].model == "reasoning-x"
-    assert seen["model"].timeout == s.resilience.model_timeout_s
+    assert seen["model"].timeout == s.resilience.role_timeouts["gcp_lead"]
     assert isinstance(seen["middleware"][0], AttemptBudgetMiddleware)
     assert [sp["name"] for sp in seen["subagents"]] == ["edge"]
     assert seen["skills"] == ["/skills/gcp_lead/"]

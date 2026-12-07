@@ -13,6 +13,7 @@ from typing import Any
 
 from langchain.agents.middleware import AgentMiddleware, SummarizationMiddleware
 from langchain_core.messages import AIMessage, AnyMessage
+from langchain_core.tools import BaseTool
 from langgraph.config import get_store
 from langgraph.graph import END
 from langgraph.types import Command
@@ -27,6 +28,7 @@ from csa.graph.state import (
     DesignState,
     RefinementKind,
     Reset,
+    design_cloud,
     effective_profile,
 )
 from csa.hooks.evidence import UNVERIFIED
@@ -40,12 +42,14 @@ from csa.schemas.base import Frozen
 from csa.schemas.decision import DecisionRecord
 from csa.schemas.manifest import Objection
 from csa.schemas.profile import OrgProfile
+from csa.skills.registry import load_skill_tool, skills_prompt_section
 from csa.stages.cost_review import cost_driving_areas
 from csa.stages.gates import PLACEMENT, reopen
 from csa.stages.intake import latest_human_text
 from csa.standards.conformance import impacted_by_standards
 
 ROLE = "refine"
+OPTIONAL_TOOLS = ("search_documents", "search_standards")
 CONCERN_START = "review_board"
 IMPORTED = "imported:"
 CONSTRAINT_KINDS = ("constraint", "stakeholder_decision")
@@ -396,10 +400,21 @@ async def refine_node(state: DesignState, *, ctx: RunContext) -> Command[Any]:
         return await _apply_insights(state, ctx, fresh, errors)
     text = latest_human_text(state)
     context, impacted = await _context(state)
-    system = ctx.prompts.get(ROLE).text
+    skill_paths = ctx.skills.skills_for(ROLE)
+    system = "\n\n".join(
+        part for part in (ctx.prompts.get(ROLE).text, skills_prompt_section(skill_paths)) if part
+    )
+    tools: list[BaseTool] = [load_skill_tool(skill_paths)] if skill_paths else []
+    box = ctx.tools.get(design_cloud(state))
+    tools += [box[name] for name in OPTIONAL_TOOLS if box is not None and name in box]
     user = f"## Architect message\n{text}\n\n## Design\n{context}"
     out = await ctx.runner.run(
-        ROLE, system=system, user=user, schema=RefineOutput, messages=list(_history(state))
+        ROLE,
+        system=system,
+        user=user,
+        schema=RefineOutput,
+        tools=tools,
+        messages=list(_history(state)),
     )
     if out.kind in ANSWERED:
         record = _record(state, out.record_id)

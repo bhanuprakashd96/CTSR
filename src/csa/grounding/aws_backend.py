@@ -11,7 +11,9 @@ import re
 from collections.abc import Collection, Mapping, Sequence
 from typing import Any
 
+import httpx
 from botocore.config import Config
+from botocore.exceptions import NoCredentialsError, PartialCredentialsError
 from langchain_core.tools import BaseTool
 
 from csa.grounding.backend import PublisherModel, status_json
@@ -28,6 +30,9 @@ KEY_PRICE_ATTRIBUTES = (
     "volumeType", "databaseEngine", "deploymentOption", "group", "groupDescription",
 )  # fmt: skip
 BEDROCK_MODELS_URL = "https://docs.aws.amazon.com/bedrock/latest/userguide/models-supported.html"
+BULK_BASE_URL = "https://pricing.us-east-1.amazonaws.com"
+BULK_INDEX_URL = f"{BULK_BASE_URL}/offers/v1.0/aws/index.json"
+PRICING_HOME_URL = "https://aws.amazon.com/pricing/"
 DEFAULT_TOOL_TIMEOUT_S = 30.0
 CLIENT_TIMEOUT_SHARE = 0.5  # one boto3 call must end well inside the whole-tool timeout
 PRICING_SUFFIX = "_pricing"
@@ -91,19 +96,36 @@ class AwsBackend:
         docs_tools: Sequence[BaseTool] = (),
         pricing: Any,
         bedrock: Any,
+        client: httpx.AsyncClient | None = None,
         timeout_s: float = DEFAULT_TOOL_TIMEOUT_S,
         price_page_urls: Mapping[str, str] | None = None,
     ) -> None:
         self._docs_search = find_search_tool(docs_tools, SEARCH_TOOL_MARKER)
         self._pricing = pricing
         self._bedrock = bedrock
+        self._client = client
         self._timeout_s = timeout_s
         self._price_pages = price_page_urls or {}
         self._codes: list[str] | None = None
+        self._bulk_offers: dict[str, dict[str, Any]] | None = None
+        self._use_bulk = pricing is None
 
     async def search_docs(self, query: str) -> str | None:
         tool = self._docs_search
         return None if tool is None else await search_with_tool(tool, query)
+
+    async def _get_bulk_json(self, url_or_path: str) -> dict[str, Any]:
+        assert self._client is not None
+        url = url_or_path if url_or_path.startswith("http") else f"{BULK_BASE_URL}{url_or_path}"
+        response = await self._client.get(url)
+        response.raise_for_status()
+        return dict(response.json())
+
+    async def _bulk_offer_index(self) -> dict[str, dict[str, Any]]:
+        if self._bulk_offers is None:
+            payload = await self._get_bulk_json(BULK_INDEX_URL)
+            self._bulk_offers = dict(payload.get("offers", {}))
+        return self._bulk_offers
 
     async def _service_codes(self) -> list[str]:
         if self._codes is None:
@@ -111,16 +133,25 @@ class AwsBackend:
         return self._codes
 
     async def _describe_services(self) -> list[str]:
-        codes: list[str] = []
-        token = ""
-        while True:
-            response = await asyncio.to_thread(
-                self._pricing.describe_services, **({"NextToken": token} if token else {})
-            )
-            codes += [s["ServiceCode"] for s in response["Services"]]
-            token = response.get("NextToken", "")
-            if not token:
-                return codes
+        if not self._use_bulk:
+            try:
+                codes: list[str] = []
+                token = ""
+                while True:
+                    response = await asyncio.to_thread(
+                        self._pricing.describe_services, **({"NextToken": token} if token else {})
+                    )
+                    codes += [s["ServiceCode"] for s in response["Services"]]
+                    token = response.get("NextToken", "")
+                    if not token:
+                        return codes
+            except (NoCredentialsError, PartialCredentialsError):
+                if self._client is None:
+                    raise
+                self._use_bulk = True
+        if self._client is None:
+            raise NoCredentialsError()
+        return list(await self._bulk_offer_index())
 
     async def price_lookup(
         self, service: str, region: str | None, query: str | None, limit: int
@@ -131,23 +162,37 @@ class AwsBackend:
     async def _price_lookup(
         self, service: str, region: str | None, query: str | None, limit: int
     ) -> str:
-        wanted = _normalised(service)
-        code = next((c for c in await self._service_codes() if _normalised(c) == wanted), None)
-        if code is None:
-            return status_json("NOT_FOUND", f"no price list service named {service!r}")
-        arguments: dict[str, Any] = {"ServiceCode": code, "MaxResults": PRICE_PAGE_SIZE}
-        if region:
-            arguments["Filters"] = [{"Type": "TERM_MATCH", "Field": "regionCode", "Value": region}]
-        items: list[dict[str, Any]] = []
-        token = ""
-        for _ in range(MAX_PRICE_PAGES):
-            response = await asyncio.to_thread(
-                self._pricing.get_products, **arguments, **({"NextToken": token} if token else {})
-            )
-            items += [json.loads(p) for p in response["PriceList"]]
-            token = response.get("NextToken", "")
-            if not token:
-                break
+        if self._use_bulk:
+            return await self._bulk_price_lookup(service, region, query, limit)
+        try:
+            wanted = _normalised(service)
+            code = next((c for c in await self._service_codes() if _normalised(c) == wanted), None)
+            if code is None:
+                return status_json("NOT_FOUND", f"no price list service named {service!r}")
+            if self._use_bulk:
+                return await self._bulk_price_lookup(service, region, query, limit)
+            arguments: dict[str, Any] = {"ServiceCode": code, "MaxResults": PRICE_PAGE_SIZE}
+            if region:
+                arguments["Filters"] = [
+                    {"Type": "TERM_MATCH", "Field": "regionCode", "Value": region}
+                ]
+            items: list[dict[str, Any]] = []
+            token = ""
+            for _ in range(MAX_PRICE_PAGES):
+                response = await asyncio.to_thread(
+                    self._pricing.get_products,
+                    **arguments,
+                    **({"NextToken": token} if token else {}),
+                )
+                items += [json.loads(p) for p in response["PriceList"]]
+                token = response.get("NextToken", "")
+                if not token:
+                    break
+        except (NoCredentialsError, PartialCredentialsError):
+            if self._client is None:
+                raise
+            self._use_bulk = True
+            return await self._bulk_price_lookup(service, region, query, limit)
         if query:
             items = [i for i in items if query.lower() in json.dumps(i).lower()]
         if query and token and not items:
@@ -169,6 +214,62 @@ class AwsBackend:
                 "total_matches": len(items),
                 "truncated": bool(token),
                 "products": [project_product(i) for i in items[: max(1, limit)]],
+            }
+        )
+
+    async def _bulk_price_lookup(
+        self, service: str, region: str | None, query: str | None, limit: int
+    ) -> str:
+        """Credential-free fallback via AWS's public Price List Bulk JSON endpoints."""
+        if self._client is None:
+            raise NoCredentialsError()
+        offers = await self._bulk_offer_index()
+        wanted = _normalised(service)
+        code = next((c for c in offers if _normalised(c) == wanted), None)
+        if code is None:
+            return status_json("NOT_FOUND", f"no price list service named {service!r}")
+        offer = offers[code]
+        source_url = self._price_pages.get(wanted) or PRICING_HOME_URL
+        region_index_url = offer.get("currentRegionIndexUrl")
+        if region and region_index_url:
+            regions = (await self._get_bulk_json(region_index_url)).get("regions", {})
+            reg_entry = regions.get(region)
+            if reg_entry is None:
+                return json.dumps(
+                    {
+                        "service": code,
+                        "source_url": source_url,
+                        "bulk_url": f"{BULK_BASE_URL}{region_index_url}",
+                        "region": region,
+                        "total_matches": 0,
+                        "truncated": False,
+                        "products": [],
+                    }
+                )
+            version_path = str(reg_entry["currentVersionUrl"])
+        else:
+            version_path = str(offer["currentVersionUrl"])
+        payload = await self._get_bulk_json(version_path)
+        products: Mapping[str, dict[str, Any]] = payload.get("products", {})
+        on_demand: Mapping[str, dict[str, Any]] = payload.get("terms", {}).get("OnDemand", {})
+        needle = query.lower() if query else None
+        matched: list[dict[str, Any]] = []
+        for sku, prod in products.items():
+            if region and prod.get("attributes", {}).get("regionCode") not in (None, region):
+                continue
+            raw_item = {"product": prod, "terms": {"OnDemand": on_demand.get(sku, {})}}
+            if needle and needle not in json.dumps(raw_item).lower():
+                continue
+            matched.append(raw_item)
+        return json.dumps(
+            {
+                "service": code,
+                "source_url": source_url,
+                "bulk_url": f"{BULK_BASE_URL}{version_path}",
+                "region": region,
+                "total_matches": len(matched),
+                "truncated": False,
+                "products": [project_product(i) for i in matched[: max(1, limit)]],
             }
         )
 

@@ -15,6 +15,7 @@ from csa.memory.store import NS
 from csa.schemas.base import Frozen
 from csa.schemas.decision import DecisionRecord
 from csa.schemas.manifest import RunManifest
+from csa.standards.conformance import ControlAssessment
 
 PAGE = 200
 DECISIONS_FILE = "decisions.json"
@@ -29,6 +30,7 @@ class DesignVersion(Frozen):
     package_path: str
     status: Literal["draft", "final", "incomplete"]
     manifest: RunManifest
+    conformance: list[ControlAssessment] = []
 
 
 def record_diff(old: Sequence[DecisionRecord], new: Sequence[DecisionRecord]) -> list[str]:
@@ -84,12 +86,15 @@ async def save_version(
     already saved. The idempotency marker is the commit point and carries the whole version, so a
     crash between the two writes is repaired by the replay."""
     saved = await version_for_run(store, org_id, project_id, run_key)
-    if saved is None:
+    if saved is None or (saved.status == "incomplete" and v.status != "incomplete"):
         saved = v
         await store.aput(
-            NS.version_idem(org_id, project_id), run_key, saved.model_dump(mode="json")
+            NS.version_idem(org_id, project_id), run_key, saved.model_dump(mode="json"), index=False
         )
     await store.aput(
-        NS.versions(org_id, project_id), f"v{saved.version}", saved.model_dump(mode="json")
+        NS.versions(org_id, project_id),
+        f"v{saved.version}",
+        saved.model_dump(mode="json"),
+        index=False,
     )
     return saved

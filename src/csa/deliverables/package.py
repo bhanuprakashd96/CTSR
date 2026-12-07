@@ -18,10 +18,11 @@ from csa.graph.routing import cloud_note
 from csa.graph.state import DesignState, design_cloud, effective_profile
 from csa.memory.versions import DECISIONS_FILE
 from csa.requirements.trace import TraceIndex
+from csa.review.critics import consistency_defects, implementation_defects
 from csa.schemas.cloud import Cloud
 from csa.schemas.decision import COVERAGE_GROUPS, UNVERIFIED, DecisionRecord, Evidence
 from csa.schemas.design import CloudDesign
-from csa.schemas.diagram import DiagramView
+from csa.schemas.diagram import DiagramEdge, DiagramNode, DiagramView
 from csa.schemas.manifest import RunManifest
 from csa.schemas.profile import OrgProfile
 
@@ -112,6 +113,10 @@ def _brief_section(doc: _Doc) -> str:
     state, brief = doc.state, doc.state.get("brief")
     parts = [f"**Requirement:** {state.get('requirement', NONE)}"]
     if brief:
+        critical_assumed = [
+            f"[Assumed at clarification cap] {a.text}" for a in brief.assumptions if a.critical
+        ]
+        missing_facts = list(brief.missing_critical) or critical_assumed
         parts += [
             f"**Goal:** {brief.goal}",
             _sub("Functional requirements", _bullets(brief.functional)),
@@ -126,14 +131,26 @@ def _brief_section(doc: _Doc) -> str:
                     f"{a.text}{' (critical)' if a.critical else ''}" for a in brief.assumptions
                 ),
             ),
-            _sub("Missing critical facts", _bullets(brief.missing_critical)),
+            _sub("Missing critical facts", _bullets(missing_facts)),
         ]
     reqs = [r for r in state.get("requirements", []) if hasattr(r, "id")]
     parts.append(
         _sub(
             "Registered requirements",
             _table(
-                ["Id", "Kind", "Status", "Text"], [[r.id, r.kind, r.status, r.text] for r in reqs]
+                ["Id", "Kind", "Priority", "Status", "Verification", "Acceptance criteria", "Text"],
+                [
+                    [
+                        r.id,
+                        r.kind,
+                        r.priority,
+                        r.status,
+                        r.verification_method,
+                        r.acceptance_criteria or r.text,
+                        r.text,
+                    ]
+                    for r in reqs
+                ],
             ),
         )
     )
@@ -160,10 +177,7 @@ def _constraints_section(doc: _Doc) -> str:
 
 def _context_section(doc: _Doc) -> str:
     views = doc.design.views
-    pick = next(
-        (v for v in views if v.kind == "context" or v.c4_level == "L1"),
-        next((v for v in views if v.kind == "overview"), None),
-    )
+    pick = next((v for v in views if v.kind == "context" or v.c4_level == "L1"), None)
     return _section("3. Context and scope (C4 L1)", _diagram(pick, doc.rendered) if pick else NONE)
 
 
@@ -246,6 +260,162 @@ def _building_blocks_section(doc: _Doc) -> str:
     )
 
 
+def _api_table(design: CloudDesign) -> str:
+    return _table(
+        [
+            "Id",
+            "Method",
+            "Path",
+            "Auth",
+            "Request",
+            "Response",
+            "Errors",
+            "Idempotency",
+            "Rate limit",
+        ],
+        [
+            [
+                e.id,
+                e.method,
+                e.path,
+                e.auth,
+                e.request_schema,
+                e.response_schema,
+                ", ".join(e.error_codes),
+                e.idempotency,
+                e.rate_limit,
+            ]
+            for e in design.api_endpoints
+        ],
+    )
+
+
+def _events_table(design: CloudDesign) -> str:
+    return _table(
+        ["Id", "Channel", "Producer", "Consumer", "Payload", "Ordering", "Retry", "DLQ"],
+        [
+            [
+                e.id,
+                e.channel,
+                e.producer,
+                e.consumer,
+                e.payload_schema,
+                e.ordering_key,
+                e.retry_policy,
+                e.dlq,
+            ]
+            for e in design.event_contracts
+        ],
+    )
+
+
+def _state_machine_table(design: CloudDesign) -> str:
+    return _table(
+        ["Entity", "From", "Trigger", "To", "Guard"],
+        [
+            [s.entity, s.from_state, s.trigger, s.to_state, s.guard]
+            for s in design.state_transitions
+        ],
+    )
+
+
+def _data_stores_table(design: CloudDesign) -> str:
+    return _table(
+        ["Id", "Store", "Entity / Prefix", "Keys & Indexes", "Encryption", "Retention & Deletion"],
+        [
+            [
+                d.id,
+                d.store,
+                d.entity_or_prefix,
+                d.keys_and_indexes,
+                d.encryption,
+                d.retention_and_deletion,
+            ]
+            for d in design.data_stores
+        ],
+    )
+
+
+def _iam_table(design: CloudDesign) -> str:
+    return _table(
+        ["Principal", "Resource", "Roles", "Condition", "Trust boundary", "Records"],
+        [
+            [
+                b.principal,
+                b.resource,
+                ", ".join(b.roles),
+                b.condition,
+                b.trust_boundary,
+                ", ".join(b.record_ids),
+            ]
+            for b in design.iam_bindings
+        ],
+    )
+
+
+def _slo_table(design: CloudDesign) -> str:
+    return _table(
+        ["Id", "Service", "SLI", "SLO", "Alert threshold", "Severity", "Runbook", "Owner"],
+        [
+            [
+                s.id,
+                s.service,
+                s.sli,
+                s.slo,
+                s.alert_threshold,
+                s.severity,
+                s.runbook_ref,
+                s.owner_role,
+            ]
+            for s in design.slo_targets
+        ],
+    )
+
+
+def _verification_table(design: CloudDesign) -> str:
+    return _table(
+        [
+            "Id",
+            "Kind",
+            "Target",
+            "Scenario",
+            "Expected result",
+            "Acceptance criteria",
+            "Requirements",
+        ],
+        [
+            [
+                v.id,
+                v.kind,
+                v.target,
+                v.scenario,
+                v.expected_result,
+                v.acceptance_criteria,
+                ", ".join(v.requirement_ids),
+            ]
+            for v in design.verification_cases
+        ],
+    )
+
+
+def _runtime_section(doc: _Doc) -> str:
+    return _section(
+        "6. Runtime view",
+        _sub("Runtime and sequence diagrams", _views_of(doc, "flow", "sequence", "program")),
+        _sub("API endpoint specifications", _api_table(doc.design)),
+        _sub("Async event and queue contracts", _events_table(doc.design)),
+        _sub("Entity state transitions", _state_machine_table(doc.design)),
+    )
+
+
+def _deployment_section(doc: _Doc) -> str:
+    return _section(
+        "7. Deployment view",
+        _sub("Deployment topology", _views_of(doc, "deployment")),
+        _sub("Data stores, keys, encryption and retention", _data_stores_table(doc.design)),
+    )
+
+
 def _security_section(doc: _Doc) -> str:
     d = doc.design
     threats = [[t.id, t.target, t.stride, t.description, t.mitigation] for t in d.threats]
@@ -260,6 +430,7 @@ def _security_section(doc: _Doc) -> str:
             _table(["Id", "Target", "STRIDE", "Threat", "Mitigation"], threats),
         ),
         _sub("Data classification", _table(["Data", "Class", "Stored in", "Flows"], classes)),
+        _sub("IAM permission matrix", _iam_table(d)),
         _sub("Failure mode analysis (FMEA)", _fmea_table(d)),
         _sub(
             "Failure categories not applicable",
@@ -278,6 +449,7 @@ def _security_section(doc: _Doc) -> str:
             ),
         ),
         _sub("Resilience test plan", _resilience_tests(d)),
+        _sub("Verification and testing strategy", _verification_table(d)),
     )
 
 
@@ -370,6 +542,134 @@ def _conformance_summary(state: DesignState) -> str:
     )
 
 
+def _quality_gate_rows(doc: _Doc) -> list[list[object]]:
+    """Deterministic TDD completeness & certification checks across all enterprise gates."""
+    state, d = doc.state, doc.design
+    reqs = [r for r in state.get("requirements", []) if hasattr(r, "id") and r.is_live]
+    total_areas = sum(len(v) for v in COVERAGE_GROUPS.values())
+    covered_areas = len({r.layer for r in d.records if r.layer is not None})
+    has_diagrams = bool(d.views) and bool(doc.rendered or not state.get("error"))
+    trace = TraceIndex.build(d, reqs) if reqs else None
+    untraced = (
+        sum(1 for r in reqs if not trace.touches(r.id)["records"]) if trace is not None else 0
+    )
+    untested = sum(1 for r in reqs if not trace.touches(r.id)["tests"]) if trace is not None else 0
+    cost = state.get("cost")
+    plan = state.get("plan")
+    signoffs = [s for s in state.get("signoffs") or [] if s.status == "signed"]
+    impl_issues = implementation_defects(d, reqs)
+    view_kinds = {v.kind for v in d.views}
+    required_views = ("context", "overview", "sequence", "deployment", "security")
+    missing_views = [k for k in required_views if k not in view_kinds]
+    has_contracts = bool(d.api_endpoints or d.data_stores or d.event_contracts)
+    contract_gaps = [i for i in impl_issues if i.startswith("contracts:")]
+    sec_status = (
+        "PASS"
+        if d.threats and d.data_classes and d.iam_bindings
+        else ("PARTIAL" if d.threats or d.data_classes or d.iam_bindings else "FAIL")
+    )
+    rel_status = (
+        "PASS"
+        if d.failure_modes and d.edge_cases and d.resilience_tests
+        else ("PARTIAL" if d.failure_modes else "FAIL")
+    )
+    rel_detail = (
+        f"{len(d.failure_modes)} FMEA items; {len(d.edge_cases)} edge cases; "
+        f"{len(d.resilience_tests)} resilience tests"
+    )
+    test_status = (
+        "PASS"
+        if d.verification_cases and (not reqs or untested == 0)
+        else ("PARTIAL" if d.verification_cases or d.resilience_tests else "FAIL")
+    )
+    fin_status = (
+        "PASS" if cost and cost.within_budget is True else ("CONDITIONAL" if cost else "FAIL")
+    )
+    fin_detail = (
+        "Within budget (verified)"
+        if cost and cost.within_budget is True
+        else ("Budget overrun or unverified pricing" if cost else "No TCO run")
+    )
+    consistency = consistency_defects(state)
+    return [
+        [
+            "Gate 1: Requirements & Traceability",
+            "PASS" if reqs and untraced == 0 else ("PARTIAL" if reqs else "FAIL"),
+            f"{len(reqs)} live requirements; {untraced} without linked decision records",
+        ],
+        [
+            "Gate 2: Architecture Views & Stack",
+            "PASS"
+            if covered_areas == total_areas and not missing_views and has_diagrams
+            else ("PARTIAL" if covered_areas or d.views else "FAIL"),
+            f"{covered_areas}/{total_areas} areas; {len(d.views)} views "
+            f"({len(doc.rendered)} rendered)"
+            + (f"; missing views: {', '.join(missing_views)}" if missing_views else ""),
+        ],
+        [
+            "Gate 3: Technical Design Contracts",
+            "PASS"
+            if has_contracts and not contract_gaps
+            else ("PARTIAL" if has_contracts else "FAIL"),
+            f"{len(d.api_endpoints)} APIs; {len(d.event_contracts)} events; "
+            f"{len(d.data_stores)} data stores",
+        ],
+        [
+            "Gate 4: Security, Threat Model & IAM",
+            sec_status,
+            f"{len(d.threats)} STRIDE threats; {len(d.data_classes)} data classes; "
+            f"{len(d.iam_bindings)} IAM bindings",
+        ],
+        ["Gate 5: Reliability & FMEA", rel_status, rel_detail],
+        [
+            "Gate 6: Verification & Testing Strategy",
+            test_status,
+            f"{len(d.verification_cases)} verification cases; {untested} live REQs untested",
+        ],
+        ["Gate 7: FinOps & TCO Estimate", fin_status, fin_detail],
+        [
+            "Gate 8: Operations, SLOs & Delivery",
+            "PASS"
+            if plan and signoffs and d.slo_targets
+            else ("PARTIAL" if plan or signoffs or d.slo_targets else "FAIL"),
+            f"{len(d.slo_targets)} SLOs; {'Plan present' if plan else 'No delivery plan'}; "
+            f"{len(signoffs)} approvals",
+        ],
+        [
+            "Gate 9: Cross-Document Consistency",
+            "PASS" if not consistency else "FAIL",
+            "0 unresolved contradictions" if not consistency else "; ".join(consistency),
+        ],
+    ]
+
+
+def _tdd_verdict(doc: _Doc) -> str:
+    state = doc.state
+    if state.get("error"):
+        return f"**Certification Verdict: INCOMPLETE** — run ended early (`{state['error']}`)."
+    rows = _quality_gate_rows(doc)
+    statuses = [str(r[1]) for r in rows]
+    unverified = _unverified(doc)
+    blocking = [r for r in state.get("accepted_risks") or [] if r.blocking]
+    if (
+        all(s == "PASS" for s in statuses)
+        and not unverified
+        and not blocking
+        and state.get("status") == "final"
+    ):
+        return (
+            "**Certification Verdict: APPROVED** — all completeness gates passed with zero "
+            "blocking risks or unverified claims."
+        )
+    reasons = [str(r[0]) for r in rows if r[1] != "PASS"]
+    if unverified:
+        reasons.append(f"{len(unverified)} UNVERIFIED items")
+    if blocking:
+        reasons.append(f"{len(blocking)} blocking risks")
+    joined = ", ".join(reasons) or "open review items"
+    return f"**Certification Verdict: CONDITIONAL** — requires resolution of: {joined}."
+
+
 def _quality_section(doc: _Doc) -> str:
     pillars = [
         [p.pillar, p.severity, p.finding, ", ".join(p.record_ids)]
@@ -377,6 +677,13 @@ def _quality_section(doc: _Doc) -> str:
     ]
     return _section(
         "10. Quality: pillar review and conformance",
+        _sub(
+            "TDD completeness and certification gates",
+            _tdd_verdict(doc)
+            + "\n\n"
+            + _table(["Gate", "Status", "Evidence summary"], _quality_gate_rows(doc)),
+        ),
+        _sub("SLI, SLO and alert matrix", _slo_table(doc.design)),
         _sub("Pillar review", _table(["Pillar", "Severity", "Finding", "Records"], pillars)),
         _sub("Standards conformance (details in conformance.md)", _conformance_summary(doc.state)),
     )
@@ -459,6 +766,20 @@ def _unverified(doc: _Doc) -> list[str]:
     ]
 
 
+def _open_questions(doc: _Doc) -> list[str]:
+    """Combine explicit open questions with critical unresolved assumptions from the brief."""
+    questions = [str(q).strip() for q in doc.state.get("open_questions", []) if str(q).strip()]
+    brief = doc.state.get("brief")
+    if brief:
+        for q in brief.missing_critical:
+            if q.strip() and q.strip() not in questions:
+                questions.append(q.strip())
+        for a in brief.assumptions:
+            if a.critical and a.text.strip() and a.text.strip() not in questions:
+                questions.append(a.text.strip())
+    return questions
+
+
 def _notes_section(doc: _Doc, extra: Sequence[str]) -> str:
     state = doc.state
     items = [*state.get("stage_notes", []), *extra, *_unverified(doc)]
@@ -467,7 +788,7 @@ def _notes_section(doc: _Doc, extra: Sequence[str]) -> str:
     return _section(
         "14. Notes",
         _bullets(items),
-        _sub("Open questions", _bullets(state.get("open_questions", []))),
+        _sub("Open questions", _bullets(_open_questions(doc))),
     )
 
 
@@ -479,6 +800,7 @@ def _design_md(doc: _Doc, notes: Sequence[str]) -> str:
         f"# Design: {brief.goal if brief else state.get('requirement', 'untitled')}",
         f"**Status:** {status}"
         + (f" | **Version:** v{version.version}" if version is not None else ""),
+        _tdd_verdict(doc),
     ]
     if status == "incomplete":
         header.append(f"> **INCOMPLETE:** {state.get('error') or 'the run did not finish'}")
@@ -488,8 +810,8 @@ def _design_md(doc: _Doc, notes: Sequence[str]) -> str:
         _context_section(doc),
         _strategy_section(doc),
         _building_blocks_section(doc),
-        _section("6. Runtime view", _views_of(doc, "flow", "sequence", "program")),
-        _section("7. Deployment view", _views_of(doc, "deployment")),
+        _runtime_section(doc),
+        _deployment_section(doc),
         _security_section(doc),
         _decisions_section(doc),
         _quality_section(doc),
@@ -614,7 +936,11 @@ def _drop_dangling_edges(
 
 
 def _write_diagrams(
-    views: Sequence[DiagramView], out: Path, cloud: Cloud
+    views: Sequence[DiagramView],
+    out: Path,
+    cloud: Cloud,
+    *,
+    drawio_xml: str | None = None,
 ) -> tuple[frozenset[str], list[str]]:
     """Mermaid and draw.io sources plus the renders for views already cleaned of dangling
     edges; returns the stems that have a PNG and the notes the renderer left."""
@@ -623,7 +949,19 @@ def _write_diagrams(
     for view in views:
         (folder / f"{view_stem(view.id)}.mmd").write_text(to_mermaid(view), encoding="utf-8")
     if views:
-        (folder / DRAWIO_FILE).write_text(to_drawio(views), encoding="utf-8")
+        use_custom = False
+        if drawio_xml and "<mxfile" in drawio_xml:
+            from xml.etree import ElementTree as ET
+
+            try:
+                root = ET.fromstring(drawio_xml)
+                use_custom = root.tag == "mxfile" and len(root.findall("diagram")) == len(views)
+            except ET.ParseError:
+                use_custom = False
+        (folder / DRAWIO_FILE).write_text(
+            drawio_xml if use_custom and drawio_xml is not None else to_drawio(views),
+            encoding="utf-8",
+        )
     produced = render_views(views, folder, cloud) if views else []
     stems = frozenset(p.stem for p in produced if p.suffix == ".png")
     notes = [
@@ -636,17 +974,90 @@ def _write_diagrams(
     return stems, notes
 
 
+def _preliminary_views(records: Sequence[DecisionRecord]) -> list[DiagramView]:
+    """Synthesize a grouped, layered preliminary architecture view when a run stops early."""
+    picked = [r for r in records if not r.not_needed][:8]
+    if not picked:
+        return []
+    nodes: list[DiagramNode] = [
+        DiagramNode(
+            id="client",
+            label="Users & Client Apps",
+            record_ids=[],
+            external=True,
+            group="External Actors",
+        )
+    ]
+    tiers: dict[str, list[str]] = {}
+    for idx, r in enumerate(picked):
+        nid = f"rec_{idx}"
+        chosen = " ".join(r.chosen.split())
+        short = chosen if len(chosen) <= 36 else f"{chosen[:33]}..."
+        group = r.layer.value.replace("_", " ").title() if r.layer else r.stage.title()
+        nodes.append(
+            DiagramNode(
+                id=nid,
+                label=f"{short}\n[{r.id}]",
+                record_ids=[r.id],
+                group=group,
+            )
+        )
+        tiers.setdefault(r.stage, []).append(nid)
+    edges: list[DiagramEdge] = []
+    stage_order: list[str] = [
+        st for st in ("ideation", "feasibility", "cloud_design") if st in tiers
+    ]
+    for other in tiers:
+        if other not in stage_order:
+            stage_order.append(other)
+    if stage_order:
+        for dst in tiers[stage_order[0]][:2]:
+            edges.append(
+                DiagramEdge(src="client", dst=dst, label="HTTPS request", protocol="https")
+            )
+        for i in range(len(stage_order) - 1):
+            srcs = tiers[stage_order[i]]
+            dsts = tiers[stage_order[i + 1]]
+            for j, s_id in enumerate(srcs):
+                edges.append(
+                    DiagramEdge(
+                        src=s_id,
+                        dst=dsts[j % len(dsts)],
+                        label="integrates",
+                        protocol="internal",
+                    )
+                )
+        # Ensure all nodes remain connected within their stage tier
+        for st_ids in tiers.values():
+            for a, b in zip(st_ids, st_ids[1:], strict=False):
+                if all(e.src != a or e.dst != b for e in edges) and all(e.dst != b for e in edges):
+                    edges.append(DiagramEdge(src=a, dst=b, label="supports", protocol="internal"))
+    return [
+        DiagramView(
+            id="overview",
+            title="Preliminary Solution Architecture (Partial Run)",
+            kind="overview",
+            c4_level="L2",
+            nodes=nodes,
+            edges=edges,
+        )
+    ]
+
+
 def write_package(state: DesignState, out_dir: str | Path) -> Path:
     """Write the whole package into `out_dir` (overwriting files in place) and return it. Missing
     state sections are written as empty ones, so a run that stopped early still yields a
     package that carries its error. `state["manifest"]` is required."""
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
-    design = state.get("design") or CloudDesign(cloud=design_cloud(state), records=[])
+    records = all_records(state)
+    design = state.get("design") or CloudDesign(cloud=design_cloud(state), records=records)
+    if not design.views and records:
+        design = design.model_copy(update={"views": _preliminary_views(records)})
     manifest: RunManifest = state["manifest"]
     views, dropped = _drop_dangling_edges(design.views)
     design = design.model_copy(update={"views": views})
-    rendered, render_notes = _write_diagrams(views, out, design.cloud)
+    rendered, render_notes = _write_diagrams(views, out, design.cloud, drawio_xml=design.drawio_xml)
     notes = [*dropped, *render_notes]
     doc = _Doc(state, design, manifest, rendered)
     files = {

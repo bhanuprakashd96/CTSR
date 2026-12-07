@@ -13,6 +13,7 @@ from csa.cloud.profiles import role_skill_paths, tools_for
 from csa.context import RunContext
 from csa.graph.state import DesignState, design_cloud, effective_profile
 from csa.review.critics import library_of, make_objection
+from csa.runtime.stage_cache import cached_run, payload_hash
 from csa.schemas.base import Frozen
 from csa.schemas.brief import RequirementBrief
 from csa.schemas.decision import COVERAGE_GROUPS, Evidence
@@ -206,7 +207,10 @@ def records_json(design: CloudDesign) -> str:
     fields = {"id", "layer", "chosen", "provider", "vendor", "launch_stage", "why",
               "alternatives", "flips_when", "how", "requirement_ids", "controls_satisfied",
               "controls_deviated", "not_needed"}  # fmt: skip
-    return json.dumps([r.model_dump(mode="json", include=fields) for r in design.records], indent=1)
+    return json.dumps(
+        [r.model_dump(mode="json", include=fields, exclude_none=True) for r in design.records],
+        separators=(",", ":"),
+    )
 
 
 def _controls(packs: Sequence[StandardsPack]) -> str:
@@ -255,10 +259,30 @@ async def stakeholder_review(
     """One stakeholder's objections (always `should`; only critics raise `must`) and its control
     assessments, kept only for the packs it owns."""
     owned = [p for p in await library_of(ctx, state) if s.owns(p)]
-    out: StakeholderOutput = await ctx.runner.run(
-        s.key, system=_system(ctx, state, s), user=_user(s, state, owned),
-        schema=StakeholderOutput, tools=role_tools(ctx, state, s.key),
-    )  # fmt: skip
+    system = _system(ctx, state, s)
+    user = _user(s, state, owned)
+    tools = role_tools(ctx, state, s.key)
+    debate_round = state.get("debate_round", 0)
+    out: StakeholderOutput = await cached_run(
+        ctx,
+        s.key,
+        unit_key=f"stakeholder:{s.key}:r{debate_round}",
+        project_id=state["project_id"],
+        org_id=state["org_id"],
+        system=system,
+        user=user,
+        schema=StakeholderOutput,
+        extra_fingerprint=payload_hash(
+            {
+                "round": debate_round,
+                "tools": [t.name for t in tools],
+                "packs": [p.id for p in owned],
+            }
+        ),
+        run_fn=lambda: ctx.runner.run(
+            s.key, system=system, user=user, schema=StakeholderOutput, tools=tools
+        ),
+    )
     owned_ids = {p.id for p in owned}
     objections = [
         make_objection(s.key, o.text, record_id=o.record_id, target=o.target, evidence=o.evidence)

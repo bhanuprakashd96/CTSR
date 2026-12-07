@@ -24,8 +24,10 @@ from csa.memory.store import NS
 from csa.requirements.model import (
     Requirement,
     RequirementKind,
+    RequirementPriority,
     RequirementRevision,
     RequirementStatus,
+    VerificationMethod,
 )
 
 _ID_PREFIX = "REQ-"
@@ -113,6 +115,9 @@ class RequirementRegistry:
         *,
         idem_key: str,
         program_id: str | None = None,
+        priority: RequirementPriority = "must",
+        acceptance_criteria: str = "",
+        verification_method: VerificationMethod = "integration",
     ) -> Requirement:
         """Register a requirement. A repeated `idem_key` returns the original requirement whatever
         the wording; an identical live requirement in the same project is reused."""
@@ -141,6 +146,9 @@ class RequirementRegistry:
                 status="active",
                 project_id=project_id,
                 program_id=program_id,
+                priority=priority,
+                acceptance_criteria=acceptance_criteria,
+                verification_method=verification_method,
                 history=[
                     RequirementRevision(
                         version=1, text=text, reason="registered", source=source, at=_now()

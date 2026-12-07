@@ -13,10 +13,11 @@ import httpx
 from pydantic import BaseModel, ConfigDict
 
 from sitemapper.fetcher import Fetched, Fetcher
-from sitemapper.models import Guide, GuideHit, GuideState, MapConfig, NodeHit, Scope
+from sitemapper.models import Guide, GuideHit, GuideState, MapConfig, Node, NodeHit, Scope
 from sitemapper.sitemaps import read_sitemap
 from sitemapper.sites import (
     SiteAdapter,
+    _deslug,
     adapter_for,
     nodes_from_entries,
     toc_hash,
@@ -273,13 +274,30 @@ class DocsMap:
             return "none"
         if fetched.status != 200:
             return "failed"
+        followup: str | None = None
         if stored is None:
             followup = adapter.toc_followup(guide, fetched.body, fetched.final_url)
             if followup:
                 fetched = await self._fetcher.get(followup, kind="toc")
                 if fetched is None or fetched.status != 200:
                     return "failed"
-        return self._write_toc(guide, adapter, scope, fetched)
+        siblings = (
+            adapter.toc_siblings(guide, fetched.body, fetched.final_url, scope)
+            if stored is None and followup is None
+            else []
+        )
+        extra: list[Fetched] = []
+        if siblings:
+            pages = await asyncio.gather(
+                *(self._fetcher.get(url, kind="toc") for url in siblings),
+                return_exceptions=True,
+            )
+            extra = [
+                page
+                for page in pages
+                if isinstance(page, Fetched) and page.status == 200
+            ]
+        return self._write_toc(guide, adapter, scope, fetched, extra)
 
     async def _get_toc(self, url: str, validators: GuideState | None) -> Fetched | None:
         if validators is not None and validators.complete:
@@ -292,11 +310,30 @@ class DocsMap:
         return await self._fetcher.get(url, kind="toc")
 
     def _write_toc(
-        self, guide: Guide, adapter: SiteAdapter, scope: Scope, fetched: Fetched
+        self,
+        guide: Guide,
+        adapter: SiteAdapter,
+        scope: Scope,
+        fetched: Fetched,
+        extra: Sequence[Fetched] = (),
     ) -> LoadStatus:
         if adapter.toc_kind == "json" and not _is_json(fetched.body):
             return "failed"
         nodes = adapter.parse_toc(guide, fetched.body, fetched.final_url, scope)
+        if extra:
+            seen = {node.key for node in nodes}
+            for tab in extra:
+                tab_key = canonical_key(tab.final_url)
+                if tab_key not in seen:
+                    seen.add(tab_key)
+                    slug = tab_key.rsplit("/", 1)[-1]
+                    nodes.append(
+                        Node(url=tab.final_url, key=tab_key, title=_deslug(slug), ord=len(nodes))
+                    )
+                for node in adapter.parse_toc(guide, tab.body, tab.final_url, scope):
+                    if node.key not in seen:
+                        seen.add(node.key)
+                        nodes.append(node)
         if not any(n.url for n in nodes):
             self._store.set_toc_kind(guide.root, "none")
             return "none"
