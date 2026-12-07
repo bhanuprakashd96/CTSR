@@ -49,6 +49,7 @@ resilience:
     azure_lead: 240
   retry_backoff_s: 0.25
   tool_timeout_s: 30
+  lead_extra_tool_turns: 40   # design lead's tool-turn cap is 2 per coverage group plus this
   max_tool_turns: 12   # per agent: research tools hidden after this many research turns; all tools after 2x tool turns
   run_model_call_ceiling: 20000   # runaway guard only, not a per-run cap
   run_spend_limit_usd: ~
@@ -61,6 +62,8 @@ cache:
   save_intermediate: true
   compact_keep_recent_tools: 4
   compact_message_chars: 1200
+  summarize_trigger_tokens: ~   # design agents: summarize history past this many tokens; ~ = deepagents default (85% of window, 170k without a model profile)
+  summarize_keep_messages: 6
   compact_batch: 4          # stale tool results are compacted this many at a time, so the prompt prefix stays cacheable between batches
 
 diagramming:

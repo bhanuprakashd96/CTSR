@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from deepagents import SubAgent
-from langchain.agents.middleware import AgentMiddleware
+from langchain.agents.middleware import AgentMiddleware, SummarizationMiddleware
 
 from csa.cloud.profiles import cloud_section, profile_for, source_map_for, tools_for
 from csa.config import model_for
@@ -53,6 +53,15 @@ def agent_middleware(ctx: RunContext, role: str, tier: str) -> list[AgentMiddlew
     extra: list[AgentMiddleware] = (
         [IntermediateFilesMiddleware(ctx.settings)] if ctx.settings.cache.save_intermediate else []
     )
+    cache = ctx.settings.cache
+    if cache.summarize_trigger_tokens is not None:
+        extra.append(
+            SummarizationMiddleware(
+                role_model(ctx, role, "fast"),
+                trigger=("tokens", cache.summarize_trigger_tokens),
+                keep=("messages", cache.summarize_keep_messages),
+            )
+        )
     return [
         AttemptBudgetMiddleware(ctx.settings, tier, role=role),
         *middleware_for(role, ctx, vendor_hosts=vendors),

@@ -503,12 +503,12 @@ async def test_turn_limit_uses_system_notice_and_allows_provider_final_turn(
     await limit.awrap_model_call(provider_final, handler)
     assert len(seen_requests) == 2
 
-    from csa.hooks.stack import LEAD_MIN_WORKSPACE_TURNS
+    from csa.hooks.stack import lead_min_workspace_turns
 
     lead_limit = next(
         m for m in middleware_for("gcp_lead", make_ctx(s)) if isinstance(m, ToolTurnLimitMiddleware)
     )
-    assert lead_limit._max_total == LEAD_MIN_WORKSPACE_TURNS
+    assert lead_limit._max_total == lead_min_workspace_turns(s.resilience.lead_extra_tool_turns)
 
 
 async def test_policy_blocks_general_purpose_subagent(s: Settings) -> None:

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import dataclasses
 import os
 from collections.abc import Callable
 from typing import Any
@@ -185,3 +186,28 @@ def test_azure_factory_builds_the_azure_lead(
     assert "lead Azure solution architect" in seen["system_prompt"]
     assert "Google" not in seen["system_prompt"] and "AWS" not in seen["system_prompt"]
     assert "azure_model_catalog" in {t.name for t in seen["tools"]}
+
+
+def _with_cache(ctx: RunContext, **fields: Any) -> RunContext:
+    settings = ctx.settings.model_copy(
+        update={"cache": ctx.settings.cache.model_copy(update=fields)}
+    )
+    return dataclasses.replace(ctx, settings=settings)
+
+
+def test_design_agents_use_the_deepagents_summarizer_unless_a_trigger_is_set(
+    make_ctx: Callable[..., RunContext],
+) -> None:
+    from langchain.agents.middleware import SummarizationMiddleware
+
+    from csa.cloud.specialists import agent_middleware
+
+    ctx = make_ctx()
+    assert not any(
+        isinstance(m, SummarizationMiddleware) for m in agent_middleware(ctx, "data", "fast")
+    )
+    tuned = _with_cache(ctx, summarize_trigger_tokens=50_000, summarize_keep_messages=8)
+    [summarizer] = [
+        m for m in agent_middleware(tuned, "data", "fast") if isinstance(m, SummarizationMiddleware)
+    ]
+    assert summarizer.trigger == ("tokens", 50_000) and summarizer.keep == ("messages", 8)

@@ -85,6 +85,7 @@ class Resilience(_Frozen):
     role_timeouts: dict[str, float] = {}
     retry_backoff_s: float = Field(default=0.25, ge=0)
     max_concurrent_model_calls: int = Field(default=4, ge=0)
+    lead_extra_tool_turns: int = Field(default=40, ge=0)
     max_model_retries: int | None = Field(default=None, ge=0)
     max_schema_revisions: int = Field(default=1, ge=0)
 
@@ -97,6 +98,9 @@ class Cache(_Frozen):
     compact_keep_recent_tools: int = Field(default=4, ge=1)
     compact_message_chars: int = Field(default=1200, ge=0)
     compact_batch: int = Field(default=4, ge=1)
+    # Design agents: None keeps the deepagents summarizer (85% of the window, or 170k tokens)
+    summarize_trigger_tokens: int | None = Field(default=None, ge=1)
+    summarize_keep_messages: int = Field(default=6, ge=1)
 
 
 class Diagramming(_Frozen):
