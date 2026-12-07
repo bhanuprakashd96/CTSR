@@ -48,6 +48,7 @@ def agent_middleware(ctx: RunContext, role: str, tier: str) -> list[AgentMiddlew
     compaction = ContextCompactionMiddleware(
         keep_recent_tools=ctx.settings.cache.compact_keep_recent_tools,
         compact_after_chars=ctx.settings.cache.compact_message_chars,
+        batch=ctx.settings.cache.compact_batch,
     )
     extra: list[AgentMiddleware] = (
         [IntermediateFilesMiddleware(ctx.settings)] if ctx.settings.cache.save_intermediate else []

@@ -46,6 +46,50 @@ def test_compact_messages_keeps_recent_tools_and_shrinks_older_payloads() -> Non
     assert compacted[8].content == big
 
 
+def _loop(turns: int, big: str) -> list[Any]:
+    msgs: list[Any] = [HumanMessage("start")]
+    for i in range(turns):
+        msgs += [
+            AIMessage(f"call {i}"),
+            ToolMessage(content=big, tool_call_id=f"t{i}", name="web_search"),
+        ]
+    return msgs
+
+
+def test_batched_compaction_never_rewrites_an_earlier_prompt() -> None:
+    """Each request's compacted history differs from the previous one only at its end, except
+    on the turns a whole batch is compacted, so a provider prompt cache keeps hitting."""
+    big = "page text " * 300
+    prompts = [
+        compact_messages(_loop(n, big), keep_recent_tools=2, compact_after_chars=500, batch=3)
+        for n in range(1, 12)
+    ]
+    rewrites = 0
+    for prev, cur in zip(prompts, prompts[1:], strict=False):
+        if [m.content for m in cur[: len(prev)]] != [m.content for m in prev]:
+            rewrites += 1
+    # 11 turns, 2 kept, 9 old results compacted in batches of 3: 3 rewrites, not 9
+    assert rewrites == 3
+    assert sum(str(m.content).startswith(COMPACTED_PREFIX) for m in prompts[-1]) == 9
+
+
+def test_batch_holds_back_compaction_until_it_is_full() -> None:
+    big = "page text " * 300
+    held = compact_messages(_loop(4, big), keep_recent_tools=2, compact_after_chars=500, batch=3)
+    assert not any(str(m.content).startswith(COMPACTED_PREFIX) for m in held)
+
+
+def test_compaction_handles_content_block_lists() -> None:
+    blocks = [{"type": "text", "text": "doc " * 500}]
+    msgs = [
+        HumanMessage("start"),
+        ToolMessage(content=blocks, tool_call_id="t1", name="fetch_official_page"),
+        ToolMessage(content="ok", tool_call_id="t2", name="write_file"),
+    ]
+    out = compact_messages(msgs, keep_recent_tools=1, compact_after_chars=500)
+    assert isinstance(out[1].content, str) and out[1].content.startswith(COMPACTED_PREFIX)
+
+
 async def test_compaction_middleware_overrides_model_request_messages() -> None:
     big = "x" * 2500
     msgs = [

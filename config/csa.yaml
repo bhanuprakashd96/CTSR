@@ -61,6 +61,7 @@ cache:
   save_intermediate: true
   compact_keep_recent_tools: 4
   compact_message_chars: 1200
+  compact_batch: 4          # stale tool results are compacted this many at a time, so the prompt prefix stays cacheable between batches
 
 diagramming:
   enabled: true

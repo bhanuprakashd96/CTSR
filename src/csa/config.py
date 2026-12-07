@@ -96,6 +96,7 @@ class Cache(_Frozen):
     save_intermediate: bool = True
     compact_keep_recent_tools: int = Field(default=4, ge=1)
     compact_message_chars: int = Field(default=1200, ge=0)
+    compact_batch: int = Field(default=4, ge=1)
 
 
 class Diagramming(_Frozen):

@@ -279,6 +279,7 @@ async def production_context(settings: Settings) -> RunContext:
         compaction = ContextCompactionMiddleware(
             keep_recent_tools=settings.cache.compact_keep_recent_tools,
             compact_after_chars=settings.cache.compact_message_chars,
+            batch=settings.cache.compact_batch,
         )
         extra = refine_middleware(settings) if role == REFINE_ROLE else []
         return [*middleware_for(role, ctx, vendor_hosts=hosts), compaction, *extra]

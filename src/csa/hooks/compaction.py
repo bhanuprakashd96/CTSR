@@ -38,43 +38,63 @@ def compact_message_content(name: str, text: str, *, max_chars: int) -> str:
     return f"{COMPACTED_PREFIX} {name} output ({len(text)} chars{hint}): {_preview(text)}"
 
 
+def _text(content: Any) -> str:
+    """A ToolMessage body as text: the string itself, or its text blocks joined."""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "\n".join(
+            b if isinstance(b, str) else str(b.get("text", "")) if isinstance(b, dict) else ""
+            for b in content
+        )
+    return str(content)
+
+
 def compact_messages(
     messages: list[AnyMessage],
     *,
     keep_recent_tools: int = 4,
     compact_after_chars: int = 1200,
+    batch: int = 1,
 ) -> list[AnyMessage]:
-    """Return a compacted copy of `messages` where all but the newest `keep_recent_tools`
-    oversized ToolMessages are shortened to compact breadcrumbs."""
+    """Return a compacted copy of `messages` where oversized ToolMessages older than the newest
+    `keep_recent_tools` are shortened to compact breadcrumbs, oldest first, `batch` at a time.
+    Compacting whole batches keeps each request's history a prefix of the next one between
+    batches, so a provider prompt cache keeps hitting; `batch=1` compacts every one at once."""
     if compact_after_chars <= 0:
         return messages
     tool_indices = [i for i, m in enumerate(messages) if isinstance(m, ToolMessage)]
-    if len(tool_indices) <= keep_recent_tools:
+    older = tool_indices[:-keep_recent_tools] if keep_recent_tools > 0 else tool_indices
+    due = [
+        i
+        for i in older
+        if len(text := _text(messages[i].content)) > compact_after_chars
+        and not text.startswith(COMPACTED_PREFIX)
+    ]
+    due = due[: len(due) // max(batch, 1) * max(batch, 1)]
+    if not due:
         return messages
-    keep = set(tool_indices[-keep_recent_tools:] if keep_recent_tools > 0 else [])
-    changed = False
-    out: list[AnyMessage] = []
-    for idx, msg in enumerate(messages):
-        if isinstance(msg, ToolMessage) and idx not in keep and isinstance(msg.content, str):
-            compacted = compact_message_content(
-                msg.name or "tool", msg.content, max_chars=compact_after_chars
-            )
-            if compacted != msg.content:
-                out.append(msg.model_copy(update={"content": compacted}))
-                changed = True
-                continue
-        out.append(msg)
-    return out if changed else messages
+    out = list(messages)
+    for i in due:
+        msg = messages[i]
+        text = compact_message_content(
+            msg.name or "tool", _text(msg.content), max_chars=compact_after_chars
+        )
+        out[i] = msg.model_copy(update={"content": text})
+    return out
 
 
 class ContextCompactionMiddleware(AgentMiddleware):
     """Shrinks stale ToolMessages in `request.messages` before sending to the model, cutting
     multi-turn input tokens by avoiding repeated transmission of old web/file payloads."""
 
-    def __init__(self, *, keep_recent_tools: int = 4, compact_after_chars: int = 1200) -> None:
+    def __init__(
+        self, *, keep_recent_tools: int = 4, compact_after_chars: int = 1200, batch: int = 1
+    ) -> None:
         super().__init__()
         self._keep_recent_tools = keep_recent_tools
         self._compact_after_chars = compact_after_chars
+        self._batch = batch
 
     async def awrap_model_call(
         self,
@@ -85,6 +105,7 @@ class ContextCompactionMiddleware(AgentMiddleware):
             list(request.messages),
             keep_recent_tools=self._keep_recent_tools,
             compact_after_chars=self._compact_after_chars,
+            batch=self._batch,
         )
         if compacted is request.messages:
             return await handler(request)
