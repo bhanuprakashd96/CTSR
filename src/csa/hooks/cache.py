@@ -81,7 +81,7 @@ def _shorten_longest_string(root: Any, excess: int) -> bool:
         key=lambda slot: len(slot[2]),
         default=(None, None, ""),
     )
-    if len(value) <= MIN_STRING_CHARS:
+    if parent is None or len(value) <= MIN_STRING_CHARS:
         return False
     keep = max(len(value) - excess - len(TRUNCATED_MARK), MIN_STRING_CHARS)
     parent[key] = value[:keep] + TRUNCATED_MARK
