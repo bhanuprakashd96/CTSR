@@ -299,9 +299,7 @@ def _page_defects(view_id: str, page: ET.Element, sequence: bool) -> list[str]:
         and (s := e.get("source", "")) in boxes
         and (t := e.get("target", "")) in boxes
     ]
-    crossings = sum(
-        _crosses(a, b) for i, a in enumerate(segments) for b in segments[i + 1 :]
-    )
+    crossings = sum(_crosses(a, b) for i, a in enumerate(segments) for b in segments[i + 1 :])
     allowed = max(MIN_CROSSINGS_ALLOWED, CROSSINGS_PER_EDGE * len(segments))
     if crossings > allowed:
         out.append(f"{view_id}: {crossings} edge crossings for {len(segments)} edges")

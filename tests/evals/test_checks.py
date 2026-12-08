@@ -448,9 +448,10 @@ def test_implementation_and_consistency_eval_checks() -> None:
     over = CostEstimate(
         list_price_monthly_usd={"expected": 900.0}, by_record={}, evidence=[], within_budget=False
     )
-    assert any("exceeds budget without an accepted overrun" in m for m in check_consistency(
-        {"design": d, "cost": over}
-    ))
+    assert any(
+        "exceeds budget without an accepted overrun" in m
+        for m in check_consistency({"design": d, "cost": over})
+    )
 
 
 # --- service choice against the reference ---------------------------------------------------
