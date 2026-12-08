@@ -8,6 +8,7 @@ from typing import Any
 import httpx
 import pytest
 import respx
+from pydantic import ValidationError
 
 from csa.config import Settings, load_settings
 from csa.grounding.tools import GroundingTools, judge_claim
@@ -140,10 +141,27 @@ async def test_search_gcp_docs_tool(make_tools: MakeTools) -> None:
 
 async def test_fetch_official_page_tool(router: respx.MockRouter, make_tools: MakeTools) -> None:
     router.get(RUN_PAGE).respond(text="<p>Cloud Run docs</p>")
-    out = json.loads(await call(make_tools(), "ciso", "fetch_official_page", url=RUN_PAGE))
-    assert out["text"] == "Cloud Run docs" and out["url"] == RUN_PAGE
-    off = await call(make_tools(), "ciso", "fetch_official_page", url="https://medium.com/p")
+    page = await call(make_tools(), "ciso", "fetch_official_page", url=RUN_PAGE, query="run docs")
+    out = json.loads(page)
+    assert out["passages"][0]["text"] == "Cloud Run docs" and out["url"] == RUN_PAGE
+    off = await call(
+        make_tools(), "ciso", "fetch_official_page", url="https://medium.com/p", query="run docs"
+    )
     assert json.loads(off)["status"] == "UNVERIFIED"
+
+
+async def test_fetch_official_page_tool_requires_a_query_and_pages_by_offset(
+    router: respx.MockRouter, make_tools: MakeTools
+) -> None:
+    router.get(RUN_PAGE).respond(text="<p>Cloud Run docs</p>")
+    with pytest.raises(ValidationError):
+        await call(make_tools(), "ciso", "fetch_official_page", url=RUN_PAGE)
+    with pytest.raises(ValidationError):
+        await call(make_tools(), "ciso", "fetch_official_page", url=RUN_PAGE, query="")
+    read = await call(
+        make_tools(), "ciso", "fetch_official_page", url=RUN_PAGE, query="x y z", offset=6
+    )
+    assert json.loads(read)["text"] == "Run docs"
 
 
 async def test_fetch_official_page_tool_returns_passages_for_a_query(
@@ -166,10 +184,14 @@ async def test_fetch_official_page_tool_reads_vendor_hosts(
     router.get("https://docs.grafana.com/intro").respond(text="grafana")
     out = json.loads(
         await call(
-            make_tools(), "ciso", "fetch_official_page", url="https://docs.grafana.com/intro"
+            make_tools(),
+            "ciso",
+            "fetch_official_page",
+            url="https://docs.grafana.com/intro",
+            query="grafana",
         )
     )
-    assert out["text"] == "grafana"
+    assert out["passages"][0]["text"] == "grafana"
 
 
 async def test_price_lookup_filters_and_reports_unknown_service(
@@ -314,10 +336,14 @@ async def test_fetch_community_page_tool(
 ) -> None:
     router.get(COMMUNITY).respond(text=COMMUNITY_HTML)
     tools = make_tools(settings=with_search(tmp_path, "tavily", '["spam.example.com"]'))
-    out = json.loads(await call(tools, "gcp_lead", "fetch_community_page", url=COMMUNITY))
+    out = json.loads(
+        await call(tools, "gcp_lead", "fetch_community_page", url=COMMUNITY, query="blog")
+    )
     assert (out["author"], out["published_at"]) == ("Ada", "2026-11-01")
     blocked = json.loads(
-        await call(tools, "gcp_lead", "fetch_community_page", url="https://spam.example.com/x")
+        await call(
+            tools, "gcp_lead", "fetch_community_page", url="https://spam.example.com/x", query="x y"
+        )
     )
     assert blocked["status"] == "BLOCKED"
 
@@ -506,5 +532,7 @@ async def test_grounding_tools_honors_config_retry_attempts(
             vendors=VENDORS,
             client=c,
         )
-        out = json.loads(await call(tools, "gcp_lead", "fetch_official_page", url=RUN_PAGE))
+        out = json.loads(
+            await call(tools, "gcp_lead", "fetch_official_page", url=RUN_PAGE, query="run")
+        )
     assert out["status"] == "UNVERIFIED" and calls == 1

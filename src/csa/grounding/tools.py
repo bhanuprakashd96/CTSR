@@ -11,13 +11,15 @@ from collections.abc import Awaitable, Callable, Collection, Mapping
 from datetime import datetime
 from functools import partial
 from pathlib import Path
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 from urllib.parse import urljoin
 
 import boto3
 import httpx
+from langchain_core.embeddings import Embeddings
 from langchain_core.tools import BaseTool, StructuredTool
 from langgraph.config import get_store
+from pydantic import Field
 
 from csa.cloud.profiles import library_for_cloud, profile_for
 from csa.config import Settings
@@ -40,7 +42,7 @@ from csa.grounding.evidence import (
     make_evidence,
     unverified,
 )
-from csa.grounding.fetch import FetchedPage, page_json
+from csa.grounding.fetch import Embed, FetchedPage, cached_embedder, page_json, select_passages
 from csa.grounding.gcp_backend import GcpBackend
 from csa.grounding.mcp_tools import (
     load_aws_docs_tools,
@@ -51,9 +53,10 @@ from csa.grounding.oss import OssClient
 from csa.grounding.resilient import GroundedResult, with_fallback
 from csa.grounding.source_map import SourceMap
 from csa.hooks.evidence import Clock, utcnow
+from csa.hooks.page_query import MIN_QUERY_CHARS
 from csa.hooks.policy import host_allowed
 from csa.memory.documents import search_documents as find_documents
-from csa.memory.store import NS
+from csa.memory.store import NS, build_embeddings
 from csa.runtime.attempts import run_config, run_identity
 from csa.schemas.cloud import Cloud
 from csa.schemas.decision import CoverageArea, Evidence, EvidenceKind
@@ -77,6 +80,13 @@ PRICE_LIST_REGION = "us-east-1"  # the Price List API is served from a few regio
 DEFAULT_BEDROCK_REGION = "us-east-1"
 BROWSE_MAX_HITS = 15
 PAGE_JSON_OVERHEAD = 1000  # page metadata plus JSON escaping of the text
+PageQuery = Annotated[
+    str,
+    Field(
+        min_length=MIN_QUERY_CHARS,
+        description="The question you are answering from this page; only matching passages return",
+    ),
+]
 BROWSE_MAX_TOKENS = 600
 BROWSE_TITLE_CHARS = 80
 BROWSE_PATH_CHARS = 60
@@ -448,12 +458,28 @@ class GroundingTools:
             published_at=page.published_at,
         )
 
+    def _page_embedder(self) -> Embed | None:
+        """Embeds page passages for semantic ranking when an embedding model is configured. The
+        model is built on first use, so a missing provider only disables semantic ranking."""
+        model = self.settings.models.embedding_model
+        if not model:
+            return None
+        built: list[Embeddings] = []
+
+        async def embed(texts: list[str]) -> list[list[float]]:
+            if not built:
+                built.append(build_embeddings(model))
+            return await built[0].aembed_documents(texts)
+
+        return cached_embedder(embed, timeout_s=self.settings.resilience.tool_timeout_s)
+
     def _build_tools(self) -> dict[str, BaseTool]:
         max_chars = self.settings.grounding.max_page_chars
         passage_chars = self.settings.grounding.page_passage_chars
         # a page read stays under the tool-output cap so `next_offset` is where the text stopped
         room = self.settings.cache.tool_output_max_chars - PAGE_JSON_OVERHEAD
         read_chars = min(max_chars, room) if room > 0 else max_chars
+        embed = self._page_embedder()
 
         async def search_docs(query: str) -> str:
             text = await self._search_docs(query)
@@ -461,14 +487,20 @@ class GroundingTools:
                 return status_json("UNVERIFIED", "docs search is not available")
             return text or status_json("UNVERIFIED", "docs search returned nothing")
 
-        async def fetch_official_page(url: str, query: str | None = None, offset: int = 0) -> str:
-            """Fetch one official or vendor-registry page (https). Pass `query` (the question
-            you are answering) to get only the matching passages; without it the text from
-            `offset` is returned, and `next_offset` reads on."""
+        async def page_result(page: FetchedPage, query: str, offset: int | None) -> str:
+            if offset is not None:
+                return page_json(page, read_chars, offset=offset)
+            passages = await select_passages(page.text, query, passage_chars, embed)
+            return page_json(page, read_chars, query=query, passages=passages)
+
+        async def fetch_official_page(url: str, query: PageQuery, offset: int | None = None) -> str:
+            """Fetch one official or vendor-registry page (https) and return the passages that
+            answer `query`. Pass `offset` (a `next_offset` from an earlier read) to read the
+            page text from there instead."""
             result = await self._run(lambda: self._official_page(url), f"page {url}", "docs")
             if not result.verified:
                 return _failed(result)
-            return page_json(result.value, passage_chars if query else read_chars, query, offset)
+            return await page_result(result.value, query, offset)
 
         async def price_lookup(
             service: str,
@@ -553,7 +585,9 @@ class GroundingTools:
                 ]
             )
 
-        async def fetch_community_page(url: str, query: str | None = None, offset: int = 0) -> str:
+        async def fetch_community_page(
+            url: str, query: PageQuery, offset: int | None = None
+        ) -> str:
             """Fetch any https page (blog, forum) with its author and publish date where the
             page states them. `query` and `offset` work as for `fetch_official_page`."""
             if host_allowed(url, frozenset(self.settings.grounding.community.block_hosts)):
@@ -565,7 +599,7 @@ class GroundingTools:
             )
             if not result.verified:
                 return _failed(result)
-            return page_json(result.value, passage_chars if query else read_chars, query, offset)
+            return await page_result(result.value, query, offset)
 
         async def verify_claim(
             claim: str, kind: EvidenceKind, community_url: str | None = None

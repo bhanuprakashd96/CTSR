@@ -8,6 +8,7 @@ import respx
 
 from csa.grounding.fetch import (
     DisallowedSourceError,
+    cached_embedder,
     check_links,
     extract_provenance,
     fetch_community_page,
@@ -119,13 +120,52 @@ QUOTA_PAGE = "\n".join(
 )  # fmt: skip
 
 
-def test_select_passages_returns_matching_blocks_in_page_order() -> None:
-    passages = select_passages(QUOTA_PAGE, "Cloud Run request timeout limit", 400)
+async def test_select_passages_returns_matching_blocks_in_page_order() -> None:
+    passages = await select_passages(QUOTA_PAGE, "Cloud Run request timeout limit", 400)
     assert passages and sum(len(p["text"]) for p in passages) <= 400
     assert any("60 minutes" in p["text"] for p in passages)
     assert [p["offset"] for p in passages] == sorted(p["offset"] for p in passages)
     assert QUOTA_PAGE[passages[0]["offset"] :].startswith(passages[0]["text"])
-    assert select_passages(QUOTA_PAGE, "zzz qqq", 400) == []
+    assert await select_passages(QUOTA_PAGE, "zzz qqq", 400) == []
+
+
+async def test_select_passages_matches_word_endings() -> None:
+    passages = await select_passages(QUOTA_PAGE, "timeouts", 400)
+    assert any("60 minutes" in p["text"] for p in passages)
+
+
+PARAPHRASE = "how long may calls last"
+
+
+async def _fake_embed(texts: list[str]) -> list[list[float]]:
+    return [[1.0, 0.0] if ("timeout" in t or "long" in t) else [0.0, 1.0] for t in texts]
+
+
+async def test_select_passages_finds_a_paraphrase_with_embeddings() -> None:
+    assert await select_passages(QUOTA_PAGE, PARAPHRASE, 400) == []
+    passages = await select_passages(QUOTA_PAGE, PARAPHRASE, 400, _fake_embed)
+    assert any("60 minutes" in p["text"] for p in passages)
+
+
+async def test_select_passages_falls_back_to_words_when_embedding_fails() -> None:
+    async def broken(texts: list[str]) -> list[list[float]]:
+        raise ConnectionError("embedding service down")
+
+    passages = await select_passages(QUOTA_PAGE, "request timeout", 400, broken)
+    assert any("60 minutes" in p["text"] for p in passages)
+
+
+async def test_cached_embedder_embeds_each_text_once() -> None:
+    seen: list[str] = []
+
+    async def counting(texts: list[str]) -> list[list[float]]:
+        seen.extend(texts)
+        return await _fake_embed(texts)
+
+    embed = cached_embedder(counting, timeout_s=5)
+    first = await embed(["a timeout", "b"])
+    assert await embed(["b", "a timeout", "c"]) == [first[1], first[0], [0.0, 1.0]]
+    assert seen == ["a timeout", "b", "c"]
 
 
 async def test_page_json_query_pages_and_keeps_full_page_hash(
@@ -135,7 +175,8 @@ async def test_page_json_query_pages_and_keeps_full_page_hash(
 
     router.get("https://cloud.google.com/run").respond(text=QUOTA_PAGE)
     page = await fetch_official_page("https://cloud.google.com/run", client=client, allowed=ALLOWED)
-    hit = json.loads(page_json(page, 400, query="request timeout"))
+    passages = await select_passages(page.text, "request timeout", 400)
+    hit = json.loads(page_json(page, 400, query="request timeout", passages=passages))
     assert "text" not in hit and any("60 minutes" in p["text"] for p in hit["passages"])
     assert hit["sha256"] == page.sha256 and hit["total_chars"] == len(page.text)
 

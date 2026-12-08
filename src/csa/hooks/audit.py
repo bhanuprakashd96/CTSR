@@ -15,6 +15,7 @@ from langchain_core.messages import ToolMessage
 from langgraph.config import get_store
 from langgraph.types import Command
 
+from csa.hooks.page_query import PAGE_QUERY_KEY
 from csa.memory.store import NS
 from csa.runtime.attempts import emit_activity, run_identity
 
@@ -74,8 +75,13 @@ class AuditMiddleware(AgentMiddleware):
             await self._record("tool_end", tool=name, status="exception", error=type(e).__name__)
             raise
         if isinstance(result, ToolMessage):
+            tagged = result.additional_kwargs.get(PAGE_QUERY_KEY)
             await self._record(
-                "tool_end", tool=name, status=result.status, chars=len(str(result.text))
+                "tool_end",
+                tool=name,
+                status=result.status,
+                chars=len(str(result.text)),
+                **({PAGE_QUERY_KEY: tagged} if tagged else {}),
             )
         else:
             await self._record("tool_end", tool=name, status="command")

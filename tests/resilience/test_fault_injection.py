@@ -179,7 +179,8 @@ async def test_docs_mcp_down_then_page_fetch_failing_gives_unverified(
     assert len(calls) == 2  # one retry, then give up
 
     page = router.get(MODEL_PAGE).respond(503)
-    status = json.loads(await tools["fetch_official_page"].ainvoke({"url": MODEL_PAGE}))
+    args = {"url": MODEL_PAGE, "query": "context window"}
+    status = json.loads(await tools["fetch_official_page"].ainvoke(args))
     assert status["status"] == "UNVERIFIED"
     assert page.call_count == 2
 

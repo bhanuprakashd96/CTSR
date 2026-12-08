@@ -11,6 +11,7 @@ from csa.context import RunContext
 from csa.hooks.audit import AuditMiddleware
 from csa.hooks.cache import ToolCacheMiddleware
 from csa.hooks.evidence import EvidenceStampMiddleware
+from csa.hooks.page_query import PageQueryMiddleware
 from csa.hooks.policy import (
     BudgetMiddleware,
     ToolPolicyMiddleware,
@@ -49,9 +50,10 @@ def middleware_for(
     validators: Sequence[Validator] = (),
     vendor_hosts: frozenset[str] = frozenset(),
 ) -> list[AgentMiddleware]:
-    """Audit, budget, policy, turn limit, cache, evidence, validation, outermost first. A role
-    with no policy entry gets no tools. `vendor_hosts` are the third-party/OSS source domains
-    from the vendor registry; with the official hosts they form the fetch allow-list."""
+    """Audit, budget, policy, turn limit, page query, cache, evidence, validation, outermost
+    first. A role with no policy entry gets no tools. `vendor_hosts` are the third-party/OSS
+    source domains from the vendor registry; with the official hosts they form the fetch
+    allow-list."""
     official = official_hosts(ctx.source_maps)
     allowed_hosts = official | vendor_hosts
     allowed = set(ctx.settings.hooks.tool_policy.get(role, ()))
@@ -63,6 +65,7 @@ def middleware_for(
         BudgetMiddleware(ctx.budget, role, ctx.settings.resilience.model_usd_per_mtok),
         ToolPolicyMiddleware(role, allowed, allowed_hosts),
         ToolTurnLimitMiddleware(max_turns, max_total_turns=max_total),
+        PageQueryMiddleware(),
         ToolCacheMiddleware(
             ctx.settings.cache.tool_ttl_s,
             max_output_chars=ctx.settings.cache.tool_output_max_chars,

@@ -12,6 +12,7 @@ from csa.context import RunContext
 from csa.hooks.audit import AuditMiddleware
 from csa.hooks.cache import ToolCacheMiddleware
 from csa.hooks.evidence import EvidenceStampMiddleware, canonical_url, cited_ok
+from csa.hooks.page_query import PageQueryMiddleware
 from csa.hooks.policy import BudgetMiddleware, ToolPolicyMiddleware, ToolTurnLimitMiddleware
 from csa.hooks.stack import middleware_for
 from csa.hooks.validation import OutputInvalid, OutputValidationMiddleware
@@ -348,6 +349,7 @@ def test_stack_order(s: Settings) -> None:
         BudgetMiddleware,
         ToolPolicyMiddleware,
         ToolTurnLimitMiddleware,
+        PageQueryMiddleware,
         ToolCacheMiddleware,
         EvidenceStampMiddleware,
         OutputValidationMiddleware,

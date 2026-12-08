@@ -5,9 +5,10 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import logging
 import math
 import re
-from collections.abc import Iterable
+from collections.abc import Awaitable, Callable, Iterable, Sequence
 from datetime import UTC, date, datetime
 from html.parser import HTMLParser
 from urllib.parse import urljoin, urlsplit
@@ -23,7 +24,13 @@ SKIPPED_TAGS = frozenset({"script", "style", "noscript", "template"})
 UNREACHABLE_BUT_PRESENT = frozenset({401, 403})
 LINK_CHECK_CONCURRENCY = 8
 PASSAGE_CHARS = 600
+RRF_K = 60  # reciprocal rank fusion constant, the usual default
+EMBED_CACHE_ENTRIES = 2048
 _WORD = re.compile(r"[a-z0-9]{2,}")
+_SUFFIXES = (("ies", "y"), ("ing", ""), ("ed", ""), ("s", ""))
+
+Embed = Callable[[list[str]], Awaitable[list[list[float]]]]
+log = logging.getLogger(__name__)
 
 
 class DisallowedSourceError(Exception):
@@ -184,37 +191,113 @@ def _blocks(text: str, size: int) -> list[tuple[int, str]]:
     return blocks
 
 
-def select_passages(text: str, query: str, max_chars: int) -> list[dict[str, int | str]]:
-    """The blocks of `text` that best match `query`, in page order, within `max_chars`; [] when
-    none shares a query term."""
-    # shortcut: lexical IDF overlap, not embeddings; upgrade if passages miss paraphrased facts
-    terms = set(_WORD.findall(query.lower()))
+def _stem(word: str) -> str:
+    """`word` without a plural or verb ending, so "limits" matches "limit"."""
+    for suffix, replacement in _SUFFIXES:
+        if word.endswith(suffix) and not word.endswith("ss") and len(word) - len(suffix) >= 3:
+            return word[: -len(suffix)] + replacement
+    return word
+
+
+def _terms(text: str) -> set[str]:
+    return {_stem(w) for w in _WORD.findall(text.lower())}
+
+
+def _lexical_order(query: str, blocks: Sequence[str]) -> list[int]:
+    """Indexes of the blocks sharing a query term, best IDF-weighted overlap first."""
+    terms = _terms(query)
+    words = [_terms(b) for b in blocks]
+    idf = {t: math.log(1 + len(blocks) / (1 + sum(t in w for w in words))) for t in terms}
+    scores = [sum(idf[t] for t in terms & w) for w in words]
+    return sorted((i for i, s in enumerate(scores) if s > 0), key=lambda i: -scores[i])
+
+
+def _cosine(a: Sequence[float], b: Sequence[float]) -> float:
+    norm = math.sqrt(sum(x * x for x in a)) * math.sqrt(sum(y * y for y in b))
+    return sum(x * y for x, y in zip(a, b, strict=True)) / norm if norm else 0.0
+
+
+async def _semantic_order(query: str, blocks: Sequence[str], embed: Embed | None) -> list[int]:
+    """Indexes of the blocks by embedding similarity to the query; [] without an embedder or
+    when embedding fails, so ranking falls back to words alone."""
+    if embed is None or not blocks:
+        return []
+    try:
+        q, *vectors = await embed([query, *blocks])
+    except Exception:
+        log.warning("passage embedding failed; ranking by words only", exc_info=True)
+        return []
+    sims = [_cosine(q, v) for v in vectors]
+    return sorted((i for i, s in enumerate(sims) if s > 0), key=lambda i: -sims[i])
+
+
+def _fuse(*orders: list[int]) -> list[int]:
+    """Reciprocal rank fusion of several rankings."""
+    score: dict[int, float] = {}
+    for order in orders:
+        for rank, i in enumerate(order):
+            score[i] = score.get(i, 0.0) + 1 / (RRF_K + rank + 1)
+    return sorted(score, key=lambda i: -score[i])
+
+
+async def select_passages(
+    text: str, query: str, max_chars: int, embed: Embed | None = None
+) -> list[dict[str, int | str]]:
+    """The blocks of `text` that best match `query`, in page order, within `max_chars`. Blocks
+    are ranked by words and, with `embed`, also by meaning, fused by reciprocal rank; [] when
+    nothing matches."""
     size = min(PASSAGE_CHARS, max_chars)
-    blocks = [(o, b, set(_WORD.findall(b.lower()))) for o, b in _blocks(text, size)]
-    idf = {t: math.log(1 + len(blocks) / (1 + sum(t in w for *_, w in blocks))) for t in terms}
-    scored = sorted(
-        ((sum(idf[t] for t in terms & words), offset, block) for offset, block, words in blocks),
-        key=lambda s: -s[0],
-    )
+    blocks = _blocks(text, size)
+    texts = [b for _, b in blocks]
+    order = _fuse(_lexical_order(query, texts), await _semantic_order(query, texts, embed))
     chosen: list[tuple[int, str]] = []
     used = 0
-    for score, offset, block in scored:
+    for i in order:
         room = max_chars - used
-        if score <= 0 or room < size // 2:
-            continue
+        if room < size // 2:
+            break
+        offset, block = blocks[i]
         chosen.append((offset, block[:room]))
         used += len(chosen[-1][1])
     return [{"offset": offset, "text": block} for offset, block in sorted(chosen)]
 
 
-def page_json(page: FetchedPage, max_chars: int, query: str | None = None, offset: int = 0) -> str:
-    """The tool-facing form of a page: metadata plus, for a `query`, the matching passages, else
-    up to `max_chars` of text from `offset` with the offset to read on from. The hash always
-    covers the full page."""
+def cached_embedder(
+    embed: Embed, *, timeout_s: float, max_entries: int = EMBED_CACHE_ENTRIES
+) -> Embed:
+    """`embed` with a per-text cache, so a page asked a second question embeds only the query."""
+    cache: dict[str, list[float]] = {}
+
+    async def cached(texts: list[str]) -> list[list[float]]:
+        missing = list(dict.fromkeys(t for t in texts if t not in cache))
+        fresh: dict[str, list[float]] = {}
+        if missing:
+            async with asyncio.timeout(timeout_s):
+                fresh = dict(zip(missing, await embed(missing), strict=True))
+        result = [fresh[t] if t in fresh else cache[t] for t in texts]
+        if len(cache) + len(fresh) > max_entries:
+            cache.clear()  # shortcut: drop all rather than LRU; fine at a few pages per agent
+        cache.update(fresh)
+        return result
+
+    return cached
+
+
+def page_json(
+    page: FetchedPage,
+    max_chars: int,
+    *,
+    offset: int = 0,
+    query: str | None = None,
+    passages: list[dict[str, int | str]] | None = None,
+) -> str:
+    """The tool-facing form of a page: metadata plus the `passages` found for `query` when there
+    are any, else up to `max_chars` of text from `offset` with the offset to read on from. The
+    hash always covers the full page."""
     data = page.model_dump(mode="json", exclude={"text"})
     data["total_chars"] = total = len(page.text)
-    if query:
-        if passages := select_passages(page.text, query, max_chars):
+    if query is not None:
+        if passages:
             return json.dumps({**data, "query": query, "passages": passages})
         data["query_matched"] = False
     start = min(max(offset, 0), total)
