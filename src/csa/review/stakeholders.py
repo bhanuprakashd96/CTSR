@@ -16,7 +16,7 @@ from csa.review.critics import library_of, make_objection
 from csa.runtime.stage_cache import cached_run, payload_hash
 from csa.schemas.base import Frozen
 from csa.schemas.brief import RequirementBrief
-from csa.schemas.decision import COVERAGE_GROUPS, Evidence
+from csa.schemas.decision import COVERAGE_GROUPS, DecisionRecord, Evidence
 from csa.schemas.design import CloudDesign
 from csa.schemas.manifest import Objection
 from csa.schemas.profile import OrgProfile
@@ -27,6 +27,7 @@ from csa.standards.model import StandardsPack
 PROMPT = "stakeholder"
 HUMAN_KEY = "external_human"
 THIRD_PARTY_SCOPE = "third_party"
+BRIEF_FIELDS = {"id", "layer", "chosen"}
 
 
 @dataclass(frozen=True)
@@ -147,12 +148,16 @@ RACI: dict[str, Raci] = {
 }  # fmt: skip
 
 
-def _in_scope(s: Stakeholder, design: CloudDesign) -> bool:
-    live = [r for r in design.records if not r.not_needed]
+def _owns_record(s: Stakeholder, record: DecisionRecord) -> bool:
+    """Whether the record falls in the seat's groups; a seat with no groups owns every record."""
     if THIRD_PARTY_SCOPE in s.relevant_groups:
-        return any(r.provider in ("third_party", "oss") for r in live)
+        return record.provider in ("third_party", "oss")
     areas = {a for g in s.relevant_groups for a in COVERAGE_GROUPS[g]}
-    return not areas or any(r.layer in areas for r in live)
+    return not areas or record.layer in areas
+
+
+def _in_scope(s: Stakeholder, design: CloudDesign) -> bool:
+    return any(_owns_record(s, r) for r in design.records if not r.not_needed)
 
 
 def active_stakeholders(
@@ -203,12 +208,21 @@ def _system(ctx: RunContext, state: DesignState, s: Stakeholder) -> str:
     return "\n\n".join(x for x in sections if x)
 
 
-def records_json(design: CloudDesign) -> str:
+def records_json(design: CloudDesign, seat: Stakeholder | None = None) -> str:
+    """The decision records for a prompt. For a `seat` with coverage groups, records outside
+    them are cut to id, layer and choice, enough to reference them in an objection."""
     fields = {"id", "layer", "chosen", "provider", "vendor", "launch_stage", "why",
               "alternatives", "flips_when", "how", "requirement_ids", "controls_satisfied",
               "controls_deviated", "not_needed"}  # fmt: skip
     return json.dumps(
-        [r.model_dump(mode="json", include=fields, exclude_none=True) for r in design.records],
+        [
+            r.model_dump(
+                mode="json",
+                include=fields if seat is None or _owns_record(seat, r) else BRIEF_FIELDS,
+                exclude_none=True,
+            )
+            for r in design.records
+        ],
         separators=(",", ":"),
     )
 
@@ -226,7 +240,7 @@ def _user(s: Stakeholder, state: DesignState, packs: Sequence[StandardsPack]) ->
     profile = effective_profile(state).model_dump_json(exclude_defaults=True)
     parts = [
         f"## Organisation profile\n{profile}",
-        f"## Decision records\n{records_json(design)}",
+        f"## Decision records\n{records_json(design, s)}",
     ]
     if cost := state.get("cost"):
         parts.append(

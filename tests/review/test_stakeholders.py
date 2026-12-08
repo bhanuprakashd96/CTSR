@@ -11,6 +11,7 @@ from csa.review.stakeholders import (
     StakeholderOutput,
     active_stakeholders,
     human_stakeholder,
+    records_json,
     stakeholder,
     stakeholder_review,
 )
@@ -168,3 +169,15 @@ async def test_solution_architect_reviews_against_the_cloud_framework(
         other not in runner.calls[0][2]
         for other in ("google-well-architected", *(p.id for p in waf if p.id != pack_id))
     )
+
+
+def test_records_json_gives_a_scoped_seat_full_detail_only_on_its_groups() -> None:
+    import json
+
+    d = design(rec("db1", layer="operational_db", why="fits OLTP"), rec("c1", why="serverless"))
+    scoped = {r["id"]: r for r in json.loads(records_json(d, stakeholder("data_architect")))}
+    assert scoped["db1"]["why"] == "fits OLTP"
+    assert scoped["c1"] == {"id": "c1", "layer": "compute_model", "chosen": scoped["c1"]["chosen"]}
+    full = {r["id"]: r for r in json.loads(records_json(d, stakeholder("ciso")))}
+    assert full["c1"]["why"] == "serverless"
+    assert json.loads(records_json(d)) == list(full.values())
