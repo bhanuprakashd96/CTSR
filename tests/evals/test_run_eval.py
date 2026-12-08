@@ -53,6 +53,14 @@ def test_score_case_scores_structural_checks_and_recall() -> None:
     assert scored.defects["alternatives"] and not scored.defects["coverage"]
 
 
+def test_score_case_adds_judge_scores_and_reports_judge_notes() -> None:
+    notes = ["judge gave no score for cost"]
+    judged = outcome(judgement={"judge_overall": 0.75}, judge_notes=notes)
+    scored = score_case(golden(), judged)
+    assert scored.scores["judge_overall"] == 0.75
+    assert scored.defects["judge"] == ["judge gave no score for cost"]
+
+
 def test_score_case_without_a_design_scores_zero_with_the_reason() -> None:
     scored = score_case(golden(), CaseOutcome(design=None, source_map=GCP, error="budget"))
     assert scored.scores == dict.fromkeys(["design_produced", *ev.CASE_METRICS], 0.0)

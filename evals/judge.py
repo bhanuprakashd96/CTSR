@@ -1,0 +1,74 @@
+"""Rubric judge of the evaluation harness: a separate model scores a design's architectural
+judgement against the published reference architecture of its golden case.
+
+Its scores measure quality relative to the reference and the baseline. Until they are calibrated
+against expert grades they are a regression signal, not proof of expert-level quality. Give the
+`design_judge` role its own model in `models.overrides` so it does not grade its own work.
+"""
+
+from __future__ import annotations
+
+import json
+import statistics
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+from csa.context import RunContext
+from csa.review.stakeholders import records_json
+from csa.schemas.design import CloudDesign
+from evals.build_golden import GoldenCase
+
+ROLE = "design_judge"
+DIMENSIONS = ("tradeoffs", "simplicity", "nfr_fit", "cost", "operability")
+MIN_SCORE, MAX_SCORE = 1, 5
+MIN_EVIDENCE_CHARS = 20
+Dimension = Literal["tradeoffs", "simplicity", "nfr_fit", "cost", "operability"]
+
+
+class DimensionScore(BaseModel):
+    dimension: Dimension
+    score: int = Field(ge=MIN_SCORE, le=MAX_SCORE)
+    evidence: str = Field(min_length=MIN_EVIDENCE_CHARS)
+
+
+class Judgement(BaseModel):
+    scores: list[DimensionScore]
+
+
+def _user(case: GoldenCase, design: CloudDesign, monthly_usd: float | None) -> str:
+    reference = {
+        "services": case.reference_services,
+        "failure_modes": case.reference_failure_modes,
+    }
+    cost = "unknown" if monthly_usd is None else f"{monthly_usd:,.0f}"
+    return (
+        f"## Requirement\n{case.requirement}\n\n"
+        f"## Reference architecture (published)\n{json.dumps(reference, separators=(',', ':'))}"
+        f"\n\n## Candidate design\nDecision records:\n{records_json(design)}\n"
+        f"Failure modes designed for: {len(design.failure_modes)}\n"
+        f"Expected monthly cost (USD): {cost}\n\n"
+        "Score the candidate on every dimension."
+    )
+
+
+async def judge_design(
+    ctx: RunContext, case: GoldenCase, design: CloudDesign, monthly_usd: float | None
+) -> tuple[dict[str, float], list[str]]:
+    """Scores `judge_<dimension>` and `judge_overall`, each from 0 (score 1) to 1 (score 5),
+    and notes on what went wrong. A judge failure is a note, so it never stops the eval."""
+    try:
+        out: Judgement = await ctx.runner.run(
+            ROLE,
+            system=ctx.prompts.get(ROLE).text,
+            user=_user(case, design, monthly_usd),
+            schema=Judgement,
+        )
+    except Exception as e:
+        return {}, [f"judge failed: {type(e).__name__}"]
+    given = {s.dimension: (s.score - MIN_SCORE) / (MAX_SCORE - MIN_SCORE) for s in out.scores}
+    scores = {f"judge_{d}": given[d] for d in DIMENSIONS if d in given}
+    notes = [f"judge gave no score for {d}" for d in DIMENSIONS if d not in given]
+    if scores:
+        scores["judge_overall"] = round(statistics.fmean(scores.values()), 4)
+    return scores, notes

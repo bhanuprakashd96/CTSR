@@ -126,6 +126,7 @@ roles:
   - requirements_analyst
   - document_extractor
   - eval_builder
+  - design_judge
 
 hooks:
   tool_policy: {}          # {role: [tool names]} overrides; defaults ship in config/tool_policy.yaml

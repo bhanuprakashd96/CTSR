@@ -44,6 +44,7 @@ from csa.standards.conformance import ControlAssessment
 from csa.standards.model import StandardsPack
 from evals import checks
 from evals.build_golden import GoldenCase, load_golden
+from evals.judge import judge_design
 
 EVALS_DIR = Path(__file__).parent
 DEFAULT_GOLDEN = EVALS_DIR / "golden.json"
@@ -67,9 +68,11 @@ CASE_METRICS = (
     "right_sizing",
     "fmea",
     "diagrams",
+    "diagram_readability",
     "traceability",
     "conformance",
     "fmea_recall",
+    "service_recall",
     "answer_consistency",
 )
 AUTO_ANSWERS: dict[str, Any] = {
@@ -104,6 +107,8 @@ class CaseOutcome:
     answer_consistency: float | None = None
     error: str | None = None
     tokens: dict[str, int] = field(default_factory=dict)
+    judgement: dict[str, float] = field(default_factory=dict)
+    judge_notes: Sequence[str] = ()
 
 
 @dataclass(frozen=True)
@@ -136,6 +141,7 @@ def _structural_defects(o: CaseOutcome, design: CloudDesign) -> dict[str, list[s
         ),
         "fmea": checks.check_fmea(design),
         "diagrams": checks.check_diagrams(design),
+        "diagram_readability": checks.check_diagram_readability(design),
         "traceability": checks.check_traceability(design, o.requirements),
         "conformance": checks.check_conformance(design, o.library, o.assessments, o.exceptions),
     }
@@ -154,8 +160,12 @@ def score_case(case: GoldenCase, outcome: CaseOutcome) -> CaseScore:
     scores = {DESIGN_METRIC: 1.0}
     scores |= {name: 0.0 if found else 1.0 for name, found in defects.items()}
     scores["fmea_recall"] = checks.fmea_recall(design, case.reference_failure_modes)
+    scores["service_recall"] = checks.service_recall(design, case.reference_services)
     if outcome.answer_consistency is not None:
         scores["answer_consistency"] = outcome.answer_consistency
+    scores |= outcome.judgement
+    if outcome.judge_notes:
+        defects["judge"] = list(outcome.judge_notes)
     return CaseScore(case.reference_url, scores, defects)
 
 
@@ -358,11 +368,15 @@ async def _collect(
     requirements = await RequirementRegistry(ctx.settings.org_id).list(
         store, project_id=state["project_id"]
     )
+    monthly = None if cost is None else expected_monthly_usd(cost)
     consistency = None
+    judgement: dict[str, float] = {}
+    notes: list[str] = []
     if conflict is None:
         consistency = await checks.check_answer_consistency(
             graph, config["configurable"]["thread_id"], why_not_questions(design)
         )
+        judgement, notes = await judge_design(ctx, case, design, monthly)
     return CaseOutcome(
         design=design,
         source_map=source_map_for(ctx, case.cloud),
@@ -370,7 +384,7 @@ async def _collect(
         requirements=requirements,
         complexity=complexity,
         right_sizing_limits=load_thresholds(ctx.settings).get("right_sizing", {}).get(complexity),
-        expected_monthly_usd=None if cost is None else expected_monthly_usd(cost),
+        expected_monthly_usd=monthly,
         library=await _library(ctx, store, profile),
         assessments=state.get("assessments") or [],
         exceptions=state.get("exceptions") or [],
@@ -378,6 +392,8 @@ async def _collect(
         model_catalog=await tools_for(ctx, case.cloud).catalog_models(),
         answer_consistency=consistency,
         tokens=await _run_tokens(ctx, store, config, state),
+        judgement=judgement,
+        judge_notes=notes,
     )
 
 

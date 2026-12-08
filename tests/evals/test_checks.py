@@ -10,6 +10,7 @@ from evals.checks import (
     check_conformance,
     check_consistency,
     check_coverage,
+    check_diagram_readability,
     check_diagrams,
     check_fmea,
     check_implementation,
@@ -20,6 +21,7 @@ from evals.checks import (
     check_sources,
     check_traceability,
     fmea_recall,
+    service_recall,
 )
 from langchain_core.messages import AIMessage
 from langgraph.checkpoint.memory import InMemorySaver
@@ -449,3 +451,59 @@ def test_implementation_and_consistency_eval_checks() -> None:
     assert any("exceeds budget without an accepted overrun" in m for m in check_consistency(
         {"design": d, "cost": over}
     ))
+
+
+# --- service choice against the reference ---------------------------------------------------
+
+
+def test_service_recall_counts_reference_services_some_record_chose() -> None:
+    design = design_of(
+        record(id="r1", chosen="Cloud Run"),
+        record(id="r2", chosen="Cloud SQL (PostgreSQL)"),
+        record(id="r3", chosen="Cloud Storage", not_needed=True),
+    )
+    refs = ["Cloud Run", "Cloud SQL for PostgreSQL", "Cloud Storage", "Amazon S3"]
+    assert service_recall(design, refs) == 0.5
+    assert service_recall(design, []) == 1.0
+
+
+def test_service_recall_ignores_vendor_prefixes_but_not_product_words() -> None:
+    design = design_of(record(id="r1", chosen="S3", provider="aws"))
+    assert service_recall(design, ["Amazon S3"]) == 1.0
+    assert service_recall(design_of(record(chosen="Cloud Run")), ["Cloud Storage"]) == 0.0
+
+
+# --- diagram readability --------------------------------------------------------------------
+
+
+def _view(nodes: list[DiagramNode], edges: list[DiagramEdge], **kw: Any) -> DiagramView:
+    return DiagramView(id="v1", title="Overview", kind="overview", nodes=nodes, edges=edges, **kw)
+
+
+def _node(nid: str, label: str | None = None, **kw: Any) -> DiagramNode:
+    return DiagramNode(id=nid, label=label or nid, record_ids=[], **kw)
+
+
+def test_readability_passes_a_small_tidy_view() -> None:
+    nodes = [_node("a"), _node("b"), _node("c")]
+    edges = [DiagramEdge(src="a", dst="b", label="x"), DiagramEdge(src="b", dst="c", label="y")]
+    assert check_diagram_readability(design_of(views=[_view(nodes, edges)])) == []
+
+
+def test_readability_flags_crowded_views_and_long_labels() -> None:
+    crowded = [_node(f"n{i}") for i in range(25)]
+    long = [_node("a", "A" * 80)]
+    found = check_diagram_readability(design_of(views=[_view(crowded, []), _view(long, [])]))
+    assert any("25 nodes" in d for d in found)
+    assert any("label" in d and "a" in d for d in found)
+
+
+def test_readability_flags_tangled_edges() -> None:
+    # two layers of four nodes wired so that straight edges cross many times
+    left = [_node(f"l{i}") for i in range(4)]
+    right = [_node(f"r{i}") for i in range(4)]
+    edges = [DiagramEdge(src=f"l{i}", dst=f"r{3 - i}", label="x") for i in range(4)] + [
+        DiagramEdge(src=f"l{i}", dst=f"r{(i + 2) % 4}", label="y") for i in range(4)
+    ]
+    found = check_diagram_readability(design_of(views=[_view(left + right, edges)]))
+    assert any("edge crossings" in d for d in found)

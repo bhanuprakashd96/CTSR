@@ -9,11 +9,13 @@ they compare significant word stems, not meaning.
 from __future__ import annotations
 
 import re
+import xml.etree.ElementTree as ET
 from collections.abc import Iterable, Sequence
 from typing import Any
 
 from langchain_core.messages import HumanMessage
 
+from csa.deliverables.drawio import to_drawio
 from csa.grounding.checks import DECISION_CRITICAL, model_surface_defects
 from csa.grounding.gcp_models import PublisherModel
 from csa.grounding.source_map import SourceMap
@@ -42,11 +44,20 @@ RECALL_OVERLAP = 0.5
 REASON_OVERLAP = 0.5
 UNRELATED_TURN = "Thanks. Separately, what is the expected monthly cost of this design?"
 FLAGGED_STATUSES = frozenset({"arbiter_ruled", "human_open"})
+# Readability limits for one diagram view: past these a reader cannot take a view in at a glance.
+MAX_VIEW_NODES = 20
+MAX_LABEL_CHARS = 60
+CROSSINGS_PER_EDGE = 0.25
+MIN_CROSSINGS_ALLOWED = 2
 STOPWORDS = frozenset(
     (
         "a an the and or of to in on so is are for with by at as it its from when that this be has"
     ).split()
 )
+
+
+Box = tuple[float, float, float, float]
+Point = tuple[float, float]
 
 
 def _active(design: CloudDesign) -> list[DecisionRecord]:
@@ -208,6 +219,115 @@ def fmea_recall(design: CloudDesign, reference_failure_modes: Sequence[str]) -> 
         for ref in reference_failure_modes
     )
     return found / len(reference_failure_modes)
+
+
+def service_recall(design: CloudDesign, reference_services: Sequence[str]) -> float:
+    """Share of the reference architecture's services that some live record chose: every
+    significant word stem of the service name, vendor prefix aside, is in the record's choice."""
+    if not reference_services:
+        return 1.0
+    vendor = _stems("amazon aws azure microsoft google gcp")
+    chosen = [_stems(r.chosen) - vendor for r in _active(design)]
+
+    def found(service: str) -> bool:
+        wanted = _stems(service) - vendor
+        return bool(wanted) and any(wanted <= c for c in chosen)
+
+    return sum(found(s) for s in reference_services) / len(reference_services)
+
+
+def _vertices(page: ET.Element) -> tuple[dict[str, Box], set[str]]:
+    """Absolute boxes of a draw.io page's vertices, and the ids of its diagram nodes."""
+    cells = {obj.get("id", ""): obj.find("mxCell") for obj in page.iter("object")}
+    nodes = set(cells)
+    cells |= {c.get("id", ""): c for c in page.iter("mxCell") if c.get("vertex") == "1"}
+    local: dict[str, tuple[Box, str]] = {}
+    for cid, cell in cells.items():
+        geo = None if cell is None else cell.find("mxGeometry")
+        if cell is None or geo is None:
+            continue
+        box = tuple(float(geo.get(k, "0")) for k in ("x", "y", "width", "height"))
+        local[cid] = (box, cell.get("parent", "1"))  # type: ignore[assignment]
+
+    def absolute(cid: str) -> Box:
+        (x, y, w, h), parent = local[cid]
+        if parent in local:
+            px, py, _, _ = absolute(parent)
+            return x + px, y + py, w, h
+        return x, y, w, h
+
+    return {cid: absolute(cid) for cid in local}, nodes & set(local)
+
+
+def _centre(box: Box) -> Point:
+    return box[0] + box[2] / 2, box[1] + box[3] / 2
+
+
+def _crosses(a: tuple[Point, Point], b: tuple[Point, Point]) -> bool:
+    """Whether two segments properly intersect (touching at a shared end does not count)."""
+
+    def turn(p: Point, q: Point, r: Point) -> float:
+        return (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])
+
+    (p1, p2), (p3, p4) = a, b
+    if {p1, p2} & {p3, p4}:
+        return False
+    d1, d2 = turn(p3, p4, p1), turn(p3, p4, p2)
+    d3, d4 = turn(p1, p2, p3), turn(p1, p2, p4)
+    return d1 * d2 < 0 and d3 * d4 < 0
+
+
+def _overlap(a: Box, b: Box) -> bool:
+    return a[0] < b[0] + b[2] and b[0] < a[0] + a[2] and a[1] < b[1] + b[3] and b[1] < a[1] + a[3]
+
+
+def _page_defects(view_id: str, page: ET.Element, sequence: bool) -> list[str]:
+    boxes, nodes = _vertices(page)
+    leaves = sorted(nodes)
+    out = [
+        f"{view_id}: nodes {a} and {b} overlap"
+        for i, a in enumerate(leaves)
+        for b in leaves[i + 1 :]
+        if _overlap(boxes[a], boxes[b])
+    ]
+    if sequence:
+        return out
+    segments = [
+        (_centre(boxes[s]), _centre(boxes[t]))
+        for e in page.iter("mxCell")
+        if e.get("edge") == "1"
+        and (s := e.get("source", "")) in boxes
+        and (t := e.get("target", "")) in boxes
+    ]
+    crossings = sum(
+        _crosses(a, b) for i, a in enumerate(segments) for b in segments[i + 1 :]
+    )
+    allowed = max(MIN_CROSSINGS_ALLOWED, CROSSINGS_PER_EDGE * len(segments))
+    if crossings > allowed:
+        out.append(f"{view_id}: {crossings} edge crossings for {len(segments)} edges")
+    return out
+
+
+def check_diagram_readability(design: CloudDesign) -> list[str]:
+    """Each view can be read at a glance: at most `MAX_VIEW_NODES` nodes, labels of at most
+    `MAX_LABEL_CHARS`, no overlapping nodes, and few edge crossings in the rendered draw.io
+    layout (edges measured as straight lines between node centres)."""
+    if not design.views:
+        return []
+    out: list[str] = []
+    for view in design.views:
+        if len(view.nodes) > MAX_VIEW_NODES:
+            out.append(f"{view.id}: {len(view.nodes)} nodes; split views over {MAX_VIEW_NODES}")
+        out += [
+            f"{view.id}/{n.id}: label is {len(n.label)} chars (max {MAX_LABEL_CHARS})"
+            for n in view.nodes
+            if len(n.label) > MAX_LABEL_CHARS
+        ]
+    pages = {p.get("id"): p for p in ET.fromstring(to_drawio(design.views)).iter("diagram")}
+    for view in design.views:
+        if (page := pages.get(view.id)) is not None:
+            out += _page_defects(view.id, page, view.kind == "sequence")
+    return out
 
 
 async def _reply(graph: Any, config: dict[str, Any], text: str) -> str:
