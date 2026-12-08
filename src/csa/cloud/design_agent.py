@@ -305,7 +305,7 @@ def _task_message(state: DesignState, areas: Sequence[CoverageArea] | None, seed
     parts = [
         f"## Requirement\n{state.get('requirement', '')}",
         f"## Requirement ids\n{reqs or '(none registered)'}",
-        f"## Brief\n{brief.model_dump_json(indent=1) if brief else '(none)'}",
+        f"## Brief\n{brief.model_dump_json(exclude_defaults=True) if brief else '(none)'}",
         f"## Design these areas\n{scope}",
     ]
     objections = _objections_to_address(state)

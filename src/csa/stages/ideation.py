@@ -51,7 +51,7 @@ def _defects(build_only: bool) -> Any:
 
 def _user_prompt(state: DesignState, build_only: bool) -> str:
     parts = [
-        f"## Requirement brief\n{state['brief'].model_dump_json(indent=2)}",
+        f"## Requirement brief\n{state['brief'].model_dump_json(exclude_defaults=True)}",
         f"## Registered requirements\n{requirement_lines(state)}",
     ]
     if build_only:

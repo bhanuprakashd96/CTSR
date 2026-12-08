@@ -49,13 +49,13 @@ def _defects(out: FeasibilityOutput) -> list[str]:
 
 def _user_prompt(state: DesignState) -> str:
     parts = [
-        f"## Requirement brief\n{state['brief'].model_dump_json(indent=2)}",
+        f"## Requirement brief\n{state['brief'].model_dump_json(exclude_defaults=True)}",
         f"## Registered requirements\n{requirement_lines(state)}",
     ]
     if (budget := effective_profile(state).budget_monthly_usd) is not None:
         parts.append(f"## Monthly budget ceiling (USD)\n{budget:,.2f}")
     if approach := state.get("approach_record"):
-        parts.append(f"## Selected approach\n{approach.model_dump_json(indent=2)}")
+        parts.append(f"## Selected approach\n{approach.model_dump_json(exclude_defaults=True)}")
     return "\n\n".join(parts)
 
 

@@ -187,9 +187,10 @@ def _plan_prompt(state: DesignState, cost: CostEstimate) -> str:
     ]
     return (
         f"## Requirements\n{requirement_lines(state)}\n\n"
-        f"## Design records\n{json.dumps(records, indent=2)}\n\n"
+        f"## Design records\n{json.dumps(records, separators=(',', ':'))}\n\n"
         f"## Expected monthly cost (list, USD)\n{expected_monthly_usd(cost):,.2f}\n\n"
-        f"## Risks already on the register (do not repeat them)\n{json.dumps(open_risks, indent=2)}"
+        "## Risks already on the register (do not repeat them)\n"
+        f"{json.dumps(open_risks, separators=(',', ':'))}"
         "\n\nPlan the delivery of this design: effort, team, schedule, milestones, rollout phases, "
         "assumptions and the delivery risks of your own."
     )
@@ -203,7 +204,7 @@ def _build_prompt(plan: PlanOutput, years: int) -> str:
         "tco_years": years,
     }
     return (
-        f"## Delivery plan\n{json.dumps(shape, indent=2)}\n\n"
+        f"## Delivery plan\n{json.dumps(shape, separators=(',', ':'))}\n\n"
         "Give the one-off build cost of this plan in USD for the TCO model: people at a loaded "
         "rate, migration, data load, security and compliance work, training. State the rate and "
         "the arithmetic in `assumption`."

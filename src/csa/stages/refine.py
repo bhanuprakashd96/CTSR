@@ -122,7 +122,7 @@ async def _context(state: DesignState) -> tuple[str, list[str]]:
         "versions": versions,
         "notes": impacted,
     }
-    return json.dumps(parts, indent=1, default=str), impacted
+    return json.dumps(parts, separators=(",", ":"), default=str), impacted
 
 
 def _record(state: DesignState, record_id: str | None) -> DecisionRecord | None:
@@ -155,7 +155,8 @@ async def _constraint_change(
     state: DesignState, ctx: RunContext, system: str, user: str
 ) -> dict[str, Any] | str:
     profile = effective_profile(state).model_dump(mode="json")
-    ask = DELTA_ASK.format(fields=", ".join(profile), profile=json.dumps(profile, indent=1))
+    compact = json.dumps(profile, separators=(",", ":"))
+    ask = DELTA_ASK.format(fields=", ".join(profile), profile=compact)
     delta = await ctx.runner.run(
         ROLE, system=system, user=f"{user}\n\n{ask}", schema=ConstraintDelta
     )

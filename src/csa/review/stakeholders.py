@@ -223,8 +223,9 @@ def _controls(packs: Sequence[StandardsPack]) -> str:
 
 def _user(s: Stakeholder, state: DesignState, packs: Sequence[StandardsPack]) -> str:
     design = state["design"]
+    profile = effective_profile(state).model_dump_json(exclude_defaults=True)
     parts = [
-        f"## Organisation profile\n{effective_profile(state).model_dump_json(indent=1)}",
+        f"## Organisation profile\n{profile}",
         f"## Decision records\n{records_json(design)}",
     ]
     if cost := state.get("cost"):
