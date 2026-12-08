@@ -26,6 +26,7 @@ grounding:
   retry_attempts: 1
   backoff_base_s: 0.5
   max_page_chars: 20000     # page text returned to an agent per fetch
+  page_passage_chars: 3000  # matching passages returned when a fetch passes a query
   verify_max_pages: 3       # official pages read per verify_claim
   verify_subject_match: 0.6 # share of a claim's subject words an official page must contain
   strip_query_params: [_gl, gclid, gbraid, wbraid, fbclid, msclkid, "utm_*"]

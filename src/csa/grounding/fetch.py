@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import math
 import re
 from collections.abc import Iterable
 from datetime import UTC, date, datetime
@@ -21,6 +22,8 @@ REDIRECT_CODES = frozenset({301, 302, 303, 307, 308})
 SKIPPED_TAGS = frozenset({"script", "style", "noscript", "template"})
 UNREACHABLE_BUT_PRESENT = frozenset({401, 403})
 LINK_CHECK_CONCURRENCY = 8
+PASSAGE_CHARS = 600
+_WORD = re.compile(r"[a-z0-9]{2,}")
 
 
 class DisallowedSourceError(Exception):
@@ -167,9 +170,57 @@ async def check_links(urls: Iterable[str], client: httpx.AsyncClient) -> dict[st
     return dict(await asyncio.gather(*(one(u) for u in urls)))
 
 
-def page_json(page: FetchedPage, max_chars: int) -> str:
-    """The tool-facing form of a page: metadata plus text truncated to `max_chars`."""
-    data = page.model_dump(mode="json")
-    data["truncated"] = len(page.text) > max_chars
-    data["text"] = page.text[:max_chars]
+def _blocks(text: str, size: int) -> list[tuple[int, str]]:
+    """Consecutive lines grouped into blocks of about `size` chars, with their offsets."""
+    blocks: list[tuple[int, str]] = []
+    start = pos = 0
+    for line in text.splitlines(keepends=True):
+        pos += len(line)
+        if pos - start >= size:
+            blocks.append((start, text[start:pos].rstrip()))
+            start = pos
+    if pos > start:
+        blocks.append((start, text[start:pos].rstrip()))
+    return blocks
+
+
+def select_passages(text: str, query: str, max_chars: int) -> list[dict[str, int | str]]:
+    """The blocks of `text` that best match `query`, in page order, within `max_chars`; [] when
+    none shares a query term."""
+    # shortcut: lexical IDF overlap, not embeddings; upgrade if passages miss paraphrased facts
+    terms = set(_WORD.findall(query.lower()))
+    size = min(PASSAGE_CHARS, max_chars)
+    blocks = [(o, b, set(_WORD.findall(b.lower()))) for o, b in _blocks(text, size)]
+    idf = {t: math.log(1 + len(blocks) / (1 + sum(t in w for *_, w in blocks))) for t in terms}
+    scored = sorted(
+        ((sum(idf[t] for t in terms & words), offset, block) for offset, block, words in blocks),
+        key=lambda s: -s[0],
+    )
+    chosen: list[tuple[int, str]] = []
+    used = 0
+    for score, offset, block in scored:
+        room = max_chars - used
+        if score <= 0 or room < size // 2:
+            continue
+        chosen.append((offset, block[:room]))
+        used += len(chosen[-1][1])
+    return [{"offset": offset, "text": block} for offset, block in sorted(chosen)]
+
+
+def page_json(page: FetchedPage, max_chars: int, query: str | None = None, offset: int = 0) -> str:
+    """The tool-facing form of a page: metadata plus, for a `query`, the matching passages, else
+    up to `max_chars` of text from `offset` with the offset to read on from. The hash always
+    covers the full page."""
+    data = page.model_dump(mode="json", exclude={"text"})
+    data["total_chars"] = total = len(page.text)
+    if query:
+        if passages := select_passages(page.text, query, max_chars):
+            return json.dumps({**data, "query": query, "passages": passages})
+        data["query_matched"] = False
+    start = min(max(offset, 0), total)
+    end = start + max_chars
+    data["offset"] = start
+    data["text"] = page.text[start:end]
+    data["truncated"] = end < total
+    data["next_offset"] = end if end < total else None
     return json.dumps(data)

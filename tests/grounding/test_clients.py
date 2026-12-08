@@ -14,6 +14,7 @@ from csa.grounding.fetch import (
     fetch_official_page,
     html_to_text,
     page_json,
+    select_passages,
 )
 from csa.grounding.gcp_models import GcpModelCatalog
 from csa.grounding.gcp_pricing import GcpPricingClient
@@ -108,6 +109,43 @@ async def test_page_json_truncates(router: respx.MockRouter, client: httpx.Async
 
     out = json.loads(page_json(page, 10))
     assert out["text"] == "a" * 10 and out["truncated"] is True
+
+
+QUOTA_PAGE = "\n".join(
+    [*(f"Overview paragraph {i} about Cloud Run concepts." for i in range(60)),
+     "Quotas and limits",
+     "Maximum request timeout is 60 minutes for Cloud Run services.",
+     *(f"Pricing paragraph {i} about billing tiers." for i in range(60))]
+)  # fmt: skip
+
+
+def test_select_passages_returns_matching_blocks_in_page_order() -> None:
+    passages = select_passages(QUOTA_PAGE, "Cloud Run request timeout limit", 400)
+    assert passages and sum(len(p["text"]) for p in passages) <= 400
+    assert any("60 minutes" in p["text"] for p in passages)
+    assert [p["offset"] for p in passages] == sorted(p["offset"] for p in passages)
+    assert QUOTA_PAGE[passages[0]["offset"] :].startswith(passages[0]["text"])
+    assert select_passages(QUOTA_PAGE, "zzz qqq", 400) == []
+
+
+async def test_page_json_query_pages_and_keeps_full_page_hash(
+    router: respx.MockRouter, client: httpx.AsyncClient
+) -> None:
+    import json
+
+    router.get("https://cloud.google.com/run").respond(text=QUOTA_PAGE)
+    page = await fetch_official_page("https://cloud.google.com/run", client=client, allowed=ALLOWED)
+    hit = json.loads(page_json(page, 400, query="request timeout"))
+    assert "text" not in hit and any("60 minutes" in p["text"] for p in hit["passages"])
+    assert hit["sha256"] == page.sha256 and hit["total_chars"] == len(page.text)
+
+    miss = json.loads(page_json(page, 400, query="zzz"))
+    assert miss["query_matched"] is False and miss["text"] == page.text[:400]
+
+    second = json.loads(page_json(page, 400, offset=400))
+    assert second["text"] == page.text[400:800] and second["next_offset"] == 800
+    last = json.loads(page_json(page, 400, offset=len(page.text) - 10))
+    assert last["next_offset"] is None and last["truncated"] is False
 
 
 async def test_check_links_reports_each_outcome(

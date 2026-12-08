@@ -76,6 +76,7 @@ STOPWORDS = frozenset(
 PRICE_LIST_REGION = "us-east-1"  # the Price List API is served from a few regions only
 DEFAULT_BEDROCK_REGION = "us-east-1"
 BROWSE_MAX_HITS = 15
+PAGE_JSON_OVERHEAD = 1000  # page metadata plus JSON escaping of the text
 BROWSE_MAX_TOKENS = 600
 BROWSE_TITLE_CHARS = 80
 BROWSE_PATH_CHARS = 60
@@ -449,6 +450,10 @@ class GroundingTools:
 
     def _build_tools(self) -> dict[str, BaseTool]:
         max_chars = self.settings.grounding.max_page_chars
+        passage_chars = self.settings.grounding.page_passage_chars
+        # a page read stays under the tool-output cap so `next_offset` is where the text stopped
+        room = self.settings.cache.tool_output_max_chars - PAGE_JSON_OVERHEAD
+        read_chars = min(max_chars, room) if room > 0 else max_chars
 
         async def search_docs(query: str) -> str:
             text = await self._search_docs(query)
@@ -456,10 +461,14 @@ class GroundingTools:
                 return status_json("UNVERIFIED", "docs search is not available")
             return text or status_json("UNVERIFIED", "docs search returned nothing")
 
-        async def fetch_official_page(url: str) -> str:
-            """Fetch one official or vendor-registry page (https) and return its text."""
+        async def fetch_official_page(url: str, query: str | None = None, offset: int = 0) -> str:
+            """Fetch one official or vendor-registry page (https). Pass `query` (the question
+            you are answering) to get only the matching passages; without it the text from
+            `offset` is returned, and `next_offset` reads on."""
             result = await self._run(lambda: self._official_page(url), f"page {url}", "docs")
-            return page_json(result.value, max_chars) if result.verified else _failed(result)
+            if not result.verified:
+                return _failed(result)
+            return page_json(result.value, passage_chars if query else read_chars, query, offset)
 
         async def price_lookup(
             service: str,
@@ -544,9 +553,9 @@ class GroundingTools:
                 ]
             )
 
-        async def fetch_community_page(url: str) -> str:
+        async def fetch_community_page(url: str, query: str | None = None, offset: int = 0) -> str:
             """Fetch any https page (blog, forum) with its author and publish date where the
-            page states them."""
+            page states them. `query` and `offset` work as for `fetch_official_page`."""
             if host_allowed(url, frozenset(self.settings.grounding.community.block_hosts)):
                 return status_json("BLOCKED", f"{url!r} is on the community block list")
             result = await self._run(
@@ -554,7 +563,9 @@ class GroundingTools:
                 f"page {url}",
                 "docs",
             )
-            return page_json(result.value, max_chars) if result.verified else _failed(result)
+            if not result.verified:
+                return _failed(result)
+            return page_json(result.value, passage_chars if query else read_chars, query, offset)
 
         async def verify_claim(
             claim: str, kind: EvidenceKind, community_url: str | None = None
@@ -622,9 +633,7 @@ class GroundingTools:
                             max_page_chars=max_chars,
                         )
                         self._standards_cache = (key, tool)
-                    return str(
-                        await self._standards_cache[1].ainvoke({"query": query, "url": url})
-                    )
+                    return str(await self._standards_cache[1].ainvoke({"query": query, "url": url}))
             except Exception as e:
                 log.warning("standards search failed", exc_info=True)
                 return status_json("UNVERIFIED", type(e).__name__)

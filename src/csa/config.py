@@ -67,6 +67,7 @@ class Grounding(_Frozen):
     retry_attempts: int = Field(ge=0)
     backoff_base_s: float = Field(ge=0)
     max_page_chars: int = Field(ge=1)
+    page_passage_chars: int = Field(default=3000, ge=1)
     verify_max_pages: int = Field(ge=1)
     verify_subject_match: float
     strip_query_params: tuple[str, ...]

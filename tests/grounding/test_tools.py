@@ -146,6 +146,20 @@ async def test_fetch_official_page_tool(router: respx.MockRouter, make_tools: Ma
     assert json.loads(off)["status"] == "UNVERIFIED"
 
 
+async def test_fetch_official_page_tool_returns_passages_for_a_query(
+    router: respx.MockRouter, make_tools: MakeTools
+) -> None:
+    filler = "".join(f"<p>Intro paragraph {i} on concepts.</p>" for i in range(400))
+    router.get(RUN_PAGE).respond(text=f"{filler}<p>Maximum request timeout is 60 minutes.</p>")
+    out = json.loads(
+        await call(
+            make_tools(), "ciso", "fetch_official_page", url=RUN_PAGE, query="request timeout"
+        )
+    )
+    assert any("60 minutes" in p["text"] for p in out["passages"])
+    assert len(json.dumps(out)) < 4000
+
+
 async def test_fetch_official_page_tool_reads_vendor_hosts(
     router: respx.MockRouter, make_tools: MakeTools
 ) -> None:
