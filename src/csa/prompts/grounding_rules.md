@@ -1,5 +1,5 @@
 ---
-version: 1.0.0
+version: 1.1.0
 ---
 ## Grounding rules (apply to every fact you state)
 
@@ -15,3 +15,5 @@ version: 1.0.0
    a replacement.
 5. Every service, model, limit, price and open-source fact carries evidence: claim, source URL
    and retrieval time.
+6. Issue independent lookups (searches, page fetches, price lookups, claim checks) together as
+   parallel tool calls in one turn, not one per turn.

@@ -204,12 +204,13 @@ async def evaluate(cases: Sequence[GoldenCase], runner: CaseRunner) -> EvalResul
 
 
 def mean_tokens(outcomes: Sequence[CaseOutcome]) -> dict[str, float]:
-    """Mean tokens per case over the cases that reported usage, and the share of input that was
-    read from the prompt cache; {} when no case reported usage."""
+    """Mean tokens and model calls per case over the cases that reported usage, and the share of
+    input that was read from the prompt cache; {} when no case reported usage."""
     measured = [o.tokens for o in outcomes if o.tokens]
     if not measured:
         return {}
-    usage = {k: round(statistics.fmean(t.get(k, 0) for t in measured), 1) for k in TOKEN_KINDS}
+    kinds = (*TOKEN_KINDS, "model_calls")
+    usage = {k: round(statistics.fmean(t.get(k, 0) for t in measured), 1) for k in kinds}
     usage["cache_read_share"] = (
         round(usage["cache_read"] / usage["input"], 4) if usage["input"] else 0.0
     )
@@ -383,11 +384,11 @@ async def _collect(
 async def _run_tokens(
     ctx: RunContext, store: Any, config: dict[str, Any], state: dict[str, Any]
 ) -> dict[str, int]:
-    """The run's model token totals from its budget records."""
+    """The run's model token totals and model call count from its budget records."""
     thread_id = config["configurable"]["thread_id"]
     run_seq = state.get("run_seq", 0)
     spend = await ctx.budget.summary(store, ctx.settings.org_id, thread_id, run_seq)
-    return {k: int(v) for k, v in spend["tokens"].items()}
+    return {**{k: int(v) for k, v in spend["tokens"].items()}, "model_calls": int(spend["calls"])}
 
 
 async def live_runner_factory() -> tuple[CaseRunner, float]:

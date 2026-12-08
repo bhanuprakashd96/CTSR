@@ -202,7 +202,12 @@ class TokenRecorder(Recorder):
 
     async def __call__(self, case: GoldenCase, profile: OrgProfile | None) -> CaseOutcome:
         got = await super().__call__(case, profile)
-        tokens = {"input": self.input_tokens, "cache_read": self.input_tokens // 2, "output": 10}
+        tokens = {
+            "input": self.input_tokens,
+            "cache_read": self.input_tokens // 2,
+            "output": 10,
+            "model_calls": 4,
+        }
         return dataclasses.replace(got, tokens=tokens)
 
 
@@ -210,6 +215,7 @@ async def test_evaluate_reports_mean_tokens_per_case_and_cache_share() -> None:
     result = await evaluate([golden("a"), golden("b")], TokenRecorder(1000))
     assert result.usage["input"] == 1000 and result.usage["cache_read"] == 500
     assert result.usage["cache_read_share"] == 0.5
+    assert result.usage["model_calls"] == 4
 
 
 def test_find_token_regressions_flags_input_growth_past_the_tolerance() -> None:
