@@ -157,6 +157,8 @@ def _owns_record(s: Stakeholder, record: DecisionRecord) -> bool:
 
 
 def _in_scope(s: Stakeholder, design: CloudDesign) -> bool:
+    if not s.relevant_groups:
+        return True
     return any(_owns_record(s, r) for r in design.records if not r.not_needed)
 
 
