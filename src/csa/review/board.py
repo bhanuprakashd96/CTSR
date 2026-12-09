@@ -78,10 +78,12 @@ class IndependentReviewOutput(Frozen):
     findings: list[IndependentFinding] = []
 
 
-def objection_areas(objections: Sequence[Objection], state: DesignState) -> list[str]:
+def objection_areas(
+    objections: Sequence[Objection], state: DesignState, *, rerun_all: bool = True
+) -> list[str]:
     """Coverage areas to re-design for these objections: a record's layer; for a target-only
-    objection, the layers of the records the target maps to through the trace index; every area
-    when nothing maps."""
+    objection, the layers of the records the target maps to through the trace index. When
+    nothing maps: every area, or none (the lead revises alone) when not `rerun_all`."""
     design = state["design"]
     index = TraceIndex(design, state.get("requirements") or [])
     layer_of = {r.id: r.layer for r in design.records}
@@ -92,7 +94,7 @@ def objection_areas(objections: Sequence[Objection], state: DesignState) -> list
         elif o.target:
             record_ids.update(index.records_behind(o.target))
     areas = {layer_of[r] for r in record_ids if layer_of[r] is not None}
-    return [a.value for a in CoverageArea if a in areas or not areas]
+    return [a.value for a in CoverageArea if a in areas or (rerun_all and not areas)]
 
 
 def _protected(o: Objection) -> bool:
@@ -432,7 +434,9 @@ async def review_board_node(state: DesignState, *, ctx: RunContext) -> Command[A
     revise = [o for o, r in zip(agent, rulings, strict=True) if r.outcome == "revise"]
     if revise and debate_round < ctx.settings.review.max_debate_rounds:
         update |= {
-            "rerun_areas": objection_areas(revise, state),
+            "rerun_areas": objection_areas(
+                revise, state, rerun_all=ctx.settings.review.rerun_all_for_unmapped
+            ),
             "debate_round": debate_round + 1,
             "board_settled": False,
         }

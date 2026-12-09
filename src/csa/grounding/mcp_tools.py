@@ -60,12 +60,13 @@ async def load_azure_docs_tools() -> list[BaseTool]:
 
 
 DRAWIO_SERVER_NAME = "drawio"
+DRAWIO_MCP_ARGS = ("-y", "@drawio/mcp@1.14.0")
 _DRAWIO_TOOLS_CACHE: dict[tuple[str, tuple[str, ...]], tuple[BaseTool, ...]] = {}
 
 
 async def load_drawio_mcp_tools(
     command: str = "npx",
-    args: Sequence[str] = ("-y", "@drawio/mcp"),
+    args: Sequence[str] = DRAWIO_MCP_ARGS,
     *,
     timeout_s: float = 15.0,
 ) -> list[BaseTool]:
@@ -83,7 +84,7 @@ async def load_drawio_mcp_tools(
     try:
         async with asyncio.timeout(timeout_s):
             tools = await client.get_tools()
-    except (TimeoutError, OSError, RuntimeError, ValueError) as exc:
+    except Exception as exc:  # any startup failure (often an ExceptionGroup); not cancellation
         log.warning("drawio MCP unavailable (%s); falling back", exc)
         return []
     _DRAWIO_TOOLS_CACHE[key] = tuple(tools)

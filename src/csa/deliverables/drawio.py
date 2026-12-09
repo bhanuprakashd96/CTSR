@@ -3,12 +3,17 @@ swimlane trust-boundary containers for grouped views and page links for drill-do
 
 from __future__ import annotations
 
+import base64
+import math
+import zlib
 from collections import defaultdict, deque
 from collections.abc import Sequence
 from typing import TYPE_CHECKING
+from urllib.parse import unquote
 from xml.etree import ElementTree as ET
 
-from csa.schemas.diagram import DiagramEdge, DiagramNode, DiagramView
+from csa.deliverables.layout import label_height
+from csa.schemas.diagram import DiagramEdge, DiagramNode, DiagramView, is_async
 
 if TYPE_CHECKING:
     from csa.deliverables.diagram_planner import DiagramPlan
@@ -23,9 +28,6 @@ ASYNC_EDGE_STYLE = (
     "endArrow=open;html=1;strokeColor=#E65100;"
 )
 
-_ASYNC_PROTOS = frozenset(
-    {"async", "pubsub", "event", "sqs", "sns", "kafka", "servicebus", "eventhub"}
-)
 _ZONE_PALETTE: tuple[tuple[str, str], ...] = (
     ("#f5f7fa", "#78909c"),
     ("#eef6ff", "#4a90d9"),
@@ -120,7 +122,7 @@ def _node_style(node: DiagramNode) -> str:
 def _topological_layers(
     nodes: Sequence[DiagramNode], edges: Sequence[DiagramEdge]
 ) -> dict[str, int]:
-    """Assign left-to-right column indices via longest-path DAG relaxation."""
+    """Rank of each node along the flow (longest path from a source)."""
     ids = [n.id for n in nodes]
     indeg: dict[str, int] = dict.fromkeys(ids, 0)
     adj: dict[str, list[str]] = defaultdict(list)
@@ -149,8 +151,8 @@ def _topological_layers(
 def _add_node(
     root: ET.Element,
     node: DiagramNode,
-    x: int,
-    y: int,
+    x: float,
+    y: float,
     *,
     parent: str = "1",
 ) -> None:
@@ -168,15 +170,35 @@ def _add_node(
             "x": str(x),
             "y": str(y),
             "width": str(NODE_W),
-            "height": str(NODE_H),
+            "height": str(node_height(node)),
             "as": "geometry",
         },
     )
 
 
+def node_height(node: DiagramNode) -> int:
+    """Box height that shows the node's whole label."""
+    return max(NODE_H, math.ceil(label_height(node.label, NODE_W)))
+
+
+def _offsets(heights: dict[int, int], gap: int) -> dict[int, int]:
+    """Top of each row when rows of the given heights are stacked `gap` apart."""
+    out, y = {}, 0
+    for row in sorted(heights):
+        out[row] = y
+        y += heights[row] + gap
+    return out
+
+
+def _row_heights(placed: Sequence[tuple[DiagramNode, int]]) -> dict[int, int]:
+    heights: dict[int, int] = {}
+    for node, row in placed:
+        heights[row] = max(heights.get(row, 0), node_height(node))
+    return heights
+
+
 def _edge_style(edge: DiagramEdge) -> str:
-    proto = (edge.protocol or "").lower()
-    if any(p in proto for p in _ASYNC_PROTOS) or "async" in edge.label.lower():
+    if is_async(edge):
         return ASYNC_EDGE_STYLE
     return EDGE_STYLE
 
@@ -197,10 +219,12 @@ def _add_grouped_nodes(root: ET.Element, view: DiagramView, layers: dict[str, in
     max_canvas_x = 1280
     for g_idx, (g_name, members) in enumerate(ordered_groups):
         fill, stroke = _ZONE_PALETTE[g_idx % len(_ZONE_PALETTE)]
-        cols = 2 if len(members) >= 4 else 1
-        rows = (len(members) + cols - 1) // cols
+        # LR flows left to right across zones, so each zone stacks its members in one column.
+        cols = 2 if len(members) >= 4 and view.direction == "TB" else 1
+        heights = _row_heights([(m, i // cols) for i, m in enumerate(members)])
+        tops = _offsets(heights, GAP_Y)
         w = PAD_X * 2 + cols * NODE_W + (cols - 1) * GAP_X
-        h = PAD_TOP + rows * NODE_H + (rows - 1) * GAP_Y + PAD_BOTTOM
+        h = PAD_TOP + sum(heights.values()) + (len(heights) - 1) * GAP_Y + PAD_BOTTOM
         if cursor_x > 40 and cursor_x + w > max_canvas_x:
             cursor_x = 40
             cursor_y += row_max_h + ZONE_GAP_Y
@@ -234,10 +258,13 @@ def _add_grouped_nodes(root: ET.Element, view: DiagramView, layers: dict[str, in
         )
         for m_idx, member in enumerate(members):
             mx = PAD_X + (m_idx % cols) * (NODE_W + GAP_X)
-            my = PAD_TOP + (m_idx // cols) * (NODE_H + GAP_Y)
+            my = PAD_TOP + tops[m_idx // cols]
             _add_node(root, member, mx, my, parent=gid)
-        cursor_x += w + ZONE_GAP_X
-        row_max_h = max(row_max_h, h)
+        if view.direction == "TB":
+            cursor_y += h + ZONE_GAP_Y
+        else:
+            cursor_x += w + ZONE_GAP_X
+            row_max_h = max(row_max_h, h)
 
 
 def _add_flat_nodes(root: ET.Element, view: DiagramView, layers: dict[str, int]) -> None:
@@ -250,11 +277,14 @@ def _add_flat_nodes(root: ET.Element, view: DiagramView, layers: dict[str, int])
     by_col: dict[int, list[DiagramNode]] = defaultdict(list)
     for n in view.nodes:
         by_col[layers[n.id]].append(n)
-    for col_idx in sorted(by_col):
-        for row_idx, node in enumerate(by_col[col_idx]):
-            x = 60 + col_idx * (NODE_W + GAP_X)
-            y = 60 + row_idx * (NODE_H + GAP_Y)
-            _add_node(root, node, x, y)
+    placed = [
+        (node, (slot, rank) if view.direction == "TB" else (rank, slot))
+        for rank in sorted(by_col)
+        for slot, node in enumerate(by_col[rank])
+    ]
+    tops = _offsets(_row_heights([(n, row) for n, (_, row) in placed]), GAP_Y)
+    for node, (col, row) in placed:
+        _add_node(root, node, 60 + col * (NODE_W + GAP_X), 60 + tops[row])
 
 
 def _add_page(mxfile: ET.Element, view: DiagramView) -> None:
@@ -293,3 +323,69 @@ def to_drawio(views: Sequence[DiagramView], *, plan: DiagramPlan | None = None) 
     for view in sorted(views, key=lambda v: v.kind != "overview"):
         _add_page(mxfile, view)
     return ET.tostring(mxfile, encoding="unicode")
+
+
+def page_model(page: ET.Element) -> ET.Element:
+    """The page's graph model, decompressing draw.io's compressed page format if used."""
+    if page.find("mxGraphModel") is not None or not (page.text or "").strip():
+        return page
+    try:
+        raw = zlib.decompress(base64.b64decode(page.text or ""), -15).decode("utf-8")
+        return ET.fromstring(unquote(raw))
+    except (ValueError, zlib.error, ET.ParseError):
+        return page
+
+
+def _page_parts(page: ET.Element) -> tuple[dict[str, str], set[tuple[str, str]]]:
+    """Node cell ids (with their page link, if any) and edges (source, target) of one page."""
+    nodes: dict[str, str] = {}
+    for obj in page.iter("object"):
+        if obj.get("id", "").startswith("n:"):
+            nodes[obj.get("id", "")] = obj.get("link", "")
+    for cell in page.iter("mxCell"):
+        if cell.get("vertex") == "1" and cell.get("id", "").startswith("n:"):
+            nodes.setdefault(cell.get("id", ""), cell.get("link", ""))
+    edges = {
+        (c.get("source", ""), c.get("target", ""))
+        for c in page.iter("mxCell")
+        if c.get("edge") == "1" and c.get("source", "").startswith("n:")
+    }
+    return nodes, edges
+
+
+def _view_mismatches(view: DiagramView, page: ET.Element) -> list[str]:
+    nodes, edges = _page_parts(page)
+    want_nodes = {_cell_id(n.id): n for n in view.nodes}
+    want_edges = {(_cell_id(e.src), _cell_id(e.dst)) for e in view.edges}
+    out = [f"{view.id}: node {cid} missing" for cid in want_nodes.keys() - nodes.keys()]
+    out += [f"{view.id}: node {cid} not in the view" for cid in nodes.keys() - want_nodes.keys()]
+    out += [f"{view.id}: connection {s}->{d} missing" for s, d in want_edges - edges]
+    out += [f"{view.id}: connection {s}->{d} not in the view" for s, d in edges - want_edges]
+    for cid, node in want_nodes.items():
+        link = f"data:page/id,{node.expands_to}" if node.expands_to else ""
+        if cid in nodes and nodes[cid] != link:
+            out.append(f"{view.id}: node {cid} links to {nodes[cid] or 'nothing'}")
+    return out
+
+
+def drawio_mismatches(xml_text: str | None, views: Sequence[DiagramView]) -> list[str]:
+    """How a draw.io file differs in meaning from `views`: pages, node cells (id `n:<node id>`),
+    connections (source and target) and drill-down links must match exactly; geometry and
+    styling may differ. Empty when the file shows the same architecture."""
+    if not xml_text:
+        return ["no draw.io file"]
+    try:
+        root = ET.fromstring(xml_text)
+    except ET.ParseError as err:
+        return [f"draw.io file does not parse: {err}"]
+    if root.tag != "mxfile":
+        return ["draw.io file has no <mxfile> root"]
+    pages = {p.get("id", ""): p for p in root.findall("diagram")}
+    out = [f"{vid}: page not in the views" for vid in pages.keys() - {v.id for v in views}]
+    for view in views:
+        page = pages.get(view.id)
+        if page is None:
+            out.append(f"{view.id}: page missing")
+        else:
+            out += _view_mismatches(view, page_model(page))
+    return out

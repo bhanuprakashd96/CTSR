@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
+from csa.deliverables.markdown import lit
 from csa.graph.state import DesignState, effective_profile
 from csa.review.stakeholders import (
     DEVILS_ADVOCATE,
@@ -31,9 +32,13 @@ def _title(key: str, state: DesignState) -> str:
 
 
 def _objections(state: DesignState) -> list[Objection]:
-    """Board objections plus the human ones closed during external review, by id."""
-    both = [*(state.get("objections") or []), *(state.get("closed_human_objections") or [])]
-    return list({o.id: o for o in both}.values())
+    """Board objections and every human objection, open or closed, once each by id."""
+    every = [
+        *(state.get("objections") or []),
+        *(state.get("human_objections") or []),
+        *(state.get("closed_human_objections") or []),
+    ]
+    return list({o.id: o for o in every}.values())
 
 
 def _attendees(state: DesignState) -> list[str]:
@@ -70,13 +75,13 @@ def _discussion(state: DesignState) -> list[str]:
     lines = []
     for o in _objections(state):
         where = o.record_id or o.target or "design"
-        lines.append(f'- {o.id} ({where}) {_title(o.raised_by, state)}: "{o.text}"')
+        lines.append(f'- {o.id} ({lit(where)}) {_title(o.raised_by, state)}: "{lit(o.text)}"')
         if (r := rulings.get(o.id)) is None:
             lines.append("  - Ruling: none recorded.")
             continue
-        lines.append(f"  - Ruling: {r.outcome}. {r.reasoning}")
+        lines.append(f"  - Ruling: {r.outcome}. {lit(r.reasoning)}")
         if r.rebuttal:
-            lines.append(f"  - Rebuttal: {r.rebuttal}")
+            lines.append(f"  - Rebuttal: {lit(r.rebuttal)}")
     return lines
 
 
@@ -88,10 +93,21 @@ def _decisions(state: DesignState) -> list[str]:
     ]
 
 
+def _signoffs(state: DesignState) -> list[str]:
+    return [
+        f"- {_title(s.stakeholder, state)}: {s.status} at stage {s.stage} on "
+        f"{s.at:%Y-%m-%d %H:%M} UTC"
+        + (f" (open objections: {', '.join(s.objection_ids)})" if s.objection_ids else "")
+        for s in state.get("signoffs") or []
+    ]
+
+
 def _dissent(state: DesignState) -> list[str]:
-    on_records = [f'- {r.id}: "{d}"' for r in state["design"].records for d in r.dissent]
+    on_records = [f'- {r.id}: "{lit(d)}"' for r in state["design"].records for d in r.dissent]
     on_rulings = [
-        f'- ruling on {r.objection_id}: "{d}"' for r in _rulings(state).values() for d in r.dissent
+        f'- ruling on {r.objection_id}: "{lit(d)}"'
+        for r in _rulings(state).values()
+        for d in r.dissent
     ]
     return on_records + on_rulings
 
@@ -106,7 +122,7 @@ def _open_objection_actions(state: DesignState) -> list[str]:
             continue
         verb = "Revise the design for" if r is not None and r.outcome == "revise" else "Respond to"
         where = o.record_id or o.target or "design"
-        actions.append(f"- {verb} {o.id} ({where}): {o.text} (owner: {DEFAULT_OWNER})")
+        actions.append(f"- {verb} {o.id} ({lit(where)}): {lit(o.text)} (owner: {DEFAULT_OWNER})")
     return actions
 
 
@@ -142,6 +158,7 @@ def write_minutes(state: DesignState) -> str:
             _section("Agenda", agenda, ""),
             _section("Discussion", _discussion(state), NO_OBJECTIONS),
             _section("Decisions", _decisions(state), "No decisions recorded."),
+            _section("Sign-offs", _signoffs(state), "No sign-offs recorded."),
             _section("Dissent", _dissent(state), NO_DISSENT),
             _section("Actions", _actions(state), NO_ACTIONS),
         ]

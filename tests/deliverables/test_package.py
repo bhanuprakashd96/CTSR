@@ -5,11 +5,13 @@ import shutil
 from pathlib import Path
 from typing import Any
 
+import pypandoc
 import pytest
 
 from csa.deliverables import package as package_module
 from csa.deliverables import render
 from csa.deliverables.export import export_package
+from csa.deliverables.markdown import anchor
 from csa.deliverables.package import write_package
 from csa.deliverables.render import NOTE_FILE
 from csa.schemas.cloud import Cloud
@@ -86,9 +88,9 @@ def test_stack_table_lists_every_coverage_area_and_the_component_index(package: 
 
     for areas in COVERAGE_GROUPS.values():
         for area in areas:
-            assert f"| {area.value} |" in text
+            assert f"| {area.value} |" in text or area.value in text.split("without a decision")[1]
     assert "| api | API Gateway | overview | rec-api_gateway |" in text
-    assert "not needed:" in text  # the cdn record keeps its reason and flip condition
+    assert "not needed (flips when:" in text
 
 
 def test_an_area_without_a_record_is_shown_as_missing(tmp_path: Path) -> None:
@@ -99,16 +101,19 @@ def test_an_area_without_a_record_is_shown_as_missing(tmp_path: Path) -> None:
 
     out = write_package(make_state(design=design, manifest=MANIFEST), tmp_path)
 
-    assert "| latency | MISSING: no decision record |" in (out / "design.md").read_text()
+    text = (out / "design.md").read_text()
+    missing = text.split("### Coverage areas without a decision", 1)[1].split("###", 1)[0]
+    assert "latency" in missing
 
 
 def test_every_fmea_row_and_resilience_test_is_present(package: Path) -> None:
     text = (package / "design.md").read_text()
 
-    assert "| fm-1 | run | dependency_outage | trigger 1 |" in text
-    assert "| fm-2 | run | dependency_outage | trigger 2 |" in text
+    assert "| fm-1 | run | dependency_outage |" in text and "**Trigger:** trigger 1" in text
+    assert "| fm-2 | run | dependency_outage |" in text and "**Trigger:** trigger 2" in text
     assert "**chaos**" in text and "**restore**" in text
-    assert "| th-1 | api | S |" in text and "| ec-1 | empty prompt |" in text
+    assert "| th-1 | api | S |" in text and "| ec-1 | empty |" in text
+    assert "**Scenario:** empty prompt" in text
     assert "| hallucination | no LLM output |" in text
 
 
@@ -268,7 +273,7 @@ def test_export_adds_pdf_when_an_engine_is_configured(
 
     assert [p.name for p in outputs][-1] == "design.pdf"
     assert "--pdf-engine=xelatex" in calls[-1]
-    assert "--toc" in calls[0]
+    assert "--toc" not in calls[0] and "--toc" in calls[1]  # docx carries its own contents
     assert any(a.startswith("--reference-doc=") for a in calls[0])
 
 
@@ -280,7 +285,10 @@ def test_not_needed_record_does_not_break_the_adr_section(package: Path) -> None
 
 
 def test_stack_rows_link_to_their_adr(package: Path) -> None:
-    assert "[rec-api_gateway](#adr-rec-api_gateway)" in (package / "design.md").read_text()
+    text = (package / "design.md").read_text()
+    target = anchor("adr", "rec-api_gateway")
+    assert f"[rec-api_gateway](#{target})" in text
+    assert f"### ADR rec-api_gateway {{#{target}}}" in text
 
 
 def test_aws_run_never_falls_back_to_gcp(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -356,15 +364,25 @@ def test_implementation_tables_and_unverified_finops_gate_render(tmp_path: Path)
         update={
             "api_endpoints": [
                 ApiEndpoint(
-                    id="ep-1", method="POST", path="/jobs", auth="IAP",
-                    request_schema="{image_uri}", response_schema="{job_id}",
-                    error_codes=["403"], idempotency="key", rate_limit="30/min",
+                    id="ep-1",
+                    method="POST",
+                    path="/jobs",
+                    auth="IAP",
+                    request_schema="{image_uri}",
+                    response_schema="{job_id}",
+                    error_codes=["403"],
+                    idempotency="key",
+                    rate_limit="30/min",
                 )
             ],
             "event_contracts": [
                 EventContract(
-                    id="ev-1", channel="jobs", producer="api", consumer="worker",
-                    payload_schema="{job_id}", dlq="jobs-dlq",
+                    id="ev-1",
+                    channel="jobs",
+                    producer="api",
+                    consumer="worker",
+                    payload_schema="{job_id}",
+                    dlq="jobs-dlq",
                 )
             ],
             "state_transitions": [
@@ -374,8 +392,12 @@ def test_implementation_tables_and_unverified_finops_gate_render(tmp_path: Path)
             ],
             "data_stores": [
                 DataStoreSpec(
-                    id="ds-1", store="Firestore", entity_or_prefix="jobs",
-                    keys_and_indexes="id", encryption="CMEK", retention_and_deletion="90d",
+                    id="ds-1",
+                    store="Firestore",
+                    entity_or_prefix="jobs",
+                    keys_and_indexes="id",
+                    encryption="CMEK",
+                    retention_and_deletion="90d",
                 )
             ],
             "iam_bindings": [
@@ -388,8 +410,12 @@ def test_implementation_tables_and_unverified_finops_gate_render(tmp_path: Path)
             ],
             "verification_cases": [
                 VerificationCase(
-                    id="vc-1", kind="load", target="api", scenario="500/day",
-                    expected_result="p95<5m", requirement_ids=["REQ-1"],
+                    id="vc-1",
+                    kind="load",
+                    target="api",
+                    scenario="500/day",
+                    expected_result="p95<5m",
+                    requirement_ids=["REQ-1"],
                 )
             ],
         }
@@ -404,12 +430,50 @@ def test_implementation_tables_and_unverified_finops_gate_render(tmp_path: Path)
     out = write_package(state, tmp_path / "pkg")
     text = (out / "design.md").read_text()
 
-    assert "| ep-1 | POST | /jobs |" in text
-    assert "| ev-1 | jobs | api | worker |" in text
+    assert "| ep-1 | POST | `/jobs` |" in text
+    assert "| ev-1 | `jobs` | api | worker |" in text
     assert "| Job | queued | pull | running |" in text
-    assert "| ds-1 | Firestore | jobs | id | CMEK | 90d |" in text
-    assert "| sa-worker | jobs | roles/pubsub.subscriber |" in text
-    assert "| slo-1 | api | p95 | <5m |" in text
-    assert "| vc-1 | load | api | 500/day |" in text
+    assert "| ds-1 | Firestore | `jobs` |" in text and "**Encryption:** CMEK" in text
+    assert "| 1 | `sa-worker` | `jobs` |" in text and "`roles/pubsub.subscriber`" in text
+    assert "| slo-1 | api |" in text and "**SLI:** p95" in text
+    assert "| vc-1 | load | api |" in text and "**Scenario:** 500/day" in text
     assert "| Gate 7: FinOps & TCO Estimate | CONDITIONAL |" in text
-    assert "[Assumed at clarification cap] one region" in text
+    assert "\\[Assumed at clarification cap\\] one region" in text
+
+
+def test_implementation_syntax_and_prose_survive_as_literal_text(tmp_path: Path) -> None:
+    design = make_design()
+    design = design.model_copy(
+        update={
+            "api_endpoints": [
+                ApiEndpoint(
+                    id="ep-9", method="GET", path="/v1/<tenant_id>/jobs", auth="OAuth <scope>",
+                    request_schema="List<Item>", response_schema="{items: List<Item>}",
+                )
+            ],
+            "records": [
+                r.model_copy(update={"why": "Returns *every* `<Item>` for _the_ tenant"})
+                if i == 0 else r
+                for i, r in enumerate(design.records)
+            ],
+        }
+    )  # fmt: skip
+    text = write_package(make_state(design=design, manifest=MANIFEST), tmp_path) / "design.md"
+    md = text.read_text()
+
+    assert "`/v1/<tenant_id>/jobs`" in md and "`List<Item>`" in md
+    assert "OAuth \\<scope\\>" in md
+    assert "Returns \\*every\\* \\`\\<Item\\>\\` for \\_the\\_ tenant" in md
+    html = pypandoc.convert_text(md, "html", format="markdown")
+    assert "&lt;tenant_id&gt;" in html and "OAuth &lt;scope&gt;" in html
+
+
+def test_adr_links_resolve_for_ids_with_punctuation(tmp_path: Path) -> None:
+    design = make_design()
+    odd = design.records[0].model_copy(update={"id": "ADR:01"})
+    design = design.model_copy(update={"records": [odd, *design.records[1:]]})
+    md = write_package(make_state(design=design, manifest=MANIFEST), tmp_path) / "design.md"
+    html = pypandoc.convert_text(md.read_text(), "html", format="markdown")
+
+    target = anchor("adr", "ADR:01")
+    assert f'id="{target}"' in html and f'href="#{target}"' in html

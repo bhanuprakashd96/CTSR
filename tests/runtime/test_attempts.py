@@ -468,6 +468,23 @@ async def test_overload_retries_are_bounded(default_yaml: Any, full_env: dict[st
     assert primary.requests == 4  # 2 normal attempts + 2 overload retries
 
 
+class QuotaSpent(Throttled):
+    def __str__(self) -> str:
+        return "Error code: 429 - OpenCode Go usage limit reached (5-hour, resets in 1h 1m)"
+
+
+@pytest.mark.parametrize("fail_fast, requests", [("true", 1), ("false", 4)])
+async def test_a_spent_quota_ends_the_request_at_once_when_configured(
+    default_yaml: Any, full_env: dict[str, str], fail_fast: str, requests: int
+) -> None:
+    env = {**full_env, "CSA__RESILIENCE__FAIL_FAST_ON_QUOTA": fail_fast}
+    settings = throttle_settings(default_yaml, env, retries=2)
+    primary = ScriptedChatModel(script=[QuotaSpent()] * 10)
+    with pytest.raises(AllModelsFailed, match="usage limit"):
+        await invoke(make_agent(primary, settings))
+    assert primary.requests == requests
+
+
 async def test_overload_retry_honours_retry_after_and_backs_off_exponentially(
     default_yaml: Any, full_env: dict[str, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -717,6 +734,7 @@ async def test_each_model_call_logs_its_tokens_and_queue_wait(
     from langchain_core.messages import AIMessage
 
     usage = {"input_tokens": 900, "output_tokens": 120, "total_tokens": 1020,
+             "input_token_details": {"cache_read": 700},
              "output_token_details": {"reasoning": 80}}  # fmt: skip
 
     async def handler(_: Any) -> ModelResponse[Any]:
@@ -725,6 +743,7 @@ async def test_each_model_call_logs_its_tokens_and_queue_wait(
     await AttemptBudgetMiddleware(s).awrap_model_call(None, handler)  # type: ignore[arg-type]
     [line] = [json.loads(x) for x in capsys.readouterr().out.splitlines() if "model_call" in x]
     assert (line["input_tokens"], line["output_tokens"], line["reasoning_tokens"]) == (900, 120, 80)
+    assert line["cache_read_tokens"] == 700
     assert line["wait_ms"] >= 0
 
 

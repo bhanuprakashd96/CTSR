@@ -9,22 +9,36 @@ resilience:
     framing: 3
     ideation: 5
     feasibility: 6
-    non_functional_targets: 8
-    foundation: 8
-    identity_access: 8
-    edge: 8
-    compute_infra: 8
-    ai_platform: 8
-    data: 8
-    integration: 8
-    security_compliance: 8
-    delivery: 8
-    operations: 8
-    quality: 8
-    output: 8
-    resilience: 8
-  # A grounded stage's evidence-defect revision may only re-check claims, not research again.
+    finops: 4
+    non_functional_targets: 3
+    foundation: 3
+    identity_access: 3
+    compute_infra: 4   # also designs edge
+    ai_platform: 3
+    data: 3
+    integration: 3
+    security_compliance: 3
+    delivery: 4   # also designs quality and output
+    operations: 3
+    resilience: 3
+  # Revisions (a grounded stage's evidence defects, a design revision after review) may only
+  # re-check claims against the evidence already gathered, not research again.
   revision_tools: [fetch_official_page, verify_claim]
+  stage_timeouts_s:
+    cloud_design: 1200   # hard cap: past it the run ends at the composer, so it backstops the first pass
+  design_revision_timeout_s: 300   # soft cap: a revision past it keeps the earlier design
+  fail_fast_on_quota: true   # a spent plan quota ends the run instead of being retried
 
 review:
+  max_debate_rounds: 1   # one board revision of the design
+  max_external_rounds: 1
   max_clarification_rounds: 1
+  rerun_all_for_unmapped: false   # an objection naming no record is fixed by the lead alone
+
+design:
+  specialist_merges:   # the small groups share one specialist each
+    delivery: [quality, output]
+    compute_infra: [edge]
+
+diagramming:
+  use_agent: false   # views drawn from the design's stated data; no planner or diagrammer calls

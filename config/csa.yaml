@@ -102,7 +102,7 @@ diagramming:
   enabled: true
   use_mcp: true
   mcp_command: npx
-  mcp_args: ["-y", "@drawio/mcp"]
+  mcp_args: ["-y", "@drawio/mcp@1.14.0"]
   max_views: 6
   tier: fast
 

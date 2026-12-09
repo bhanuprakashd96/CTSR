@@ -4,7 +4,7 @@ lead: prompt sections, skills as virtual files, and the per-role middleware stac
 from __future__ import annotations
 
 import json
-from collections.abc import Awaitable, Callable, Iterable, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -43,12 +43,33 @@ TASK_TOOL = "task"
 ERROR_CHARS = 300
 
 
-def groups_for(areas: Iterable[CoverageArea | str] | None) -> list[str]:
-    """Coverage groups touching `areas`, in canonical order; every group when `areas` is None."""
+def specialist_groups(
+    merges: Mapping[str, Sequence[str]] | None = None,
+) -> dict[str, tuple[CoverageArea, ...]]:
+    """The specialists to run and the areas each designs: one per coverage group, except that
+    a group named in `merges` also designs the areas of the groups it absorbs."""
+    merges = merges or {}
+    absorbed = {g for groups in merges.values() for g in groups}
+    return {
+        g: tuple(a for m in (g, *merges.get(g, ())) for a in COVERAGE_GROUPS[m])
+        for g in COVERAGE_GROUPS
+        if g not in absorbed
+    }
+
+
+def design_groups(ctx: RunContext) -> dict[str, tuple[CoverageArea, ...]]:
+    return specialist_groups(ctx.settings.design.specialist_merges)
+
+
+def groups_for(
+    areas: Iterable[CoverageArea | str] | None,
+    groups: Mapping[str, Sequence[CoverageArea]] = COVERAGE_GROUPS,
+) -> list[str]:
+    """Groups touching `areas`, in canonical order; every group when `areas` is None."""
     if areas is None:
-        return list(COVERAGE_GROUPS)
+        return list(groups)
     wanted = {CoverageArea(a) for a in areas}
-    return [g for g, members in COVERAGE_GROUPS.items() if wanted & set(members)]
+    return [g for g, members in groups.items() if wanted & set(members)]
 
 
 def agent_middleware(ctx: RunContext, role: str, tier: str) -> list[AgentMiddleware]:
@@ -200,14 +221,21 @@ def specialist_specs(
     profile: OrgProfile,
     library: Sequence[StandardsPack],
     shared: Sequence[Any] = (),
+    revising: bool = False,
 ) -> list[SubAgent]:
-    """One Deep Agents subagent per coverage group touching `areas` (all groups when None)."""
+    """One Deep Agents subagent per specialist group touching `areas` (all groups when None).
+    When `revising` and `resilience.revision_tools` is set, specialists only get those tools:
+    a revision re-checks claims against the earlier records' evidence rather than researching
+    again."""
     source_map = source_map_for(ctx, cloud)
     tools = tools_for(ctx, cloud)
     display_name = profile_for(cloud).display_name
+    groups = design_groups(ctx)
+    allowed = ctx.settings.resilience.revision_tools if revising else None
     specs: list[SubAgent] = []
-    for group in groups_for(areas):
-        members = COVERAGE_GROUPS[group]
+    for group in groups_for(areas, groups):
+        members = groups[group]
+        granted = tools.as_langchain_tools(group)
         # Sections identical for every group first, so specialists share a cacheable prefix.
         sections = [
             ctx.prompts.get("specialist").text,
@@ -225,7 +253,7 @@ def specialist_specs(
                 "description": f"{display_name} specialist for the {group} coverage group: designs "
                 f"{', '.join(a.value for a in members)} and writes their decision records.",
                 "system_prompt": "\n\n".join(s for s in sections if s),
-                "tools": tools.as_langchain_tools(group),
+                "tools": granted if allowed is None else [t for t in granted if t.name in allowed],
                 "model": role_model(ctx, group, "fast"),
                 "skills": [skill_source(group)],
                 "middleware": agent_middleware(ctx, group, "fast"),

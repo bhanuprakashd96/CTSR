@@ -71,6 +71,7 @@ class CloudDesign(Frozen):
     slo_targets: list[SloTarget] = []
     verification_cases: list[VerificationCase] = []
     drawio_xml: str | None = None
+    diagram_gaps: list[str] = []
 
     def record(self, record_id: str) -> DecisionRecord:
         for r in self.records:

@@ -3,17 +3,21 @@ otherwise."""
 
 from __future__ import annotations
 
+import hashlib
 import re
 
-from csa.schemas.diagram import DiagramEdge, DiagramNode, DiagramView
+from csa.schemas.diagram import DiagramEdge, DiagramNode, DiagramView, is_async
 
 _UNSAFE = re.compile(r"[^A-Za-z0-9_-]")
-_ASYNC_MARKERS = ("async", "pub/sub", "pubsub", "event", "queue", "response", "callback", "notify")
 
 
 def view_stem(view_id: str) -> str:
-    """File-name stem for a view's artifacts (`.mmd`, `.png`, `.svg`)."""
-    return _UNSAFE.sub("_", view_id)
+    """File-name stem for a view's artifacts (`.mmd`, `.png`, `.svg`). Distinct ids always get
+    distinct stems: an id that needs characters replaced also gets a short digest of itself."""
+    safe = _UNSAFE.sub("_", view_id)
+    if safe == view_id:
+        return safe
+    return f"{safe}-{hashlib.sha256(view_id.encode()).hexdigest()[:8]}"
 
 
 def _text(value: str) -> str:
@@ -47,8 +51,7 @@ def _to_sequence(view: DiagramView, ids: dict[str, str]) -> str:
         lines.append(f'    {kind} {ids[node.id]} as "{_text(node.label)}"')
     for edge in view.edges:
         text = _edge_text(edge)
-        lowered = text.lower()
-        arrow = "-->>" if any(m in lowered for m in _ASYNC_MARKERS) else "->>"
+        arrow = "-)" if is_async(edge) else "->>"
         suffix = f": {_text(text)}" if text else ": call"
         lines.append(f"    {ids[edge.src]}{arrow}{ids[edge.dst]}{suffix}")
     return "\n".join(lines) + "\n"
@@ -56,12 +59,12 @@ def _to_sequence(view: DiagramView, ids: dict[str, str]) -> str:
 
 def to_mermaid(view: DiagramView) -> str:
     """Render `sequence` views as Mermaid `sequenceDiagram` and structural views as
-    `flowchart LR` (with `subgraph` boundaries when nodes specify `group`)."""
+    `flowchart` in the view's direction (with `subgraph` boundaries when nodes specify `group`)."""
     ids = {n.id: f"n{i}" for i, n in enumerate(view.nodes)}
     _validate_edges(view, ids)
     if view.kind == "sequence":
         return _to_sequence(view, ids)
-    lines = [f"%% {_text(view.title)}", "flowchart LR"]
+    lines = [f"%% {_text(view.title)}", f"flowchart {view.direction}"]
     grouped: dict[str, list[DiagramNode]] = {}
     ungrouped: list[DiagramNode] = []
     for node in view.nodes:
@@ -78,6 +81,7 @@ def to_mermaid(view: DiagramView) -> str:
         lines.append("    end")
     for edge in view.edges:
         text = _edge_text(edge)
-        arrow = f"-->|{_text(text)}|" if text else "-->"
+        line = "-.->" if is_async(edge) else "-->"
+        arrow = f"{line}|{_text(text)}|" if text else line
         lines.append(f"    {ids[edge.src]} {arrow} {ids[edge.dst]}")
     return "\n".join(lines) + "\n"

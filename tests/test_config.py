@@ -37,9 +37,18 @@ def test_env_override_beats_yaml(default_yaml: Path, full_env: dict[str, str]) -
     assert got.review.max_debate_rounds == 5
 
 
+def test_deep_mode_keeps_three_review_rounds_and_no_revision_limit(
+    default_yaml: Path, full_env: dict[str, str]
+) -> None:
+    deep = load_settings(default_yaml, {**full_env, "CSA_RUN_MODE": "deep"})
+    assert (deep.review.max_debate_rounds, deep.review.max_external_rounds) == (3, 3)
+    assert deep.resilience.design_revision_timeout_s is None
+    assert deep.resilience.fail_fast_on_quota is False
+    assert deep.design.specialist_merges == {}
+
+
 def test_shipped_defaults(s: Settings) -> None:
-    assert s.review.max_debate_rounds == 3
-    assert s.review.max_external_rounds == 3
+    assert (s.review.max_debate_rounds, s.review.max_external_rounds) == (1, 1)  # smart mode
     assert s.review.max_clarification_rounds == 1  # smart mode
     assert s.grounding.max_evidence_age_days["price"] == 7
     assert s.resilience.run_model_call_ceiling == 20000

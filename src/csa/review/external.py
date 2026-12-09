@@ -194,7 +194,9 @@ async def external_review_node(state: DesignState, *, ctx: RunContext) -> Comman
     if external_round < ctx.settings.review.max_external_rounds:
         rejected = [o for o in open_ if o.id in chosen]
         update = {
-            "rerun_areas": objection_areas(rejected, state),
+            "rerun_areas": objection_areas(
+                rejected, state, rerun_all=ctx.settings.review.rerun_all_for_unmapped
+            ),
             "external_round": external_round + 1,
             "pending_rebuttals": [],
             "debate_round": 0,

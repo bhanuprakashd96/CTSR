@@ -212,7 +212,7 @@ def test_collector_normalizes_common_agent_field_slips() -> None:
                         "retrieved_at": "2026-12-07T00:00:00Z",
                         "kind": "launch_stage",
                         "tier": "UNVERIFIED",
-                        "status": "UNVERIFIED",
+                        "status": "Verified",
                     }
                 ],
                 "requirement_ids": ["R-1"],
@@ -319,3 +319,21 @@ def test_collector_normalizes_common_agent_field_slips() -> None:
     assert found.slo_targets[0].severity == "page"
     assert found.resilience_tests[0].kind == "restore"
     assert found.api_endpoints[0].request_schema == '{"type": "object"}'
+
+
+def _with_verification(status: str | None) -> dict[str, object]:
+    record = rec("D-db", "operational_db")
+    evidence = dict(record["evidence"][0])
+    evidence.pop("verification", None)
+    if status is not None:
+        evidence["verification"] = status
+    return {**record, "evidence": [evidence]}
+
+
+def test_evidence_verification_is_never_made_more_confident() -> None:
+    for status in ("unverified", "pending", "false"):
+        found = collect(design_files([_with_verification(status)]))
+        assert not found.records and any("D-db" in d for d in found.defects), status
+    for status, kept in (("Verified", "verified"), ("conflict", "conflicts_official")):
+        [got] = collect(design_files([_with_verification(status)])).records
+        assert got.evidence[0].verification == kept

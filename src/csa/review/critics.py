@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import hashlib
 import inspect
+from collections import Counter
 from collections.abc import Awaitable, Callable, Iterable, Sequence
 from typing import Any, Literal
 
@@ -235,9 +236,17 @@ def _reachable(views: Sequence[DiagramView], start: str) -> set[str]:
     return seen
 
 
+# A box with no stated connection is a gap to report, not a structural error.
+ORPHAN = "orphan node (no connection)"
+
+
 def _view_defects(view: DiagramView, view_ids: set[str], record_ids: set[str]) -> list[str]:
     nodes = {n.id for n in view.nodes}
+    counts = Counter(n.id for n in view.nodes)
     out = [
+        f"{view.id}/{nid}: node id used {c} times in one view" for nid, c in counts.items() if c > 1
+    ]
+    out += [
         f"{view.id}/{n.id}: node maps to no decision record"
         for n in view.nodes
         if not n.external and not set(n.record_ids) & record_ids
@@ -254,11 +263,23 @@ def _view_defects(view: DiagramView, view_ids: set[str], record_ids: set[str]) -
     ]
     linked = {x for e in view.edges for x in (e.src, e.dst)}
     if len(view.nodes) > 1:
-        out += [
-            f"{view.id}/{n.id}: orphan node (no connection)"
-            for n in view.nodes
-            if n.id not in linked
-        ]
+        out += [f"{view.id}/{n.id}: {ORPHAN}" for n in view.nodes if n.id not in linked]
+    return out
+
+
+def _identity_defects(views: Sequence[DiagramView]) -> list[str]:
+    """Views must have distinct ids, and a node id must mean the same records in every view."""
+    out = [
+        f"{vid}: view id used {c} times" for vid, c in Counter(v.id for v in views).items() if c > 1
+    ]
+    meaning: dict[str, frozenset[str]] = {}
+    for v in views:
+        for n in v.nodes:
+            if n.external:
+                continue
+            records = frozenset(n.record_ids)
+            if meaning.setdefault(n.id, records) != records:
+                out.append(f"{v.id}/{n.id}: node id names different records in another view")
     return out
 
 
@@ -275,6 +296,7 @@ def diagram_defects(design: CloudDesign) -> list[str]:
         f"{r.id}: record appears in no diagram view" for r in _active(design) if r.id not in drawn
     ]
     view_ids, record_ids = {v.id for v in views}, {r.id for r in design.records}
+    out += _identity_defects(views)
     for v in views:
         out += _view_defects(v, view_ids, record_ids)
     if len(overviews) == 1:
@@ -287,9 +309,24 @@ def diagram_defects(design: CloudDesign) -> list[str]:
 async def diagram_critic(state: DesignState, ctx: RunContext) -> list[Objection]:
     """The diagram defects of the design (see `diagram_defects`) as objections."""
     return [
-        make_objection("diagram_critic", d, target=d.split(":", 1)[0], severity="must")
+        make_objection(
+            "diagram_critic",
+            d,
+            target=d.split(":", 1)[0],
+            severity="should" if d.endswith(ORPHAN) else "must",
+        )
         for d in diagram_defects(state["design"])
     ]
+
+
+CONNECTION_GAP = "connection has no failure mode"
+
+
+def _connection_names(src: str, dst: str, records: dict[str, list[str]]) -> set[str]:
+    """Names an FMEA may give a connection: its node ids, or any pair of the records at its
+    ends (so one entry covers the connection in every view that draws it)."""
+    ends = [records.get(src) or [src], records.get(dst) or [dst]]
+    return {f"{src}->{dst}", *(f"{a}->{b}" for a in ends[0] for b in ends[1])}
 
 
 def _fmea_gaps(design: CloudDesign) -> list[str]:
@@ -300,10 +337,15 @@ def _fmea_gaps(design: CloudDesign) -> list[str]:
     for n in components.values():
         if not {n.id, n.label, *n.record_ids} & component_targets:
             out.append(f"{n.id}: component has no failure mode")
-    edges = {(e.src, e.dst): e for v in design.views for e in v.edges}
-    for (src, dst), e in edges.items():
-        if not {f"{src}->{dst}", e.label} & connection_targets:
-            out.append(f"{src}->{dst}: connection has no failure mode")
+    records = {n.id: n.record_ids for v in design.views for n in v.nodes}
+    reported: set[frozenset[str]] = set()
+    for v in design.views:
+        for e in v.edges:
+            names = _connection_names(e.src, e.dst, records)
+            if {e.label, *names} & connection_targets or frozenset(names) in reported:
+                continue
+            reported.add(frozenset(names))
+            out.append(f"{e.src}->{e.dst}: {CONNECTION_GAP}")
     covered = {f.category for f in design.failure_modes} | {
         n.category for n in design.not_applicable
     }
@@ -331,7 +373,12 @@ def fmea_defects(design: CloudDesign) -> list[str]:
 async def failure_mode_critic(state: DesignState, ctx: RunContext) -> list[Objection]:
     """The FMEA defects of the design (see `fmea_defects`) as objections."""
     return [
-        make_objection("failure_mode_critic", d, target=d.split(":", 1)[0], severity="must")
+        make_objection(
+            "failure_mode_critic",
+            d,
+            target=d.split(":", 1)[0],
+            severity="should" if d.endswith(CONNECTION_GAP) else "must",
+        )
         for d in fmea_defects(state["design"])
     ]
 
@@ -572,9 +619,7 @@ _SLO_AREAS = frozenset(
 )
 
 
-def implementation_defects(
-    design: CloudDesign, requirements: Sequence[Any] = ()
-) -> list[str]:
+def implementation_defects(design: CloudDesign, requirements: Sequence[Any] = ()) -> list[str]:
     """Missing enterprise implementation deliverables: required C4/sequence/deployment/security
     views, API/event/data/IAM/SLO specs for active layers, and requirement-linked test cases."""
     out: list[str] = []
@@ -648,8 +693,7 @@ def consistency_defects(state: DesignState) -> list[str]:
     brief = state.get("brief")
     if brief is not None and brief.missing_critical:
         out.append(
-            "brief: critical missing facts remain unresolved: "
-            + "; ".join(brief.missing_critical)
+            "brief: critical missing facts remain unresolved: " + "; ".join(brief.missing_critical)
         )
     return out
 

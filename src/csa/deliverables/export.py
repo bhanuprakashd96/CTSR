@@ -19,7 +19,7 @@ def export_package(path: str | Path, settings: Settings) -> list[Path]:
     package = Path(path)
     source = package / DESIGN_FILE
     resources = ["--resource-path", str(package)]
-    docx_args = [*resources, "--toc", "--toc-depth=2"]
+    docx_args = list(resources)
     if (ref := settings.export.reference_docx) and Path(ref).is_file():
         docx_args.append(f"--reference-doc={ref}")
     jobs: list[tuple[str, list[str]]] = [

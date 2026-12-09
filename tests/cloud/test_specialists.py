@@ -11,7 +11,7 @@ from langgraph.graph.state import CompiledStateGraph
 
 from csa.cloud import design_agent
 from csa.cloud.design_agent import agent_skill_files, default_design_agent_factory
-from csa.cloud.specialists import specialist_specs
+from csa.cloud.specialists import design_groups, specialist_specs
 from csa.config import Settings
 from csa.context import RunContext
 from csa.grounding.source_map import SourceMap
@@ -37,7 +37,7 @@ def test_one_specialist_per_group_with_fast_model_skills_sources_and_guardrails(
 ) -> None:
     ctx = make_ctx()
     found = specs(ctx, shared=["program uses Cloud Run everywhere"])
-    assert [sp["name"] for sp in found] == list(COVERAGE_GROUPS)
+    assert [sp["name"] for sp in found] == list(design_groups(ctx))
     data = next(sp for sp in found if sp["name"] == "data")
     assert data["model"].model == "fast-x"
     assert data["model"].timeout == client_timeout(s, "data")
@@ -53,7 +53,7 @@ def test_one_specialist_per_group_with_fast_model_skills_sources_and_guardrails(
     assert "program uses Cloud Run everywhere" in prompt
     assert "Model memory is never evidence" in prompt
     skill_paths = agent_skill_files(ctx, "gcp", None)
-    for group in COVERAGE_GROUPS:
+    for group in design_groups(ctx):
         assert f"/skills/{group}/official-source-research/SKILL.md" in skill_paths
     assert "/skills/gcp_lead/fmea/SKILL.md" in skill_paths
 
@@ -106,10 +106,10 @@ def test_factory_builds_lead_without_checkpointer_and_with_budget_first(
     assert seen["model"].model == "reasoning-x"
     assert seen["model"].timeout == client_timeout(s, "gcp_lead")
     assert isinstance(seen["middleware"][0], AttemptBudgetMiddleware)
-    assert [sp["name"] for sp in seen["subagents"]] == ["edge"]
+    assert [sp["name"] for sp in seen["subagents"]] == ["compute_infra"]  # absorbs edge
     assert seen["skills"] == ["/skills/gcp_lead/"]
     assert "gcp_model_catalog" in {t.name for t in seen["tools"]}
-    assert "- edge" in seen["system_prompt"] and "/fmea.json" in seen["system_prompt"]
+    assert "- compute_infra" in seen["system_prompt"] and "/fmea.json" in seen["system_prompt"]
 
 
 def test_factory_compiles_a_real_deep_agent(make_ctx: Callable[..., RunContext]) -> None:
@@ -266,3 +266,43 @@ def test_lead_isolates_specialist_failures(
         for sp in seen["subagents"]
         for m in sp["middleware"]
     )
+
+
+def _with(ctx: RunContext, **sections: Any) -> RunContext:
+    update = {k: getattr(ctx.settings, k).model_copy(update=v) for k, v in sections.items()}
+    return dataclasses.replace(ctx, settings=ctx.settings.model_copy(update=update))
+
+
+def test_merged_groups_run_one_specialist_over_all_their_areas(
+    make_ctx: Callable[..., RunContext],
+) -> None:
+    ctx = _with(make_ctx(), design={"specialist_merges": {"delivery": ("quality", "output")}})
+    found = {sp["name"]: sp for sp in specs(ctx)}
+    assert "quality" not in found and "output" not in found
+    assert len(found) == len(COVERAGE_GROUPS) - 2
+    prompt = found["delivery"]["system_prompt"]
+    assert all(a.value in prompt for a in (CoverageArea("ci_cd"), CoverageArea("output_delivery")))
+    assert [sp["name"] for sp in specs(ctx, ["testing_strategy"])] == ["delivery"]
+
+
+def test_merges_must_name_known_groups_once(s: Settings) -> None:
+    from pydantic import ValidationError
+
+    from csa.config import Design
+
+    with pytest.raises(ValidationError, match="unknown"):
+        Design(specialist_merges={"delivery": ("nope",)})
+    with pytest.raises(ValidationError, match="only one merge"):
+        Design(specialist_merges={"delivery": ("quality",), "operations": ("quality",)})
+
+
+def test_revising_specialists_only_get_the_revision_tools(
+    make_ctx: Callable[..., RunContext],
+) -> None:
+    ctx = _with(make_ctx(), resilience={"revision_tools": None})
+    research = {t.name for t in specs(ctx, ["cdn"])[0]["tools"]}
+    assert {t.name for t in specs(ctx, ["cdn"], revising=True)[0]["tools"]} == research
+    narrowed = _with(ctx, resilience={"revision_tools": ("fetch_official_page", "verify_claim")})
+    revising = {t.name for t in specs(narrowed, ["cdn"], revising=True)[0]["tools"]}
+    assert revising == research & {"fetch_official_page", "verify_claim"} and revising
+    assert {t.name for t in specs(narrowed, ["cdn"])[0]["tools"]} == research

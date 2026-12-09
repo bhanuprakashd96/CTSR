@@ -108,7 +108,10 @@ def source_maps() -> dict[str, SourceMap]:
 
 @pytest.fixture
 def make_ctx(s: Settings, gcp_map: SourceMap, monkeypatch: pytest.MonkeyPatch) -> MakeCtx:
+    """Contexts with three board and external rounds (the deep-mode loop the tests exercise)."""
     monkeypatch.chdir(REPO_ROOT)
+    rounds = {"max_debate_rounds": 3, "max_external_rounds": 3}
+    s = s.model_copy(update={"review": s.review.model_copy(update=rounds)})
 
     def make(runner: ReviewRunner | None = None, **fields: Any) -> RunContext:
         base: dict[str, Any] = {

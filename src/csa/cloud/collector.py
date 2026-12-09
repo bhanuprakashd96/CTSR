@@ -48,56 +48,148 @@ EXISTING = "/existing"
 MAX_ERRORS_SHOWN = 3
 
 _STRIDE_MAP = {
-    "s": "S", "spoofing": "S",
-    "t": "T", "tampering": "T",
-    "r": "R", "repudiation": "R",
-    "i": "I", "information disclosure": "I", "information_disclosure": "I", "info disclosure": "I",
-    "d": "D", "denial of service": "D", "denial_of_service": "D", "dos": "D",
-    "e": "E", "elevation of privilege": "E", "elevation_of_privilege": "E", "eop": "E",
+    "s": "S",
+    "spoofing": "S",
+    "t": "T",
+    "tampering": "T",
+    "r": "R",
+    "repudiation": "R",
+    "i": "I",
+    "information disclosure": "I",
+    "information_disclosure": "I",
+    "info disclosure": "I",
+    "d": "D",
+    "denial of service": "D",
+    "denial_of_service": "D",
+    "dos": "D",
+    "e": "E",
+    "elevation of privilege": "E",
+    "elevation_of_privilege": "E",
+    "eop": "E",
 }
 _SEVERITY_MAP = {
-    "page": "page", "critical": "page", "high": "page", "p0": "page", "p1": "page", "sev1": "page",
-    "ticket": "ticket", "medium": "ticket", "moderate": "ticket", "p2": "ticket",
-    "warn": "warn", "warning": "warn", "low": "warn", "info": "warn", "p3": "warn",
+    "page": "page",
+    "critical": "page",
+    "high": "page",
+    "p0": "page",
+    "p1": "page",
+    "sev1": "page",
+    "ticket": "ticket",
+    "medium": "ticket",
+    "moderate": "ticket",
+    "p2": "ticket",
+    "warn": "warn",
+    "warning": "warn",
+    "low": "warn",
+    "info": "warn",
+    "p3": "warn",
 }
 _VIEW_KIND_MAP = {
-    "context": "context", "c4_context": "context", "system_context": "context",
-    "overview": "overview", "c4_overview": "overview", "container": "overview",
-    "containers": "overview", "component": "overview",
-    "deployment": "deployment", "network": "deployment", "resilience": "deployment",
-    "reliability": "deployment", "dr": "deployment", "delivery": "deployment",
-    "security": "security", "identity": "security", "auth": "security",
-    "sequence": "sequence", "request": "sequence",
-    "flow": "flow", "data_flow": "flow", "dataflow": "flow", "cicd": "flow",
-    "operations": "flow", "observability": "flow", "quality": "flow", "output": "flow",
+    "context": "context",
+    "c4_context": "context",
+    "system_context": "context",
+    "overview": "overview",
+    "c4_overview": "overview",
+    "container": "overview",
+    "containers": "overview",
+    "component": "overview",
+    "deployment": "deployment",
+    "network": "deployment",
+    "resilience": "deployment",
+    "reliability": "deployment",
+    "dr": "deployment",
+    "delivery": "deployment",
+    "security": "security",
+    "identity": "security",
+    "auth": "security",
+    "sequence": "sequence",
+    "request": "sequence",
+    "flow": "flow",
+    "data_flow": "flow",
+    "dataflow": "flow",
+    "cicd": "flow",
+    "operations": "flow",
+    "observability": "flow",
+    "quality": "flow",
+    "output": "flow",
     "program": "program",
 }
 _C4_LEVEL_MAP = {
-    "l1": "L1", "1": "L1", "level1": "L1", "level_1": "L1", "context": "L1",
-    "l2": "L2", "2": "L2", "level2": "L2", "level_2": "L2", "container": "L2", "overview": "L2",
-    "l3": "L3", "3": "L3", "level3": "L3", "level_3": "L3", "component": "L3",
+    "l1": "L1",
+    "1": "L1",
+    "level1": "L1",
+    "level_1": "L1",
+    "context": "L1",
+    "l2": "L2",
+    "2": "L2",
+    "level2": "L2",
+    "level_2": "L2",
+    "container": "L2",
+    "overview": "L2",
+    "l3": "L3",
+    "3": "L3",
+    "level3": "L3",
+    "level_3": "L3",
+    "component": "L3",
 }
 _RESILIENCE_KIND_MAP = {
-    "unit": "unit", "integration": "unit",
-    "load": "load", "stress": "load", "performance": "load", "soak": "load",
-    "chaos": "chaos", "fault_injection": "chaos", "fault": "chaos", "e2e": "chaos",
-    "game_day": "game_day", "gameday": "game_day",
+    "unit": "unit",
+    "integration": "unit",
+    "load": "load",
+    "stress": "load",
+    "performance": "load",
+    "soak": "load",
+    "chaos": "chaos",
+    "fault_injection": "chaos",
+    "fault": "chaos",
+    "e2e": "chaos",
+    "game_day": "game_day",
+    "gameday": "game_day",
     "failover": "failover",
-    "restore": "restore", "dr": "restore", "recovery": "restore", "backup_restore": "restore",
+    "restore": "restore",
+    "dr": "restore",
+    "recovery": "restore",
+    "backup_restore": "restore",
 }
 _TEST_KIND_MAP = {
     "unit": "unit",
-    "integration": "integration", "regression": "integration",
-    "e2e": "e2e", "end_to_end": "e2e",
-    "load": "load", "performance": "load", "stress": "load", "chaos": "load", "soak": "load",
-    "security": "security", "compliance": "security", "audit": "security",
-    "dr": "dr", "failover": "dr", "restore": "dr", "game_day": "dr",
-    "ai_eval": "ai_eval", "eval": "ai_eval",
+    "integration": "integration",
+    "regression": "integration",
+    "e2e": "e2e",
+    "end_to_end": "e2e",
+    "load": "load",
+    "performance": "load",
+    "stress": "load",
+    "chaos": "load",
+    "soak": "load",
+    "security": "security",
+    "compliance": "security",
+    "audit": "security",
+    "dr": "dr",
+    "failover": "dr",
+    "restore": "dr",
+    "game_day": "dr",
+    "ai_eval": "ai_eval",
+    "eval": "ai_eval",
     "acceptance": "acceptance",
 }
 _VALID_EVIDENCE_TIERS = ("official", "vendor", "community")
 _VALID_VERIFICATIONS = ("verified", "community_unverified", "conflicts_official")
+_VERIFIED_SPELLINGS = frozenset({"verified", "true", "yes", "confirmed", "official"})
 _DATA_CLASS_KEYS = frozenset({"name", "classification", "stores", "flows"})
+
+
+def _norm_verification(value: Any, tier: str) -> Any:
+    """A supported spelling of the stated verification, never a more confident one: a status
+    that is not recognised is left as written so validation reports it for correction."""
+    ver = str(value).strip().lower().replace(" ", "_").replace("-", "_")
+    if ver in _VALID_VERIFICATIONS:
+        return ver
+    if "conflict" in ver:
+        return "conflicts_official"
+    if ver in _VERIFIED_SPELLINGS:
+        return "community_unverified" if tier == "community" else "verified"
+    return value
 
 
 def _norm_evidence(items: Any) -> Any:
@@ -119,15 +211,10 @@ def _norm_evidence(items: Any) -> Any:
                 else ("community" if "community" in tier else "official")
             )
         item["tier"] = tier
-        ver = str(item.get("verification") or "verified").strip().lower()
-        if ver not in _VALID_VERIFICATIONS:
-            if "conflict" in ver:
-                ver = "conflicts_official"
-            elif tier == "community" or "community" in ver:
-                ver = "community_unverified"
-            else:
-                ver = "verified"
-        item["verification"] = ver
+        if "verification" in item:
+            item["verification"] = _norm_verification(item["verification"], tier)
+        elif tier == "community":
+            item["verification"] = "community_unverified"
         out.append(item)
     return out
 
@@ -317,11 +404,7 @@ class _Reader:
             if isinstance(raw, list):
                 items = raw
                 grouped = True
-            elif (
-                isinstance(raw, dict)
-                and isinstance(raw.get("records"), list)
-                and "id" not in raw
-            ):
+            elif isinstance(raw, dict) and isinstance(raw.get("records"), list) and "id" not in raw:
                 items = raw["records"]
                 grouped = True
             else:

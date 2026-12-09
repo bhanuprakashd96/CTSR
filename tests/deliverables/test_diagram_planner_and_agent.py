@@ -11,7 +11,6 @@ from csa.config import Settings
 from csa.context import build_context
 from csa.deliverables.diagram_agent import (
     DiagrammerOutput,
-    bridge_connection_fmeas,
     generate_design_diagrams,
     is_valid_drawio_xml,
 )
@@ -22,9 +21,12 @@ from csa.deliverables.diagram_planner import (
     fallback_diagram_plan,
     plan_diagrams,
 )
+from csa.deliverables.diagram_views import interactions
+from csa.deliverables.drawio import to_drawio
+from csa.deliverables.layout import readability_defects
 from csa.deliverables.package import write_package
 from csa.prompts import PromptRegistry
-from csa.review.critics import diagram_defects
+from csa.review.critics import ORPHAN, diagram_defects
 from csa.schemas.decision import CoverageArea, DecisionRecord
 from csa.schemas.design import CloudDesign
 from csa.schemas.diagram import DiagramEdge, DiagramNode, DiagramView
@@ -136,7 +138,17 @@ def test_fallback_diagram_plan_and_views_satisfy_all_c4_invariants(s: Settings) 
     import asyncio
 
     result = asyncio.run(generate_design_diagrams(ctx, design))
-    assert diagram_defects(design.model_copy(update={"views": result.views})) == []
+    defects = diagram_defects(design.model_copy(update={"views": result.views}))
+    assert all(d.endswith(ORPHAN) for d in defects)
+    reported = {g.split(":", 1)[0] for g in result.gaps}
+    assert {d.split(":", 1)[0] for d in defects} <= reported
+    stated = {h.label for h in interactions(design).hops}
+    for view in result.views:
+        for edge in view.edges:
+            label = edge.label.split(". ", 1)[1] if view.kind == "sequence" else edge.label
+            assert label in stated, (view.id, edge)
+    sequence = next(v for v in result.views if v.kind == "sequence")
+    assert {"R-02", "R-07"} <= {r for n in sequence.nodes for r in n.record_ids}
     assert is_valid_drawio_xml(result.drawio_xml)
     # Grouped views emit swimlane containers in Draw.io XML
     pages = ET.fromstring(result.drawio_xml).findall("diagram")
@@ -144,9 +156,18 @@ def test_fallback_diagram_plan_and_views_satisfy_all_c4_invariants(s: Settings) 
     assert any("swimlane" in (c.get("style") or "") for c in pages[0].iter("mxCell"))
 
 
-async def test_diagram_planner_and_drawio_mcp_agent_pipeline(
-    s: Settings, tmp_path: Path
-) -> None:
+def test_fallback_drawio_layout_has_no_overlaps_or_hidden_text(s: Settings) -> None:
+    import asyncio
+
+    ctx = build_context(s, runner=None)
+    result = asyncio.run(generate_design_diagrams(ctx, _rich_gcp_design()))
+    defects = readability_defects(result.views, result.drawio_xml)
+    layout = [d for d in defects if "overlap" in d or "overflows" in d or "runs through" in d]
+    assert layout == []
+
+
+async def test_diagram_planner_and_drawio_mcp_agent_pipeline(s: Settings, tmp_path: Path) -> None:
+    s = s.model_copy(update={"diagramming": s.diagramming.model_copy(update={"use_agent": True})})
     design = _rich_gcp_design()
     plan = DiagramPlan(
         rationale="Two-tier plan with overview and request sequence.",
@@ -186,7 +207,7 @@ async def test_diagram_planner_and_drawio_mcp_agent_pipeline(
         '<mxfile host="drawio-mcp">'
         '<diagram id="overview" name="Solution Overview"><mxGraphModel><root>'
         '<mxCell id="0"/><mxCell id="1" parent="0"/>'
-        '</root></mxGraphModel></diagram>'
+        "</root></mxGraphModel></diagram>"
         '<diagram id="sequence" name="Chat Flow Sequence"><mxGraphModel><root>'
         '<mxCell id="0"/><mxCell id="1" parent="0"/>'
         "</root></mxGraphModel></diagram>"
@@ -228,7 +249,7 @@ async def test_diagram_planner_and_drawio_mcp_agent_pipeline(
     ]
     runner = FakeAgentRunner(
         {
-            "diagram_planner": [plan],
+            "diagram_planner": [plan, plan],
             "diagrammer": [DiagrammerOutput(views=views, drawio_xml=custom_xml)],
         }
     )
@@ -245,8 +266,9 @@ async def test_diagram_planner_and_drawio_mcp_agent_pipeline(
     result = await generate_design_diagrams(
         ctx, design, state={"project_id": PROJECT, "org_id": ORG}
     )
-    assert result.used_mcp is True
-    assert result.drawio_xml == custom_xml
+    assert result.used_mcp is False  # its empty pages do not show the views
+    assert result.drawio_xml == to_drawio(result.views)
+    assert any("draw.io file from the diagram agent not used" in g for g in result.gaps)
     assert diagram_defects(design.model_copy(update={"views": result.views})) == []
     # Verify MCP tools were exposed to diagrammer agent
     diagrammer_call = next(c for c in runner.calls if c[0] == "diagrammer")
@@ -266,7 +288,6 @@ def test_rendered_multi_tier_diagrams_and_drawio_output(s: Settings, tmp_path: P
         update={
             "views": result.views,
             "drawio_xml": result.drawio_xml,
-            "failure_modes": bridge_connection_fmeas(design, result.views),
         }
     )
     pkg_dir = write_package(
@@ -283,7 +304,34 @@ def test_rendered_multi_tier_diagrams_and_drawio_output(s: Settings, tmp_path: P
     assert (diagrams_dir / "diagrams.drawio").is_file()
     assert (diagrams_dir / "overview.png").stat().st_size > 1000
     assert (diagrams_dir / "sequence.png").stat().st_size > 1000
-    assert "xmlns=\"http://www.w3.org/2000/svg\"" in (diagrams_dir / "sequence.svg").read_text()
-    # Check bridged FMEAs cover all view edges
-    targets = {f.target for f in enriched.failure_modes}
-    assert any("->" in t for t in targets)
+    assert 'xmlns="http://www.w3.org/2000/svg"' in (diagrams_dir / "sequence.svg").read_text()
+    drawio_pages = {
+        p.get("id")
+        for p in ET.fromstring((diagrams_dir / "diagrams.drawio").read_text()).findall("diagram")
+    }
+    assert drawio_pages == {v.id for v in result.views}
+
+
+def test_views_off_the_approved_plan_are_reported() -> None:
+    from csa.deliverables.diagram_agent import plan_mismatches
+
+    plan = fallback_diagram_plan(_rich_gcp_design(), max_views=6)
+    views = [
+        DiagramView(id=d.id, title=d.title, kind=d.kind, nodes=[], edges=[]) for d in plan.diagrams
+    ]
+    assert plan_mismatches(plan, views) == []
+    missing = plan_mismatches(plan, views[:-1])
+    assert missing == [f"planned view {plan.diagrams[-1].id} ({plan.diagrams[-1].kind}) is missing"]
+    extra = DiagramView(id="extra", title="x", kind="flow", nodes=[], edges=[])
+    assert plan_mismatches(plan, [*views, extra]) == ["view extra is not in the plan"]
+
+
+def test_smart_mode_draws_diagrams_without_model_calls(s: Settings) -> None:
+    import asyncio
+
+    runner = FakeAgentRunner({})
+    ctx = build_context(s, runner=runner)
+    assert s.diagramming.use_agent is False
+    result = asyncio.run(generate_design_diagrams(ctx, _rich_gcp_design()))
+    assert result.views and is_valid_drawio_xml(result.drawio_xml)
+    assert runner.calls == []

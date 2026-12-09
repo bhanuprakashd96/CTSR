@@ -5,12 +5,12 @@ from __future__ import annotations
 
 from typing import Literal
 
+from pydantic import Field
+
 from csa.schemas.base import Frozen
 
 HttpMethod = Literal["GET", "POST", "PUT", "PATCH", "DELETE", "GRPC", "WS"]
-TestKind = Literal[
-    "unit", "integration", "e2e", "load", "security", "dr", "ai_eval", "acceptance"
-]
+TestKind = Literal["unit", "integration", "e2e", "load", "security", "dr", "ai_eval", "acceptance"]
 AlertSeverity = Literal["page", "ticket", "warn"]
 
 
@@ -24,7 +24,10 @@ class ApiEndpoint(Frozen):
     error_codes: list[str] = []
     idempotency: str = ""
     rate_limit: str = ""
-    record_ids: list[str] = []
+    record_ids: list[str] = Field(
+        default=[],
+        description="Decision records on the request path, in order from the entry point.",
+    )
     requirement_ids: list[str] = []
 
 
@@ -37,7 +40,9 @@ class EventContract(Frozen):
     ordering_key: str = ""
     retry_policy: str = ""
     dlq: str = ""
-    record_ids: list[str] = []
+    record_ids: list[str] = Field(
+        default=[], description="The decision record of the channel the event travels on."
+    )
     requirement_ids: list[str] = []
 
 

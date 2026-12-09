@@ -333,3 +333,32 @@ async def test_partial_rerun_preserves_previous_artefacts_when_files_omitted(
     assert [d.name for d in design.data_classes] == [d.name for d in prev.data_classes]
     assert [e.id for e in design.edge_cases] == [e.id for e in prev.edge_cases]
     assert [r.id for r in design.resilience_tests] == [r.id for r in prev.resilience_tests]
+
+
+class SlowDesignAgent(FakeDesignAgent):
+    async def ainvoke(self, input: Any, config: Any = None, **_: Any) -> dict[str, Any]:
+        import asyncio
+
+        await asyncio.sleep(5)
+        return await super().ainvoke(input, config)
+
+
+async def test_a_revision_past_its_limit_keeps_the_earlier_design(
+    make_ctx: Callable[..., RunContext],
+) -> None:
+    import dataclasses
+
+    ctx = make_ctx(
+        design_agent_factory=Factory(
+            SlowDesignAgent(design_files([rec("D-db2", "operational_db")]))
+        )
+    )
+    resilience = ctx.settings.resilience.model_copy(update={"design_revision_timeout_s": 0.05})
+    ctx = dataclasses.replace(
+        ctx, settings=ctx.settings.model_copy(update={"resilience": resilience})
+    )
+    earlier = previous_design()
+    out = await run(ctx, design=earlier, rerun_areas=["operational_db"])
+    assert out["design"] == earlier
+    assert any("earlier design is kept" in n for n in out["stage_notes"])
+    assert "visited cost_review" in out["stage_notes"]

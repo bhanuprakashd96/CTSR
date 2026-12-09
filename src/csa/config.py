@@ -10,8 +10,9 @@ from pathlib import Path
 from typing import Annotated, Any, Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError, field_validator
 
+from csa.schemas.decision import COVERAGE_GROUPS
 from sitemapper.models import MapConfig
 
 ENV_PREFIX = "CSA__"
@@ -56,6 +57,9 @@ class Review(_Frozen):
     external_review_default: bool
     review_gates_default: tuple[str, ...]
     independent_review: bool = False
+    # Off: board objections that map to no decision record no longer re-run every coverage
+    # area; the lead revises the design-wide artefacts on its own.
+    rerun_all_for_unmapped: bool = True
 
 
 class WebSearch(_Frozen):
@@ -101,6 +105,10 @@ class Resilience(_Frozen):
     max_attempts_per_request: int = Field(default=3, ge=1)
     stage_timeout_s: float = Field(default=900.0, gt=0)
     stage_timeouts_s: dict[str, PositiveSeconds] = {}
+    # Soft limit on a design revision: past it the earlier design is kept and the run goes on.
+    design_revision_timeout_s: PositiveSeconds | None = None
+    # A provider's spent usage quota ends the run at once instead of being retried as a 429.
+    fail_fast_on_quota: bool = False
     retry_backoff_s: float = Field(default=0.25, ge=0)
     max_concurrent_model_calls: int = Field(default=4, ge=0)
     lead_extra_tool_turns: int = Field(default=40, ge=0)
@@ -126,9 +134,13 @@ class Diagramming(_Frozen):
     enabled: bool = True
     use_mcp: bool = True
     mcp_command: str = "npx"
-    mcp_args: tuple[str, ...] = ("-y", "@drawio/mcp")
-    max_views: int = Field(default=6, ge=2, le=10)
+    mcp_args: tuple[str, ...] = ("-y", "@drawio/mcp@1.14.0")
+    # The five mandatory view kinds (overview, context, deployment, security, sequence) need
+    # at least five views.
+    max_views: int = Field(default=6, ge=5, le=10)
     tier: Literal["reasoning", "fast"] = "fast"
+    # Off: plan and draw the views deterministically from the design, with no model calls.
+    use_agent: bool = True
 
 
 class Hooks(_Frozen):
@@ -208,6 +220,22 @@ class Secrets(_Frozen):
     langfuse_host: str | None = None
 
 
+class Design(_Frozen):
+    # absorbing group -> groups whose areas its specialist also designs (one agent, not several)
+    specialist_merges: dict[str, tuple[str, ...]] = {}
+
+    @field_validator("specialist_merges")
+    @classmethod
+    def _known_groups(cls, merges: dict[str, tuple[str, ...]]) -> dict[str, tuple[str, ...]]:
+        named = [g for absorber, absorbed in merges.items() for g in (absorber, *absorbed)]
+        unknown = sorted(set(named) - set(COVERAGE_GROUPS))
+        if unknown:
+            raise ValueError(f"unknown coverage groups: {unknown}")
+        if len(named) != len(set(named)):
+            raise ValueError("a coverage group may appear in only one merge, once")
+        return merges
+
+
 class Settings(_Frozen):
     run_mode: RunMode = "smart"
     models: Models
@@ -216,6 +244,7 @@ class Settings(_Frozen):
     resilience: Resilience
     cache: Cache
     diagramming: Diagramming = Diagramming()
+    design: Design = Design()
     org_id: str
     roles: tuple[str, ...]
     hooks: Hooks

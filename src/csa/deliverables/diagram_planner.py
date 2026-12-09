@@ -422,7 +422,7 @@ async def plan_diagrams(
     """Plan the optimal diagram views before rendering; falls back cleanly to a deterministic
     architectural plan when no model runner is configured or if planning returns no output."""
     max_views = ctx.settings.diagramming.max_views
-    if ctx.runner is None or ctx.prompts is None:
+    if ctx.runner is None or ctx.prompts is None or not ctx.settings.diagramming.use_agent:
         return fallback_diagram_plan(design, max_views=max_views)
 
     context_json = planning_context_json(design, state)

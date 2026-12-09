@@ -244,6 +244,8 @@ def test_objection_areas_map_records_targets_and_fall_back_to_all() -> None:
     assert objection_areas([node], state) == ["operational_db"]
     cost = human_objection(record_id=None, target="cost")
     assert objection_areas([cost], state) == [a.value for a in CoverageArea]
+    assert objection_areas([cost], state, rerun_all=False) == []
+    assert objection_areas([cost, node], state, rerun_all=False) == ["operational_db"]
 
 
 def test_final_blockers_need_signed_human_and_no_open_risks() -> None:

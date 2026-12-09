@@ -10,10 +10,30 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from csa.deliverables.drawio import to_drawio
+from csa.deliverables.diagram_planner import DiagramPlan, PlannedDiagram
+from csa.deliverables.diagram_views import fallback_views_from_plan
+from csa.deliverables.drawio import drawio_mismatches, to_drawio
+from csa.deliverables.markdown import NONE, anchor, fields, link, lit
+from csa.deliverables.markdown import bullets as _bullets
+from csa.deliverables.markdown import section as _section
+from csa.deliverables.markdown import sub as _sub
+from csa.deliverables.markdown import table as _table
 from csa.deliverables.mermaid import to_mermaid, view_stem
 from csa.deliverables.minutes import write_minutes
 from csa.deliverables.render import NOTE_FILE, render_views
+from csa.deliverables.specs import (
+    api_spec,
+    data_stores_spec,
+    edge_cases_spec,
+    events_spec,
+    fmea_spec,
+    iam_spec,
+    resilience_spec,
+    slo_spec,
+    state_machine_spec,
+    threats_spec,
+    verification_spec,
+)
 from csa.graph.routing import cloud_note
 from csa.graph.state import DesignState, design_cloud, effective_profile
 from csa.memory.versions import DECISIONS_FILE
@@ -23,13 +43,12 @@ from csa.review.fact_check import fact_check_md
 from csa.schemas.cloud import Cloud
 from csa.schemas.decision import COVERAGE_GROUPS, UNVERIFIED, DecisionRecord, Evidence
 from csa.schemas.design import CloudDesign
-from csa.schemas.diagram import DiagramEdge, DiagramNode, DiagramView
+from csa.schemas.diagram import DiagramView
 from csa.schemas.manifest import RunManifest
 from csa.schemas.profile import OrgProfile
 
 DIAGRAMS_DIR = "diagrams"
 DRAWIO_FILE = "diagrams.drawio"
-NONE = "_None._"
 GLOSSARY = {
     "ADR": "Architecture decision record: one decision, its alternatives and its evidence.",
     "C4": "Context, containers, components and code: a hierarchy of architecture diagrams.",
@@ -49,6 +68,7 @@ class _Doc:
     design: CloudDesign
     manifest: RunManifest | None
     rendered: frozenset[str]  # view stems with a PNG
+    figures: dict[str, int]  # view id -> figure number, in document order
 
     @property
     def records(self) -> list[DecisionRecord]:
@@ -66,41 +86,47 @@ def all_records(state: DesignState) -> list[DecisionRecord]:
     ]
 
 
-def _cell(value: object) -> str:
-    return str(value).replace("|", "\\|").replace("\n", " ").strip()
+FIGURE_KINDS: tuple[tuple[str, ...], ...] = (
+    ("overview",),
+    ("flow", "sequence", "program"),
+    ("deployment",),
+    ("security",),
+)
 
 
-def _table(headers: Sequence[str], rows: Iterable[Sequence[object]]) -> str:
-    body = [f"| {' | '.join(_cell(c) for c in row)} |" for row in rows]
-    if not body:
-        return NONE
-    head = [f"| {' | '.join(headers)} |", f"|{'---|' * len(headers)}"]
-    return "\n".join([*head, *body])
+def _context_view(views: Sequence[DiagramView]) -> DiagramView | None:
+    return next((v for v in views if v.kind == "context" or v.c4_level == "L1"), None)
 
 
-def _bullets(items: Iterable[object]) -> str:
-    lines = [f"- {str(i).strip()}" for i in items]
-    return "\n".join(lines) if lines else NONE
+def figure_numbers(views: Sequence[DiagramView]) -> dict[str, int]:
+    """Figure number of each view, in the order the document shows them."""
+    context = _context_view(views)
+    ordered = [context] if context else []
+    ordered += [v for kinds in FIGURE_KINDS for v in views if v.kind in kinds and v is not context]
+    return {v.id: i for i, v in enumerate(ordered, 1)}
 
 
-def _section(title: str, *parts: str, level: int = 2) -> str:
-    return "\n\n".join([f"{'#' * level} {title}", *[p for p in parts if p]])
+def _description(view: DiagramView) -> str:
+    """A text equivalent of a figure: what it shows, from the view itself."""
+    names = [n.label.splitlines()[0] for n in view.nodes]
+    shown = ", ".join(names[:12]) + (f" and {len(names) - 12} more" if len(names) > 12 else "")
+    links = f"{len(view.edges)} stated connection{'s' if len(view.edges) != 1 else ''}"
+    purpose = f"{view.purpose.rstrip('.')}. " if view.purpose else ""
+    return f"{purpose}Shows {shown}, with {links}."
 
 
-def _sub(title: str, body: str) -> str:
-    return _section(title, body, level=3)
-
-
-def _diagram(view: DiagramView, rendered: frozenset[str]) -> str:
+def _diagram(view: DiagramView, doc: _Doc) -> str:
     stem = view_stem(view.id)
-    if stem in rendered:
-        return f"**{view.title}**\n\n![{view.title}]({DIAGRAMS_DIR}/{stem}.png)"
-    return f"**{view.title}**\n\n```mermaid\n{to_mermaid(view).strip()}\n```"
+    caption = f"Figure {doc.figures.get(view.id, 0)}: {lit(view.title)}"
+    about = f"*Description:* {lit(_description(view))}"
+    if stem in doc.rendered:
+        return f"![{caption}]({DIAGRAMS_DIR}/{stem}.png)\n\n{about}"
+    return f"```mermaid\n{to_mermaid(view).strip()}\n```\n\n{caption}\n\n{about}"
 
 
 def _views_of(doc: _Doc, *kinds: str) -> str:
     views = [v for v in doc.design.views if v.kind in kinds]
-    return "\n\n".join(_diagram(v, doc.rendered) for v in views) or NONE
+    return "\n\n".join(_diagram(v, doc) for v in views) or NONE
 
 
 def _evidence_rows(evidence: Iterable[Evidence]) -> list[list[object]]:
@@ -112,14 +138,14 @@ def _evidence_rows(evidence: Iterable[Evidence]) -> list[list[object]]:
 
 def _brief_section(doc: _Doc) -> str:
     state, brief = doc.state, doc.state.get("brief")
-    parts = [f"**Requirement:** {state.get('requirement', NONE)}"]
+    parts = [f"**Requirement:** {lit(state.get('requirement') or 'not stated')}"]
     if brief:
         critical_assumed = [
             f"[Assumed at clarification cap] {a.text}" for a in brief.assumptions if a.critical
         ]
         missing_facts = list(brief.missing_critical) or critical_assumed
         parts += [
-            f"**Goal:** {brief.goal}",
+            f"**Goal:** {lit(brief.goal)}",
             _sub("Functional requirements", _bullets(brief.functional)),
             _sub(
                 "Non-functional requirements",
@@ -177,9 +203,8 @@ def _constraints_section(doc: _Doc) -> str:
 
 
 def _context_section(doc: _Doc) -> str:
-    views = doc.design.views
-    pick = next((v for v in views if v.kind == "context" or v.c4_level == "L1"), None)
-    return _section("3. Context and scope (C4 L1)", _diagram(pick, doc.rendered) if pick else NONE)
+    pick = _context_view(doc.design.views)
+    return _section("3. Context and scope (C4 L1)", _diagram(pick, doc) if pick else NONE)
 
 
 def _alternatives(record: DecisionRecord) -> str:
@@ -200,7 +225,7 @@ def _strategy_section(doc: _Doc) -> str:
         _sub("Approaches considered", _table(["Approach", "Kind", "Summary"], approaches)),
         _sub(
             "Ideation outcome",
-            f"{chosen.chosen} ({chosen.id}): {chosen.why}" if chosen else NONE,
+            lit(f"{chosen.chosen} ({chosen.id}): {chosen.why}") if chosen else NONE,
         ),
         _sub("Complexity class", str(state.get("complexity", "not assessed"))),
         _sub(
@@ -214,22 +239,23 @@ def _strategy_section(doc: _Doc) -> str:
 def _stack_rows(doc: _Doc) -> list[list[object]]:
     by_layer = doc.design.records_by_layer()
     rows: list[list[object]] = []
-    for group, areas in COVERAGE_GROUPS.items():
+    for areas in COVERAGE_GROUPS.values():
         for area in areas:
-            records = by_layer.get(area, [])
-            if not records:
-                rows.append([group, area.value, "MISSING: no decision record", "", "", ""])
-            for r in records:
-                chosen = (
-                    f"not needed: {r.why} (flips when: {r.flips_when})"
-                    if r.not_needed
-                    else r.chosen
-                )
-                link = f"[{r.id}](#adr-{r.id.lower()})"
-                rows.append(
-                    [group, area.value, chosen, r.vendor or r.provider, r.launch_stage, link]
-                )
+            for r in by_layer.get(area, []):
+                chosen = f"not needed (flips when: {r.flips_when})" if r.not_needed else r.chosen
+                rows.append([area.value, chosen, link(r.id, anchor("adr", r.id))])
     return rows
+
+
+def _missing_areas(doc: _Doc) -> str:
+    """Coverage areas with no decision record, one line per group."""
+    by_layer = doc.design.records_by_layer()
+    lines = [
+        f"{group}: {', '.join(a.value for a in areas if not by_layer.get(a))}"
+        for group, areas in COVERAGE_GROUPS.items()
+        if any(not by_layer.get(a) for a in areas)
+    ]
+    return _bullets(lines) if lines else "Every coverage area has a decision record."
 
 
 def _component_index(design: CloudDesign) -> str:
@@ -250,152 +276,9 @@ def _building_blocks_section(doc: _Doc) -> str:
     return _section(
         "5. Building block view",
         _sub("Overview", _views_of(doc, "overview")),
-        _sub(
-            "Layered stack",
-            _table(
-                ["Group", "Area", "Decision", "Provider", "Launch stage", "Record"],
-                _stack_rows(doc),
-            ),
-        ),
+        _sub("Layered stack", _table(["Area", "Decision", "Record"], _stack_rows(doc))),
+        _sub("Coverage areas without a decision", _missing_areas(doc)),
         _sub("Component index", _component_index(doc.design)),
-    )
-
-
-def _api_table(design: CloudDesign) -> str:
-    return _table(
-        [
-            "Id",
-            "Method",
-            "Path",
-            "Auth",
-            "Request",
-            "Response",
-            "Errors",
-            "Idempotency",
-            "Rate limit",
-        ],
-        [
-            [
-                e.id,
-                e.method,
-                e.path,
-                e.auth,
-                e.request_schema,
-                e.response_schema,
-                ", ".join(e.error_codes),
-                e.idempotency,
-                e.rate_limit,
-            ]
-            for e in design.api_endpoints
-        ],
-    )
-
-
-def _events_table(design: CloudDesign) -> str:
-    return _table(
-        ["Id", "Channel", "Producer", "Consumer", "Payload", "Ordering", "Retry", "DLQ"],
-        [
-            [
-                e.id,
-                e.channel,
-                e.producer,
-                e.consumer,
-                e.payload_schema,
-                e.ordering_key,
-                e.retry_policy,
-                e.dlq,
-            ]
-            for e in design.event_contracts
-        ],
-    )
-
-
-def _state_machine_table(design: CloudDesign) -> str:
-    return _table(
-        ["Entity", "From", "Trigger", "To", "Guard"],
-        [
-            [s.entity, s.from_state, s.trigger, s.to_state, s.guard]
-            for s in design.state_transitions
-        ],
-    )
-
-
-def _data_stores_table(design: CloudDesign) -> str:
-    return _table(
-        ["Id", "Store", "Entity / Prefix", "Keys & Indexes", "Encryption", "Retention & Deletion"],
-        [
-            [
-                d.id,
-                d.store,
-                d.entity_or_prefix,
-                d.keys_and_indexes,
-                d.encryption,
-                d.retention_and_deletion,
-            ]
-            for d in design.data_stores
-        ],
-    )
-
-
-def _iam_table(design: CloudDesign) -> str:
-    return _table(
-        ["Principal", "Resource", "Roles", "Condition", "Trust boundary", "Records"],
-        [
-            [
-                b.principal,
-                b.resource,
-                ", ".join(b.roles),
-                b.condition,
-                b.trust_boundary,
-                ", ".join(b.record_ids),
-            ]
-            for b in design.iam_bindings
-        ],
-    )
-
-
-def _slo_table(design: CloudDesign) -> str:
-    return _table(
-        ["Id", "Service", "SLI", "SLO", "Alert threshold", "Severity", "Runbook", "Owner"],
-        [
-            [
-                s.id,
-                s.service,
-                s.sli,
-                s.slo,
-                s.alert_threshold,
-                s.severity,
-                s.runbook_ref,
-                s.owner_role,
-            ]
-            for s in design.slo_targets
-        ],
-    )
-
-
-def _verification_table(design: CloudDesign) -> str:
-    return _table(
-        [
-            "Id",
-            "Kind",
-            "Target",
-            "Scenario",
-            "Expected result",
-            "Acceptance criteria",
-            "Requirements",
-        ],
-        [
-            [
-                v.id,
-                v.kind,
-                v.target,
-                v.scenario,
-                v.expected_result,
-                v.acceptance_criteria,
-                ", ".join(v.requirement_ids),
-            ]
-            for v in design.verification_cases
-        ],
     )
 
 
@@ -403,9 +286,9 @@ def _runtime_section(doc: _Doc) -> str:
     return _section(
         "6. Runtime view",
         _sub("Runtime and sequence diagrams", _views_of(doc, "flow", "sequence", "program")),
-        _sub("API endpoint specifications", _api_table(doc.design)),
-        _sub("Async event and queue contracts", _events_table(doc.design)),
-        _sub("Entity state transitions", _state_machine_table(doc.design)),
+        _sub("API endpoint specifications", api_spec(doc.design)),
+        _sub("Async event and queue contracts", events_spec(doc.design)),
+        _sub("Entity state transitions", state_machine_spec(doc.design)),
     )
 
 
@@ -413,96 +296,31 @@ def _deployment_section(doc: _Doc) -> str:
     return _section(
         "7. Deployment view",
         _sub("Deployment topology", _views_of(doc, "deployment")),
-        _sub("Data stores, keys, encryption and retention", _data_stores_table(doc.design)),
+        _sub("Data stores, keys, encryption and retention", data_stores_spec(doc.design)),
     )
 
 
 def _security_section(doc: _Doc) -> str:
     d = doc.design
-    threats = [[t.id, t.target, t.stride, t.description, t.mitigation] for t in d.threats]
     classes = [
         [c.name, c.classification, ", ".join(c.stores), ", ".join(c.flows)] for c in d.data_classes
     ]
     return _section(
         "8. Security, resilience and quality concepts",
         _sub("Security views", _views_of(doc, "security")),
-        _sub(
-            "Threat model (STRIDE)",
-            _table(["Id", "Target", "STRIDE", "Threat", "Mitigation"], threats),
-        ),
+        _sub("Threat model (STRIDE)", threats_spec(d)),
         _sub("Data classification", _table(["Data", "Class", "Stored in", "Flows"], classes)),
-        _sub("IAM permission matrix", _iam_table(d)),
-        _sub("Failure mode analysis (FMEA)", _fmea_table(d)),
+        _sub("IAM permission matrix", iam_spec(d)),
+        _sub("Failure mode analysis (FMEA)", fmea_spec(d)),
         _sub(
             "Failure categories not applicable",
             _table(
                 ["Category", "Reason"], [[n.category.value, n.reason] for n in d.not_applicable]
             ),
         ),
-        _sub(
-            "Edge-case catalog",
-            _table(
-                ["Id", "Scenario", "Input class", "Expected behaviour", "Test"],
-                [
-                    [e.id, e.scenario, e.input_class, e.expected_behaviour, e.test]
-                    for e in d.edge_cases
-                ],
-            ),
-        ),
-        _sub("Resilience test plan", _resilience_tests(d)),
-        _sub("Verification and testing strategy", _verification_table(d)),
-    )
-
-
-def _fmea_table(design: CloudDesign) -> str:
-    return _table(
-        [
-            "Id",
-            "Target",
-            "Category",
-            "Trigger",
-            "Likelihood",
-            "Blast radius",
-            "Detection",
-            "Mitigation",
-            "Recovery",
-            "Test",
-        ],
-        [
-            [
-                f.id,
-                f.target,
-                f.category.value,
-                f.trigger,
-                f.likelihood,
-                f.blast_radius,
-                f.detection,
-                f.mitigation,
-                f.recovery,
-                f.test,
-            ]
-            for f in design.failure_modes
-        ],
-    )
-
-
-def _resilience_tests(design: CloudDesign) -> str:
-    by_kind: dict[str, list[list[object]]] = defaultdict(list)
-    for t in design.resilience_tests:
-        by_kind[t.kind].append(
-            [
-                t.id,
-                t.target,
-                t.hypothesis,
-                t.method,
-                t.success_criteria,
-                ", ".join(t.failure_mode_ids),
-            ]
-        )
-    headers = ["Id", "Target", "Hypothesis", "Method", "Success criteria", "Proves"]
-    return (
-        "\n\n".join(f"**{kind}**\n\n{_table(headers, rows)}" for kind, rows in by_kind.items())
-        or NONE
+        _sub("Edge-case catalog", edge_cases_spec(d)),
+        _sub("Resilience test plan", resilience_spec(d)),
+        _sub("Verification and testing strategy", verification_spec(d)),
     )
 
 
@@ -511,23 +329,25 @@ def _adr(r: DecisionRecord) -> str:
         f"{d.control_id}: {d.reason} (compensating: {d.compensating_measure})"
         for d in r.controls_deviated
     ]
-    lines = [
-        f"**Question:** {r.question}",
-        f"**Decision:** {r.chosen} ({r.vendor or r.provider}, launch stage {r.launch_stage})"
-        + (" - not needed" if r.not_needed else ""),
-        f"**Why:** {r.why}",
-        f"**Alternatives:** {_alternatives(r) or NONE}",
-        f"**Flips when:** {r.flips_when}",
-        f"**How:** {r.how}",
-        f"**Who operates:** {r.who}",
-        f"**Cost impact:** {r.cost_impact or 'not stated'}",
-        f"**Requirements:** {', '.join(r.requirement_ids)}",
-        f"**Controls satisfied:** {', '.join(r.controls_satisfied) or 'none'}",
-        f"**Controls deviated:** {'; '.join(deviations) or 'none'}",
-        f"**Review status:** {r.review_status}",
-        f"**Dissent:** {'; '.join(r.dissent) or 'none'}",
-    ]
-    return _section(f"ADR {r.id}", "\n\n".join(lines), level=3)
+    decision = f"{r.chosen} ({r.vendor or r.provider}, launch stage {r.launch_stage})"
+    body = fields(
+        [
+            ("Question", r.question),
+            ("Decision", decision + (" - not needed" if r.not_needed else "")),
+            ("Why", r.why),
+            ("Alternatives", _alternatives(r) or "none"),
+            ("Flips when", r.flips_when),
+            ("How", r.how),
+            ("Who operates", r.who),
+            ("Cost impact", r.cost_impact or "not stated"),
+            ("Requirements", ", ".join(r.requirement_ids)),
+            ("Controls satisfied", ", ".join(r.controls_satisfied) or "none"),
+            ("Controls deviated", "; ".join(deviations) or "none"),
+            ("Review status", r.review_status),
+            ("Dissent", "; ".join(r.dissent) or "none"),
+        ]
+    )
+    return _section(f"ADR {lit(r.id)}", body, level=3, ident=anchor("adr", r.id))
 
 
 def _decisions_section(doc: _Doc) -> str:
@@ -684,7 +504,7 @@ def _quality_section(doc: _Doc) -> str:
             + "\n\n"
             + _table(["Gate", "Status", "Evidence summary"], _quality_gate_rows(doc)),
         ),
-        _sub("SLI, SLO and alert matrix", _slo_table(doc.design)),
+        _sub("SLI, SLO and alert matrix", slo_spec(doc.design)),
         _sub("Pillar review", _table(["Pillar", "Severity", "Finding", "Records"], pillars)),
         _sub("Standards conformance (details in conformance.md)", _conformance_summary(doc.state)),
     )
@@ -748,6 +568,7 @@ def _sources_section(doc: _Doc) -> str:
     headers = ["Kind", "Claim", "Source", "Tier", "Verification", "Retrieved"]
     cost = doc.state.get("cost")
     owned = [(r.id, r.evidence) for r in doc.records]
+    owned += [(f.id, f.evidence) for f in doc.design.failure_modes if f.evidence]
     owned.append(("Cost estimate", cost.evidence if cost else []))
     return _section(
         "12. Sources consulted",
@@ -789,6 +610,7 @@ def _notes_section(doc: _Doc, extra: Sequence[str]) -> str:
     return _section(
         "14. Notes",
         _bullets(items),
+        _sub("Diagram gaps", _bullets(doc.design.diagram_gaps)),
         _sub("Open questions", _bullets(_open_questions(doc))),
     )
 
@@ -821,7 +643,24 @@ def _design_md(doc: _Doc, notes: Sequence[str]) -> str:
         _section("13. Glossary", _table(["Term", "Meaning"], GLOSSARY.items())),
         _notes_section(doc, notes),
     ]
-    return "\n\n".join([*header, *sections]) + "\n"
+    anchored = [_with_anchor(text, i) for i, text in enumerate(sections, 1)]
+    return "\n\n".join([*header, _contents(anchored), *anchored]) + "\n"
+
+
+def _with_anchor(section_text: str, index: int) -> str:
+    """The section with an explicit identifier on its heading line."""
+    heading, _, rest = section_text.partition("\n")
+    return f"{heading} {{#sec-{index}}}\n{rest}"
+
+
+def _contents(sections: Sequence[str]) -> str:
+    """A linked list of the sections, so navigation works in every format without a field."""
+    lines = []
+    for text in sections:
+        heading = text.partition("\n")[0]
+        title, _, ident = heading.removeprefix("## ").rpartition(" {#")
+        lines.append(f"- [{title}](#{ident.rstrip('}')})")
+    return "## Contents {.unnumbered .unlisted}\n\n" + "\n".join(lines)
 
 
 def _traceability_md(state: DesignState, design: CloudDesign) -> str:
@@ -937,32 +776,19 @@ def _drop_dangling_edges(
 
 
 def _write_diagrams(
-    views: Sequence[DiagramView],
-    out: Path,
-    cloud: Cloud,
-    *,
-    drawio_xml: str | None = None,
+    views: Sequence[DiagramView], out: Path, cloud: Cloud, drawio_xml: str | None = None
 ) -> tuple[frozenset[str], list[str]]:
-    """Mermaid and draw.io sources plus the renders for views already cleaned of dangling
-    edges; returns the stems that have a PNG and the notes the renderer left."""
+    """Mermaid and draw.io sources plus the renders of the views (already cleaned of dangling
+    edges). A given draw.io file is used only if it shows exactly these views; returns the
+    stems that have a PNG and the renderer's notes."""
     folder = out / DIAGRAMS_DIR
     folder.mkdir(parents=True, exist_ok=True)
     for view in views:
         (folder / f"{view_stem(view.id)}.mmd").write_text(to_mermaid(view), encoding="utf-8")
     if views:
-        use_custom = False
-        if drawio_xml and "<mxfile" in drawio_xml:
-            from xml.etree import ElementTree as ET
-
-            try:
-                root = ET.fromstring(drawio_xml)
-                use_custom = root.tag == "mxfile" and len(root.findall("diagram")) == len(views)
-            except ET.ParseError:
-                use_custom = False
-        (folder / DRAWIO_FILE).write_text(
-            drawio_xml if use_custom and drawio_xml is not None else to_drawio(views),
-            encoding="utf-8",
-        )
+        same = drawio_xml is not None and not drawio_mismatches(drawio_xml, views)
+        chosen = drawio_xml if same and drawio_xml is not None else to_drawio(views)
+        (folder / DRAWIO_FILE).write_text(chosen, encoding="utf-8")
     produced = render_views(views, folder, cloud) if views else []
     stems = frozenset(p.stem for p in produced if p.suffix == ".png")
     notes = [
@@ -975,74 +801,26 @@ def _write_diagrams(
     return stems, notes
 
 
-def _preliminary_views(records: Sequence[DecisionRecord]) -> list[DiagramView]:
-    """Synthesize a grouped, layered preliminary architecture view when a run stops early."""
-    picked = [r for r in records if not r.not_needed][:8]
-    if not picked:
-        return []
-    nodes: list[DiagramNode] = [
-        DiagramNode(
-            id="client",
-            label="Users & Client Apps",
-            record_ids=[],
-            external=True,
-            group="External Actors",
-        )
-    ]
-    tiers: dict[str, list[str]] = {}
-    for idx, r in enumerate(picked):
-        nid = f"rec_{idx}"
-        chosen = " ".join(r.chosen.split())
-        short = chosen if len(chosen) <= 36 else f"{chosen[:33]}..."
-        group = r.layer.value.replace("_", " ").title() if r.layer else r.stage.title()
-        nodes.append(
-            DiagramNode(
-                id=nid,
-                label=f"{short}\n[{r.id}]",
-                record_ids=[r.id],
-                group=group,
+def _preliminary_views(design: CloudDesign) -> tuple[list[DiagramView], list[str]]:
+    """An overview of every live record when a run stopped before diagrams were drawn, with
+    connections only where the design states them."""
+    live = [r.id for r in design.records if not r.not_needed]
+    if not live:
+        return [], []
+    plan = DiagramPlan(
+        rationale="Preliminary overview of a run that stopped early.",
+        diagrams=[
+            PlannedDiagram(
+                id="overview",
+                title="Preliminary Solution Architecture (Partial Run)",
+                kind="overview",
+                c4_level="L2",
+                purpose="Every decision recorded so far.",
+                record_ids=live,
             )
-        )
-        tiers.setdefault(r.stage, []).append(nid)
-    edges: list[DiagramEdge] = []
-    stage_order: list[str] = [
-        st for st in ("ideation", "feasibility", "cloud_design") if st in tiers
-    ]
-    for other in tiers:
-        if other not in stage_order:
-            stage_order.append(other)
-    if stage_order:
-        for dst in tiers[stage_order[0]][:2]:
-            edges.append(
-                DiagramEdge(src="client", dst=dst, label="HTTPS request", protocol="https")
-            )
-        for i in range(len(stage_order) - 1):
-            srcs = tiers[stage_order[i]]
-            dsts = tiers[stage_order[i + 1]]
-            for j, s_id in enumerate(srcs):
-                edges.append(
-                    DiagramEdge(
-                        src=s_id,
-                        dst=dsts[j % len(dsts)],
-                        label="integrates",
-                        protocol="internal",
-                    )
-                )
-        # Ensure all nodes remain connected within their stage tier
-        for st_ids in tiers.values():
-            for a, b in zip(st_ids, st_ids[1:], strict=False):
-                if all(e.src != a or e.dst != b for e in edges) and all(e.dst != b for e in edges):
-                    edges.append(DiagramEdge(src=a, dst=b, label="supports", protocol="internal"))
-    return [
-        DiagramView(
-            id="overview",
-            title="Preliminary Solution Architecture (Partial Run)",
-            kind="overview",
-            c4_level="L2",
-            nodes=nodes,
-            edges=edges,
-        )
-    ]
+        ],
+    )
+    return fallback_views_from_plan(plan, design)
 
 
 def write_package(state: DesignState, out_dir: str | Path) -> Path:
@@ -1054,13 +832,14 @@ def write_package(state: DesignState, out_dir: str | Path) -> Path:
     records = all_records(state)
     design = state.get("design") or CloudDesign(cloud=design_cloud(state), records=records)
     if not design.views and records:
-        design = design.model_copy(update={"views": _preliminary_views(records)})
+        preliminary, gaps = _preliminary_views(design)
+        design = design.model_copy(update={"views": preliminary, "diagram_gaps": gaps})
     manifest: RunManifest = state["manifest"]
     views, dropped = _drop_dangling_edges(design.views)
     design = design.model_copy(update={"views": views})
-    rendered, render_notes = _write_diagrams(views, out, design.cloud, drawio_xml=design.drawio_xml)
+    rendered, render_notes = _write_diagrams(views, out, design.cloud, design.drawio_xml)
     notes = [*dropped, *render_notes]
-    doc = _Doc(state, design, manifest, rendered)
+    doc = _Doc(state, design, manifest, rendered, figure_numbers(views))
     files = {
         "design.md": _design_md(doc, notes),
         "traceability.md": _traceability_md(state, design),

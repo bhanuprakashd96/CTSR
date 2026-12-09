@@ -130,3 +130,22 @@ def test_state_is_not_mutated() -> None:
     before = {k: list(v) if isinstance(v, list) else v for k, v in s.items()}
     write_minutes(s)
     assert {k: list(v) if isinstance(v, list) else v for k, v in s.items()} == before
+
+
+def test_open_human_objections_and_their_pending_rebuttals_are_minuted() -> None:
+    open_one = obj("human:2", "external_human", "Egress costs are <unbounded>", is_human=True)
+    text = write_minutes(state(objections=[], rulings=[], human_objections=[open_one]))
+
+    discussion = section(text, "Discussion")
+    assert "human:2" in discussion and "\\<unbounded\\>" in discussion
+    assert "No objections were raised." not in discussion
+    assert "Respond to human:2" in section(text, "Actions")
+
+
+def test_sign_offs_keep_stage_status_and_time() -> None:
+    signoffs = section(write_minutes(state()), "Sign-offs")
+
+    assert (
+        "withheld at stage threat_model on 2026-01-01 00:00 UTC (open objections: o1)" in signoffs
+    )
+    assert "signed at stage fmea on 2026-01-01 00:00 UTC" in signoffs

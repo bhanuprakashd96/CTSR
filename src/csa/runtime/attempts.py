@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import math
 import random
+import re
 import time
 import uuid
 import weakref
@@ -218,19 +219,31 @@ def is_transient(error: BaseException) -> bool:
     return any(_is_transient_one(e) for e in error_chain(error))
 
 
+QUOTA_SPENT = re.compile(r"usage limit|insufficient_quota|quota exceeded|billing", re.I)
+
+
+def is_quota_spent(error: BaseException) -> bool:
+    """A 429 that reports a used-up plan or quota: retrying before its reset cannot help."""
+    return any(
+        _status(e) == RATE_LIMITED and QUOTA_SPENT.search(str(e)) for e in error_chain(error)
+    )
+
+
 def is_throttled(error: BaseException) -> bool:
     """The provider is rate limiting or overloaded (HTTP 429 or 503): worth waiting out."""
     return any(_status(e) in {RATE_LIMITED, OVERLOADED} for e in error_chain(error))
 
 
 def _token_counts(response: ModelResponse[Any] | None) -> dict[str, Any]:
-    """Input, output and hidden-reasoning tokens a reply reports ({} for no reply)."""
+    """Input (and the part of it read from the prompt cache), output and hidden-reasoning tokens
+    a reply reports ({} for no reply)."""
     if response is None:
         return {}
-    counts = {"input_tokens": 0, "output_tokens": 0, "reasoning_tokens": 0}
+    counts = {"input_tokens": 0, "cache_read_tokens": 0, "output_tokens": 0, "reasoning_tokens": 0}
     for message in getattr(response, "result", ()):
         usage = getattr(message, "usage_metadata", None) or {}
         counts["input_tokens"] += usage.get("input_tokens", 0)
+        counts["cache_read_tokens"] += (usage.get("input_token_details") or {}).get("cache_read", 0)
         counts["output_tokens"] += usage.get("output_tokens", 0)
         counts["reasoning_tokens"] += (usage.get("output_token_details") or {}).get("reasoning", 0)
     return counts
@@ -360,6 +373,8 @@ class AttemptBudgetMiddleware(AgentMiddleware):
                     raise
                 last_error = err
                 errors.append(f"{type(err).__name__}: {err}")
+                if resilience.fail_fast_on_quota and is_quota_spent(err):
+                    break
                 timeouts += is_timeout(err)
                 untried = len(targets) - idx - 1  # each other target keeps one attempt
                 spare = resilience.max_attempts_per_request - calls - untried

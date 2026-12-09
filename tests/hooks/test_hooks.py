@@ -548,9 +548,12 @@ def test_a_role_gets_its_own_research_turn_cap(default_yaml: Any, full_env: dict
 
 
 def test_shipped_research_turn_caps(default_yaml: Any, full_env: dict[str, str]) -> None:
+    from csa.cloud.specialists import specialist_groups
     from csa.config import load_settings
-    from csa.schemas.decision import COVERAGE_GROUPS
 
-    turns = load_settings(default_yaml, full_env).resilience.role_tool_turns
+    settings = load_settings(default_yaml, full_env)
+    turns = settings.resilience.role_tool_turns
     assert (turns["framing"], turns["ideation"], turns["feasibility"]) == (3, 5, 6)
-    assert all(turns[g] == 8 for g in COVERAGE_GROUPS)
+    groups = specialist_groups(settings.design.specialist_merges)
+    assert {turns[g] for g in groups} == {3, 4}
+    assert (turns["delivery"], turns["compute_infra"]) == (4, 4)

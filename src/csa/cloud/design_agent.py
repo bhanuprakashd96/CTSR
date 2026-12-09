@@ -3,6 +3,7 @@ deterministic precheck, one re-ask, and the merge into the run's design."""
 
 from __future__ import annotations
 
+import asyncio
 import inspect
 from collections.abc import Collection, Iterable, Sequence
 from typing import Any
@@ -38,6 +39,7 @@ from csa.cloud.specialists import (
     STAGE,
     SpecialistFailureMiddleware,
     agent_middleware,
+    design_groups,
     design_sections,
     groups_for,
     role_model,
@@ -47,7 +49,7 @@ from csa.cloud.specialists import (
     specialist_specs,
 )
 from csa.context import RunContext
-from csa.deliverables.diagram_agent import bridge_connection_fmeas, generate_design_diagrams
+from csa.deliverables.diagram_agent import generate_design_diagrams
 from csa.graph.routing import next_stage
 from csa.graph.state import DesignState, design_cloud, effective_profile
 from csa.grounding.checks import DECISION_CRITICAL, evidence_defects, model_surface_defects
@@ -84,7 +86,7 @@ def lead_prompt(
     library: Sequence[StandardsPack],
     shared: Sequence[Any],
 ) -> str:
-    groups = groups_for(areas)
+    groups = groups_for(areas, design_groups(ctx))
     scope = list(CoverageArea) if areas is None else list(areas)
     sections = [
         ctx.prompts.get(profile_for(cloud).lead_role).text,
@@ -102,8 +104,10 @@ def default_design_agent_factory(
     profile: OrgProfile,
     library: Sequence[StandardsPack],
     shared: Sequence[Any] = (),
+    revising: bool = False,
 ) -> Any:
-    """The lead Deep Agent over the specialists touching `areas`. It has no checkpointer: each
+    """The lead Deep Agent over the specialists touching `areas`; `revising` narrows their tools
+    (see `specialist_specs`). It has no checkpointer: each
     invocation is self-contained and the calling graph node is the unit of durability."""
     scope = _areas(areas)
     lead = profile_for(cloud).lead_role
@@ -114,7 +118,7 @@ def default_design_agent_factory(
             ctx, cloud, scope, profile=profile, library=library, shared=shared
         ),
         subagents=specialist_specs(
-            ctx, cloud, scope, profile=profile, library=library, shared=shared
+            ctx, cloud, scope, profile=profile, library=library, shared=shared, revising=revising
         ),
         skills=[skill_source(lead)],
         middleware=[*agent_middleware(ctx, lead, "reasoning"), SpecialistFailureMiddleware()],
@@ -128,7 +132,8 @@ def agent_skill_files(
     """Skill files for the cloud's lead and each specialist that runs over `areas`."""
     lead = profile_for(cloud).lead_role
     skills = {lead: role_skills(ctx, lead, LEAD_SKILLS)}
-    skills |= {g: role_skills(ctx, g, SPECIALIST_SKILLS) for g in groups_for(areas)}
+    groups = groups_for(areas, design_groups(ctx))
+    skills |= {g: role_skills(ctx, g, SPECIALIST_SKILLS) for g in groups}
     return skill_files(skills)
 
 
@@ -299,10 +304,17 @@ def _objections_to_address(state: DesignState) -> str:
     return "\n".join(lines)
 
 
-def _task_message(state: DesignState, areas: Sequence[CoverageArea] | None, seeded: bool) -> str:
+def _task_message(
+    state: DesignState, areas: Sequence[CoverageArea] | None, seeded: bool, reuse: bool = False
+) -> str:
     reqs = "\n".join(f"- {r.id}: {r.text}" for r in state.get("requirements") or [])
     brief = state.get("brief")
-    scope = "all coverage areas" if areas is None else ", ".join(a.value for a in areas)
+    if areas is None:
+        scope = "all coverage areas"
+    elif areas:
+        scope = ", ".join(a.value for a in areas)
+    else:
+        scope = "none: delegate to no specialist; fix the design-wide artefacts yourself"
     parts = [
         f"## Requirement\n{state.get('requirement', '')}",
         f"## Requirement ids\n{reqs or '(none registered)'}",
@@ -316,6 +328,12 @@ def _task_message(state: DesignState, areas: Sequence[CoverageArea] | None, seed
         parts.append(
             "## Earlier design\nThe earlier records and artefacts are under `/existing/`. "
             "Re-design only the areas above; regenerate every artefact over the full merged set."
+            + (
+                " Specialists cannot search again: tell them to reuse the evidence on the "
+                "earlier records and only re-check or fetch the pages a fix needs."
+                if reuse
+                else ""
+            )
         )
     return "\n\n".join(parts)
 
@@ -337,6 +355,30 @@ def _start_docs_prewarm(
         docs_map.start_prewarm(cfg.site, areas or list(CoverageArea))
 
 
+class _Deadline:
+    """An optional wall-clock limit shared by several awaits."""
+
+    def __init__(self, seconds: float | None) -> None:
+        self._clock = asyncio.get_running_loop().time
+        self._stop = None if seconds is None else self._clock() + seconds
+
+    async def run(self, work: Any) -> Any:
+        """Await `work`; raises TimeoutError once the limit has passed."""
+        if self._stop is None:
+            return await work
+        return await asyncio.wait_for(work, max(self._stop - self._clock(), 0.0))
+
+    def passed(self) -> bool:
+        return self._stop is not None and self._clock() >= self._stop
+
+
+def _revision_kept(state: DesignState, seconds: float) -> Command[str]:
+    """A revision that ran out of time: the earlier design stands, noted for the reviewers."""
+    note = f"{STAGE}: revision passed its {seconds:g} s limit; the earlier design is kept"
+    update = {"rerun_areas": None, "start_stage": None, "stage_notes": [note]}
+    return Command(goto=next_stage(STAGE, state), update=update)
+
+
 async def cloud_design_node(state: DesignState, *, ctx: RunContext) -> Command[str]:
     """Run the design agent over `rerun_areas` (all areas when unset), precheck, re-ask once with
     the defects, merge by record id and route: residual hard-guardrail violations go to the
@@ -351,8 +393,9 @@ async def cloud_design_node(state: DesignState, *, ctx: RunContext) -> Command[s
     exceptions = state.get("exceptions") or []
     found = ctx.shared_decisions_for(state, ctx)
     shared = await found if inspect.isawaitable(found) else found
+    revising = previous is not None
     agent = ctx.design_agent_factory(
-        ctx, cloud, areas, profile=profile, library=library, shared=shared
+        ctx, cloud, areas, profile=profile, library=library, shared=shared, revising=revising
     )
     seed = {**agent_skill_files(ctx, cloud, areas), **(seed_files(previous) if previous else {})}
     ident = run_identity()
@@ -368,7 +411,8 @@ async def cloud_design_node(state: DesignState, *, ctx: RunContext) -> Command[s
     )
     if resumed_files:
         seed.update(resumed_files)
-    task_text = _task_message(state, areas, previous is not None)
+    reuse = revising and ctx.settings.resilience.revision_tools is not None
+    task_text = _task_message(state, areas, revising, reuse)
     if resumed_files:
         recovered_decisions = sorted(
             p.removeprefix("/decisions/").removesuffix(".json")
@@ -402,19 +446,29 @@ async def cloud_design_node(state: DesignState, *, ctx: RunContext) -> Command[s
 
     callbacks = tracing_callbacks(ctx.settings)
     invoke_kwargs: dict[str, Any] = {"config": {"callbacks": callbacks}} if callbacks else {}
-    out = await agent.ainvoke(
-        {"messages": [task], "files": {p: create_file_data(t) for p, t in seed.items()}},
-        **invoke_kwargs,
-    )
+    limit = ctx.settings.resilience.design_revision_timeout_s if revising else None
+    deadline = _Deadline(limit)
+    first = {"messages": [task], "files": {p: create_file_data(t) for p, t in seed.items()}}
+    try:
+        out = await deadline.run(agent.ainvoke(first, **invoke_kwargs))
+    except TimeoutError:
+        if limit is None or not deadline.passed():
+            raise
+        return _revision_kept(state, limit)
     found = collect(out["files"], cloud=cloud, require_diagrams=require_diagrams)
     defects = await check(found)
-    if defects:
+    if defects and not deadline.passed():
         reask = HumanMessage(REASK + "\n".join(f"- {d}" for d in defects))
-        out = await agent.ainvoke(
-            {"messages": [task, reask], "files": out["files"]}, **invoke_kwargs
-        )
-        found = collect(out["files"], cloud=cloud, require_diagrams=require_diagrams)
-        defects = await check(found)
+        try:
+            out = await deadline.run(
+                agent.ainvoke({"messages": [task, reask], "files": out["files"]}, **invoke_kwargs)
+            )
+        except TimeoutError:
+            if not deadline.passed():
+                raise
+        else:
+            found = collect(out["files"], cloud=cloud, require_diagrams=require_diagrams)
+            defects = await check(found)
 
     merged_records = merge_records(previous, areas, found.records)
     design = _design(
@@ -428,12 +482,11 @@ async def cloud_design_node(state: DesignState, *, ctx: RunContext) -> Command[s
         not design.views or (previous is not None and previous.drawio_xml is not None)
     ):
         diagram_result = await generate_design_diagrams(ctx, design, state=state)
-        bridged_fmea = bridge_connection_fmeas(design, diagram_result.views)
         design = design.model_copy(
             update={
                 "views": diagram_result.views,
                 "drawio_xml": diagram_result.drawio_xml,
-                "failure_modes": bridged_fmea,
+                "diagram_gaps": list(diagram_result.gaps),
             }
         )
     await save_checkpoint(
