@@ -52,13 +52,34 @@ async def test_validation_error_is_revised_once_then_succeeds(
     assert out.answer == "done" and model.requests == 2
 
 
-async def test_second_validation_failure_raises_malformed_output(
+async def test_failure_after_every_revision_raises_malformed_output(
     s: Settings, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    model = ScriptedChatModel(script=[BAD, BAD, GOOD])
+    model = ScriptedChatModel(script=[BAD, BAD, BAD, GOOD])
     with pytest.raises(MalformedModelOutput) as e:
         await runner_with(s, monkeypatch, model).run("lead", system="s", user="q", schema=Out)
-    assert e.value.role == "lead" and model.requests == 2
+    assert e.value.role == "lead" and model.requests == 3 == 1 + s.resilience.max_schema_revisions
+
+
+async def test_the_revision_shows_the_model_its_rejected_answer(
+    s: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    model = ScriptedChatModel(script=[BAD, GOOD])
+    await runner_with(s, monkeypatch, model).run("lead", system="s", user="q", schema=Out)
+    assert '"wrong": 1' in model.last_prompt and "answer" in model.last_prompt
+    assert "keep everything else" in model.last_prompt
+
+
+async def test_duplicate_answers_that_cannot_be_merged_ask_for_exactly_one(
+    s: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    twice = AIMessage(content="", tool_calls=[
+        {"name": "Out", "args": {"wrong": 1}, "id": "a"},
+        {"name": "Out", "args": {"wrong": 2}, "id": "b"},
+    ])  # fmt: skip
+    model = ScriptedChatModel(script=[twice, GOOD])
+    out = await runner_with(s, monkeypatch, model).run("lead", system="s", user="q", schema=Out)
+    assert out == Out(answer="done") and "exactly once" in model.last_prompt
 
 
 def invalid_call(name: str, args: str) -> AIMessage:

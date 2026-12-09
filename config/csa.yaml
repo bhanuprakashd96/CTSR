@@ -44,11 +44,13 @@ grounding:
 resilience:
   model_timeout_s: 120
   role_timeouts:
-    feasibility: 180
+    ideation: 240
+    feasibility: 300
     gcp_lead: 240
     aws_lead: 240
     azure_lead: 240
   retry_backoff_s: 0.25
+  max_schema_revisions: 2   # repair turns for output that fails its schema; each shows the rejected answer
   tool_timeout_s: 30
   lead_extra_tool_turns: 40   # design lead's tool-turn cap is 2 per coverage group plus this
   max_tool_turns: 12   # per agent: research tools hidden after this many research turns; all tools after 2x tool turns

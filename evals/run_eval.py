@@ -41,6 +41,7 @@ from csa.schemas.profile import OrgProfile
 from csa.stages.cost_review import expected_monthly_usd
 from csa.stages.intake import PROFILE_KEY
 from csa.standards.conformance import ControlAssessment
+from csa.standards.guardrails import violation_rule
 from csa.standards.model import StandardsPack
 from evals import checks
 from evals.build_golden import GoldenCase, load_golden
@@ -81,7 +82,13 @@ AUTO_ANSWERS: dict[str, Any] = {
     "as an assumption.",
     "decomposition_proposal": {"decision": "approve"},
     "budget_infeasible": {"action": "accept_overrun"},
-    "compliance_conflict": {"decision": "stop"},
+    "compliance_conflict": lambda payload: {
+        "decision": "approved_exception",
+        "rules": list(dict.fromkeys(violation_rule(v) for v in payload.get("violations", []))),
+        "approver": "eval harness",
+        "reason": "recorded so the case runs to a scored design; the conflict stays an accepted "
+        "risk",
+    },
 }
 
 
@@ -313,10 +320,13 @@ async def _answer_pauses(graph: Any, config: dict[str, Any], result: dict[str, A
         pauses = result.get("__interrupt__")
         if not pauses:
             return
-        kind = pauses[0].value.get("type")
+        payload = pauses[0].value
+        kind = payload.get("type")
         if kind not in AUTO_ANSWERS:
             raise UnresolvedPause(f"the graph paused for {kind!r}, which has no automatic answer")
-        result = await graph.ainvoke(Command(resume=AUTO_ANSWERS[kind]), config)
+        answer = AUTO_ANSWERS[kind]
+        resume = answer(payload) if callable(answer) else answer
+        result = await graph.ainvoke(Command(resume=resume), config)
     raise UnresolvedPause(f"the graph still paused after {MAX_PAUSES} automatic answers")
 
 

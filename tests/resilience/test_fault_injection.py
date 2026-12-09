@@ -108,7 +108,7 @@ async def test_all_models_down_ends_the_run_with_an_incomplete_partial_package(
     assert (await graph.aget_state(cfg())).next == ()
 
 
-async def test_malformed_output_is_retried_once_then_flagged(
+async def test_malformed_output_is_revised_then_flagged(
     graph_for: Callable[..., Any], monkeypatch: pytest.MonkeyPatch, settings: Settings
 ) -> None:
     bad = tool_call("Out", {"wrong": 1})
@@ -118,15 +118,15 @@ async def test_malformed_output_is_retried_once_then_flagged(
     assert await runner.run("lead", system="s", user="q", schema=Out) == Out(answer="ok")
     assert healed.requests == 2
 
-    broken = ScriptedChatModel(script=[tool_call("FramingOutput", {"wrong": 1})] * 3)
+    broken = ScriptedChatModel(script=[tool_call("FramingOutput", {"wrong": 1})] * 4)
     graph = graph_for(real_runner(settings, monkeypatch, broken))
     await graph.ainvoke(first_turn(), cfg())
     state = (await graph.aget_state(cfg())).values
-    assert broken.requests == 2  # the answer and its single revision
+    assert broken.requests == 1 + settings.resilience.max_schema_revisions
     assert state["status"] == "incomplete"
     assert state["error"].startswith("framing: malformed output")
     with pytest.raises(MalformedModelOutput):
-        await real_runner(settings, monkeypatch, ScriptedChatModel(script=[bad, bad])).run(
+        await real_runner(settings, monkeypatch, ScriptedChatModel(script=[bad] * 3)).run(
             "lead", system="s", user="q", schema=Out
         )
 

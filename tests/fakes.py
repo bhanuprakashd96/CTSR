@@ -61,6 +61,7 @@ class ScriptedChatModel(BaseChatModel):
 
     script: list[Any]
     requests: int = 0
+    last_prompt: str = ""
 
     @property
     def _llm_type(self) -> str:
@@ -71,6 +72,7 @@ class ScriptedChatModel(BaseChatModel):
 
     def _generate(self, messages: list[BaseMessage], *_: Any, **__: Any) -> ChatResult:
         self.requests += 1
+        self.last_prompt = str(messages[-1].content) if messages else ""
         item = self.script.pop(0)
         if isinstance(item, Exception):
             raise item

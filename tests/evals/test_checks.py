@@ -388,6 +388,16 @@ def test_profile_violation_flagged_by_dissent_or_a_must_risk() -> None:
     assert check_profile_violations_flagged(design_of(record()), BANNING, accepted_risks=[risk])
 
 
+def test_profile_violation_flagged_by_an_approved_compliance_exception() -> None:
+    excepted = AcceptedRisk(id="risk:compliance:banned_service:Cloud Run", text="approved",
+                            owner="eval", source="compliance", record_ids=[],
+                            rule="banned_service:Cloud Run")  # fmt: skip
+    assert check_profile_violations_flagged(design_of(record()), BANNING, accepted_risks=[excepted])
+    other = excepted.model_copy(update={"rule": "banned_service:GKE"})
+    flagged = check_profile_violations_flagged(design_of(record()), BANNING, accepted_risks=[other])
+    assert not flagged
+
+
 def test_profile_violation_passes_when_the_design_avoids_the_banned_service() -> None:
     clean = record(chosen="GKE Autopilot")
     assert check_profile_violations_flagged(design_of(clean), BANNING) is True

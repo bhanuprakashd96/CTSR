@@ -407,16 +407,14 @@ async def test_validator_failure_is_revised_once_then_succeeds(
     assert model.requests == 2
 
 
-async def test_second_validator_failure_raises_malformed_output(
+async def test_validator_failure_after_every_revision_raises_malformed_output(
     s: Settings, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    model = ScriptedChatModel(
-        script=[tool_call("Out", {"answer": "maybe"}), tool_call("Out", {"answer": "maybe"})]
-    )
+    model = ScriptedChatModel(script=[tool_call("Out", {"answer": "maybe"})] * 3)
     runner = runner_with_validator(s, monkeypatch, model)
     with pytest.raises(MalformedModelOutput, match="maybe"):
         await runner.run("lead", system="s", user="q", schema=Out)
-    assert model.requests == 2
+    assert model.requests == 1 + s.resilience.max_schema_revisions
 
 
 def test_output_invalid_carries_every_violation() -> None:

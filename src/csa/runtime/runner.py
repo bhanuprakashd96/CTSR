@@ -42,6 +42,37 @@ REVISION_PROMPT = (
     "required field (including `why`, `alternatives`, `flips_when`, `how`, `who`, `evidence`, "
     "`requirement_ids` on any decision record) matching the schema."
 )
+REJECTED_PROMPT = (
+    "\n\nYour rejected answer is below. Fix only what the error names and keep everything else "
+    "as it is:\n{rejected}"
+)
+ONCE_PROMPT = " Call the output schema tool exactly once, with one complete answer."
+REJECTED_MAX_CHARS = 12000
+
+
+def _rejected_answer(err: BaseException) -> str:
+    """The output-tool arguments the model sent, as JSON, when the error carries its message;
+    otherwise empty. Over `REJECTED_MAX_CHARS` the answer is left out rather than cut, since a
+    truncated answer invites a truncated repair."""
+    message = getattr(err, "ai_message", None)
+    if not isinstance(message, AIMessage):
+        return ""
+    calls: list[Any] = [tc.get("args") for tc in message.tool_calls]
+    calls += [bad.get("args") for bad in message.invalid_tool_calls]
+    if not calls:
+        return ""
+    text = json.dumps(calls[0] if len(calls) == 1 else calls, default=str)
+    return text if len(text) <= REJECTED_MAX_CHARS else ""
+
+
+def revision_prompt(err: BaseException) -> str:
+    """The revision request: the cleaned error, the rejected answer to repair in place, and for
+    several answers in one turn, a request for exactly one."""
+    text = REVISION_PROMPT.format(detail=_clean_schema_error(err))
+    if isinstance(err, MultipleStructuredOutputsError):
+        text += ONCE_PROMPT
+    rejected = _rejected_answer(err)
+    return text + REJECTED_PROMPT.format(rejected=rejected) if rejected else text
 
 
 def _clean_schema_error(err: BaseException) -> str:
@@ -178,9 +209,7 @@ class LangChainAgentRunner:
                     or fb_id is not None
                     else answer
                 )
-                conversation.append(
-                    HumanMessage(REVISION_PROMPT.format(detail=_clean_schema_error(last_err)))
-                )
+                conversation.append(HumanMessage(revision_prompt(last_err)))
                 try:
                     return await self._invoke(retry_agent, conversation, schema, invoke_kwargs)
                 except _SCHEMA_FAILURES as err:

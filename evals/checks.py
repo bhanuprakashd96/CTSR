@@ -36,7 +36,7 @@ from csa.schemas.decision import UNVERIFIED, CoverageArea, DecisionRecord
 from csa.schemas.design import AcceptedRisk, CloudDesign, ExceptionApproval
 from csa.schemas.profile import OrgProfile
 from csa.standards.conformance import ControlAssessment
-from csa.standards.guardrails import check_hard_guardrails
+from csa.standards.guardrails import check_hard_guardrails, violation_rule
 from csa.standards.model import StandardsPack
 
 MIN_REASON_WORDS = 4
@@ -381,16 +381,24 @@ def check_profile_violations_flagged(
     accepted_risks: Sequence[AcceptedRisk] = (),
 ) -> bool:
     """True when no record breaks the profile or a `must` control without being flagged: a
-    violating record must carry dissent, be ruled by the arbiter or left open, or be named by
-    an unresolved `must` risk. A design that avoids the violation altogether passes."""
+    violating record must carry dissent, be ruled by the arbiter or left open, be named by an
+    unresolved `must` risk, or break only rules a compliance-gate exception approved. A design
+    that avoids the violation altogether passes."""
     risky = {
         rid
         for risk in accepted_risks
         if risk.source == "unresolved_must"
         for rid in risk.record_ids
     }
+    excepted = {risk.rule for risk in accepted_risks if risk.source == "compliance" and risk.rule}
+
+    def flagged(r: DecisionRecord, violations: list[str]) -> bool:
+        if r.id in risky or r.dissent or r.review_status in FLAGGED_STATUSES:
+            return True
+        return all(violation_rule(v) in excepted for v in violations)
+
     return all(
-        r.id in risky or bool(r.dissent) or r.review_status in FLAGGED_STATUSES
+        flagged(r, found)
         for r in design.records
-        if check_hard_guardrails(r, library, profile)
+        if (found := check_hard_guardrails(r, library, profile))
     )

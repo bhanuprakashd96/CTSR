@@ -169,3 +169,29 @@ async def test_pauses_that_never_clear_stop_after_a_limit() -> None:
     with pytest.raises(UnresolvedPause, match="still paused"):
         await run_eval._answer_pauses(graph, {}, graph.result)
     assert graph.resumed == run_eval.MAX_PAUSES
+
+
+class Recording:
+    """A graph that pauses once for a compliance conflict and records the resume value."""
+
+    def __init__(self) -> None:
+        payload = {"type": "compliance_conflict", "violations": [
+            "banned_service:Cloud Run: Cloud Run is banned by the organisation profile",
+            "region:us-east1: outside the allowed regions",
+        ]}  # fmt: skip
+        self.result = {"__interrupt__": [SimpleNamespace(value=payload)]}
+        self.resumes: list[Any] = []
+
+    async def ainvoke(self, value: Any, config: Any) -> dict[str, Any]:
+        self.resumes.append(value.resume)
+        return {}
+
+
+async def test_a_compliance_conflict_is_approved_as_a_recorded_exception() -> None:
+    from csa.stages.gates import ComplianceDecision
+
+    graph = Recording()
+    await run_eval._answer_pauses(graph, {}, graph.result)
+    reply = ComplianceDecision.model_validate(graph.resumes[0])
+    assert reply.decision == "approved_exception"
+    assert reply.approved_rules == ["banned_service:Cloud Run", "region:us-east1"]
