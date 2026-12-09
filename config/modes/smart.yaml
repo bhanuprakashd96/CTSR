@@ -1,6 +1,6 @@
 # Smart run: short and fast. Laid over csa.yaml when CSA_RUN_MODE=smart (the default).
-models:   # fastest tested model with reliable tool calls; hidden reasoning kept low
-  reasoning: opencode:claude-haiku-5-5
+models:   # fast models with reliable tool calls and schema-valid output; hidden reasoning kept low
+  reasoning: opencode:gpt-6-luna
   fast: opencode:claude-haiku-5-5
   reasoning_effort: {reasoning: low, fast: none}
 

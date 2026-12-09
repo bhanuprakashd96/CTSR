@@ -703,7 +703,8 @@ def test_shipped_modes_pick_fast_models_for_smart_and_strong_ones_for_deep(
 ) -> None:
     smart = load_settings(default_yaml, {}).models
     deep = load_settings(default_yaml, {"CSA_RUN_MODE": "deep"}).models
-    assert smart.reasoning == smart.fast == "opencode:claude-haiku-5-5"
+    assert smart.reasoning == "opencode:gpt-6-luna"
+    assert smart.fast == "opencode:claude-haiku-5-5"
     assert smart.reasoning_effort == {"reasoning": "low", "fast": "none"}
     assert deep.reasoning == "opencode:gpt-6-luna" and deep.reasoning_effort == {}
 
@@ -725,3 +726,23 @@ async def test_each_model_call_logs_its_tokens_and_queue_wait(
     [line] = [json.loads(x) for x in capsys.readouterr().out.splitlines() if "model_call" in x]
     assert (line["input_tokens"], line["output_tokens"], line["reasoning_tokens"]) == (900, 120, 80)
     assert line["wait_ms"] >= 0
+
+
+async def test_model_calls_carry_no_participant_names(s: Settings) -> None:
+    """Anthropic models behind the relay reject a message that has a `name`."""
+    sent: list[Any] = []
+
+    class Capture(AgentMiddleware):
+        async def awrap_model_call(
+            self,
+            request: ModelRequest[Any],
+            handler: Callable[[ModelRequest[Any]], Awaitable[ModelResponse[Any]]],
+        ) -> ModelResponse[Any]:
+            sent.extend(request.messages)
+            return await handler(request)
+
+    named = HumanMessage("hi", name="gcp_lead")
+    agent = make_agent(ScriptedChatModel(script=[FINAL]), s, extra=[Capture()])
+    await agent.ainvoke({"messages": [named]}, config=CONFIG)
+    assert sent and all(m.name is None for m in sent)
+    assert named.name == "gcp_lead"

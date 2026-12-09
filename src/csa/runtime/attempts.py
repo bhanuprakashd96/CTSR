@@ -261,6 +261,14 @@ def retry_after_s(error: BaseException) -> float | None:
     return None
 
 
+def _unnamed(messages: list[Any]) -> list[Any]:
+    """Messages without participant names: Anthropic models behind the relay reject a request
+    in which any message carries one, and no other provider needs them."""
+    return [
+        m.model_copy(update={"name": None}) if getattr(m, "name", None) else m for m in messages
+    ]
+
+
 def _is_transient_one(error: BaseException) -> bool:
     if getattr(error, "is_retryable", False) is True:
         return True
@@ -389,13 +397,12 @@ class AttemptBudgetMiddleware(AgentMiddleware):
         """One attempt under the concurrency cap, logged with its latency."""
         from csa.observability import log_event  # avoids an import cycle
 
-        attempt_req = (
-            request.override(
-                model=build_model(self._settings, model_id, role=role, tier=self._tier)
-            )
-            if model_id is not None
-            else request
-        )
+        overrides: dict[str, Any] = {}
+        if model_id is not None:
+            overrides["model"] = build_model(self._settings, model_id, role=role, tier=self._tier)
+        if request is not None and any(getattr(m, "name", None) for m in request.messages):
+            overrides["messages"] = _unnamed(request.messages)
+        attempt_req = request.override(**overrides) if overrides else request
         limit = self._settings.resilience.max_concurrent_model_calls
         sem = _loop_semaphore(limit) if limit > 0 else None
         queued = time.perf_counter()
