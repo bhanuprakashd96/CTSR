@@ -424,3 +424,140 @@ async def test_openai_connection_error_is_transient_and_retried(
     result = await invoke(make_agent(primary, with_fallback))
     assert result["structured_response"] == Out(answer="done")
     assert (primary.requests, fallback.requests) == (1, 1)
+
+
+class Throttled(Exception):
+    def __init__(self, status_code: int = 429, retry_after: str | None = None) -> None:
+        super().__init__(f"http {status_code} overloaded")
+        self.status_code = status_code
+        headers = {"retry-after": retry_after} if retry_after is not None else {}
+        self.response = type("Resp", (), {"status_code": status_code, "headers": headers})()
+
+
+def throttle_settings(
+    default_yaml: Any, full_env: dict[str, str], retries: int, backoff: str = "0"
+) -> Settings:
+    return load_settings(
+        default_yaml,
+        {
+            **full_env,
+            "CSA__RESILIENCE__RATE_LIMIT_RETRIES": str(retries),
+            "CSA__RESILIENCE__RETRY_BACKOFF_S": backoff,
+        },
+    )
+
+
+@pytest.mark.parametrize("code", [429, 503])
+async def test_an_overloaded_provider_is_retried_beyond_the_normal_budget(
+    default_yaml: Any, full_env: dict[str, str], code: int
+) -> None:
+    settings = throttle_settings(default_yaml, full_env, retries=3)
+    primary = ScriptedChatModel(script=[Throttled(code)] * 3 + [FINAL])
+    result = await invoke(make_agent(primary, settings))
+    assert result["structured_response"].answer == "done"
+    assert primary.requests == 4
+
+
+async def test_overload_retries_are_bounded(default_yaml: Any, full_env: dict[str, str]) -> None:
+    settings = throttle_settings(default_yaml, full_env, retries=2)
+    primary = ScriptedChatModel(script=[Throttled()] * 10)
+    with pytest.raises(AllModelsFailed):
+        await invoke(make_agent(primary, settings))
+    assert primary.requests == 4  # 2 normal attempts + 2 overload retries
+
+
+async def test_overload_retry_honours_retry_after_and_backs_off_exponentially(
+    default_yaml: Any, full_env: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    delays: list[float] = []
+
+    async def no_sleep(delay: float) -> None:
+        delays.append(delay)
+
+    monkeypatch.setattr(attempts.asyncio, "sleep", no_sleep)
+    monkeypatch.setattr(attempts.random, "random", lambda: 0.0)
+    settings = throttle_settings(default_yaml, full_env, retries=3, backoff="2")
+    script = [Throttled(retry_after="7"), Throttled(), Throttled(retry_after="999"), FINAL]
+    primary = ScriptedChatModel(script=script)
+    await invoke(make_agent(primary, settings))
+    assert delays == [7.0, 4.0, attempts.MAX_RETRY_BACKOFF_S]
+
+
+async def test_each_model_call_logs_its_latency(
+    s: Settings, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import json
+
+    primary = ScriptedChatModel(script=[TimeoutError("slow"), FINAL])
+    await invoke(make_agent(primary, s))
+    lines = [json.loads(x) for x in capsys.readouterr().out.splitlines() if x.startswith("{")]
+    calls = [x for x in lines if x["event"] == "model_call"]
+    assert [c["role"] for c in calls] == ["lead", "lead"]
+    assert calls[0]["error"].startswith("TimeoutError") and calls[1]["error"] is None
+    assert all(c["thread_id"] == "t1" and c["latency_ms"] >= 0 for c in calls)
+
+
+async def test_retry_after_on_a_wrapped_cause_is_honoured(
+    default_yaml: Any, full_env: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    delays: list[float] = []
+
+    async def no_sleep(delay: float) -> None:
+        delays.append(delay)
+
+    monkeypatch.setattr(attempts.asyncio, "sleep", no_sleep)
+    monkeypatch.setattr(attempts.random, "random", lambda: 0.0)
+    wrapped = RuntimeError("provider wrapper")
+    wrapped.__cause__ = Throttled(retry_after="30")
+    settings = throttle_settings(default_yaml, full_env, retries=1, backoff="2")
+    await invoke(make_agent(ScriptedChatModel(script=[wrapped, FINAL]), settings))
+    assert delays == [30.0]
+
+
+def test_retry_after_ignores_unparsable_values_and_keeps_walking_the_chain() -> None:
+    outer = Throttled(retry_after="Wed, 21 Oct 2026 07:28:00 GMT")
+    outer.__cause__ = Throttled(retry_after="12")
+    assert attempts.retry_after_s(outer) == 12.0
+    assert attempts.retry_after_s(Throttled(retry_after="nan")) is None
+
+
+async def test_disabling_model_retries_also_disables_overload_retries(
+    default_yaml: Any, full_env: dict[str, str]
+) -> None:
+    settings = load_settings(
+        default_yaml,
+        {
+            **full_env,
+            "CSA__RESILIENCE__MAX_MODEL_RETRIES": "0",
+            "CSA__RESILIENCE__RATE_LIMIT_RETRIES": "4",
+        },
+    )
+    primary = ScriptedChatModel(script=[Throttled()] * 5)
+    with pytest.raises(AllModelsFailed):
+        await invoke(make_agent(primary, settings))
+    assert primary.requests == 1
+
+
+async def test_a_fallback_model_starts_its_backoff_afresh(
+    default_yaml: Any, full_env: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    delays: list[float] = []
+
+    async def no_sleep(delay: float) -> None:
+        delays.append(delay)
+
+    monkeypatch.setattr(attempts.asyncio, "sleep", no_sleep)
+    monkeypatch.setattr(attempts.random, "random", lambda: 0.0)
+    settings = load_settings(
+        default_yaml,
+        {
+            **full_env,
+            "CSA__MODELS__FALLBACKS__REASONING": f"[{FALLBACK_ID}]",
+            "CSA__RESILIENCE__RATE_LIMIT_RETRIES": "2",
+            "CSA__RESILIENCE__RETRY_BACKOFF_S": "2",
+        },
+    )
+    fallback = ScriptedChatModel(script=[FINAL])
+    monkeypatch.setattr(attempts, "init_chat_model", lambda *_, **__: fallback)
+    await invoke(make_agent(ScriptedChatModel(script=[Throttled()] * 3), settings))
+    assert delays == [2.0, 4.0, 2.0] and fallback.requests == 1

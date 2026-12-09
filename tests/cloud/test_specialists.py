@@ -211,3 +211,57 @@ def test_design_agents_use_the_deepagents_summarizer_unless_a_trigger_is_set(
         m for m in agent_middleware(tuned, "data", "fast") if isinstance(m, SummarizationMiddleware)
     ]
     assert summarizer.trigger == ("tokens", 50_000) and summarizer.keep == ("messages", 8)
+
+
+def _task_request(name: str = "task", group: str = "resilience") -> Any:
+    from langchain.agents.middleware.types import ToolCallRequest
+
+    call = {"name": name, "args": {"subagent_type": group, "description": "x"}, "id": "c1"}
+    return ToolCallRequest(tool_call=call, tool=None, state={}, runtime=None)  # type: ignore[arg-type]
+
+
+async def test_a_failed_specialist_returns_an_error_to_the_lead_instead_of_ending_the_design() -> (
+    None
+):
+    from csa.cloud.specialists import SpecialistFailureMiddleware
+    from csa.runtime.attempts import AllModelsFailed
+
+    async def failing(_: Any) -> Any:
+        raise AllModelsFailed("resilience", "OpenAIRateLimitError: 429 overloaded")
+
+    msg = await SpecialistFailureMiddleware().awrap_tool_call(_task_request(), failing)
+    assert msg.status == "error" and msg.tool_call_id == "c1"
+    assert "resilience" in msg.text and "again" in msg.text
+
+
+@pytest.mark.parametrize(
+    "name, error",
+    [("task", ValueError("bug")), ("web_fetch", None)],
+)
+async def test_other_failures_still_propagate(name: str, error: Exception | None) -> None:
+    from csa.cloud.specialists import SpecialistFailureMiddleware
+    from csa.runtime.attempts import AllModelsFailed
+
+    raised = error or AllModelsFailed("lead", "429")
+
+    async def failing(_: Any) -> Any:
+        raise raised
+
+    with pytest.raises(type(raised)):
+        await SpecialistFailureMiddleware().awrap_tool_call(_task_request(name), failing)
+
+
+def test_lead_isolates_specialist_failures(
+    make_ctx: Callable[..., RunContext], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from csa.cloud.specialists import SpecialistFailureMiddleware
+
+    seen: dict[str, Any] = {}
+    monkeypatch.setattr(design_agent, "create_deep_agent", lambda **kw: seen.update(kw) or "agent")
+    default_design_agent_factory(make_ctx(), "gcp", ["cdn"], profile=PROFILE, library=LIBRARY)
+    assert any(isinstance(m, SpecialistFailureMiddleware) for m in seen["middleware"])
+    assert not any(
+        isinstance(m, SpecialistFailureMiddleware)
+        for sp in seen["subagents"]
+        for m in sp["middleware"]
+    )

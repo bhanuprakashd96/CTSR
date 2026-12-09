@@ -88,6 +88,7 @@ class Resilience(_Frozen):
     max_concurrent_model_calls: int = Field(default=4, ge=0)
     lead_extra_tool_turns: int = Field(default=40, ge=0)
     max_model_retries: int | None = Field(default=None, ge=0)
+    rate_limit_retries: int = Field(default=4, ge=0)
     max_schema_revisions: int = Field(default=1, ge=0)
 
 

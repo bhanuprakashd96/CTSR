@@ -123,6 +123,25 @@ async def test_evaluate_averages_cases_and_runs_one_conflicting_profile_case() -
     assert [c.reference_url[-1] for c in result.cases] == ["a", "b"]
 
 
+async def test_evaluate_runs_every_case_and_the_profile_case_concurrently() -> None:
+    import asyncio
+
+    started = asyncio.Event()
+    inner = Recorder()
+    count = 0
+
+    async def runner(case: GoldenCase, profile: OrgProfile | None) -> CaseOutcome:
+        nonlocal count
+        count += 1
+        if count == 3:
+            started.set()
+        await asyncio.wait_for(started.wait(), 1)  # times out unless all three run at once
+        return await inner(case, profile)
+
+    result = await evaluate([golden("a"), golden("b")], runner)
+    assert len(inner.calls) == 3 and result.scores["profile_violations_flagged"] == 1.0
+
+
 async def test_evaluate_scores_a_silent_pass_of_the_conflicting_profile_as_zero() -> None:
     result = await evaluate([golden("a")], Recorder(conflict_risk=False))
     assert result.scores["profile_violations_flagged"] == 0.0

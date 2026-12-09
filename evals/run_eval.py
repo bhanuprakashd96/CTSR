@@ -51,6 +51,7 @@ EVALS_DIR = Path(__file__).parent
 DEFAULT_GOLDEN = EVALS_DIR / "golden.json"
 DEFAULT_BASELINE = EVALS_DIR / "baseline.json"
 MAX_PAUSES = 10
+AUDIT_PAGE = 500
 ANSWER_QUESTIONS = 3
 DEFECTS_SHOWN = 5
 EXIT_REGRESSION = 1
@@ -210,15 +211,16 @@ def _aggregate(
 
 
 async def evaluate(cases: Sequence[GoldenCase], runner: CaseRunner) -> EvalResult:
-    """Run every case, then once more with a deliberately conflicting profile for the first case
-    that names a reference service."""
-    outcomes = [await runner(case, None) for case in cases]
+    """Run every case, and the first case that names a reference service once more with a
+    deliberately conflicting profile, all concurrently."""
+    conflicting = next(((c, p) for c in cases if (p := conflict_profile(c)) is not None), None)
+    runs = [runner(case, None) for case in cases]
+    if conflicting is not None:
+        runs.append(runner(*conflicting))
+    results = await asyncio.gather(*runs)
+    outcomes = list(results[: len(cases)])
     scored = [score_case(case, o) for case, o in zip(cases, outcomes, strict=True)]
-    profile_scores: list[float] = []
-    for case in cases:
-        if (profile := conflict_profile(case)) is not None:
-            profile_scores.append(_profile_flagged(await runner(case, profile)))
-            break
+    profile_scores = [_profile_flagged(o) for o in results[len(cases) :]]
     return EvalResult(_aggregate(scored, profile_scores), scored, mean_tokens(outcomes))
 
 
@@ -350,6 +352,14 @@ async def run_case_live(
         await _answer_pauses(graph, config, await graph.ainvoke(first, config))
     except UnresolvedPause as err:
         return CaseOutcome(design=None, source_map=source_map_for(ctx, case.cloud), error=str(err))
+    except Exception as err:  # one crashed case must not discard the concurrent cases' results
+        error = f"{type(err).__name__}: {err}"
+        return CaseOutcome(design=None, source_map=source_map_for(ctx, case.cloud), error=error)
+    finally:
+        try:
+            await save_audit(store, settings, config["configurable"]["thread_id"])
+        except Exception as err:  # the case's own outcome matters more than its audit file
+            print(f"audit not saved: {type(err).__name__}: {err}", file=sys.stderr)
     state = (await graph.aget_state(config)).values
     design: CloudDesign | None = state.get("design")
     if design is None:
@@ -358,6 +368,19 @@ async def run_case_live(
             design=None, source_map=source_map_for(ctx, case.cloud), error=str(error)
         )
     return await _collect(ctx, case, graph, config, store, state, design, profile)
+
+
+async def save_audit(store: Any, settings: Any, thread_id: str) -> Path:
+    """Write the run's audit trail (agent and tool events, timestamped) to
+    `<output_dir>/live/audit/<thread>.jsonl`, so a slow case can be explained after the run."""
+    path = Path(settings.output_dir) / "live" / "audit" / f"{thread_id}.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    namespace = NS.audit(settings.org_id, thread_id)
+    lines: list[str] = []
+    while page := await store.asearch(namespace, limit=AUDIT_PAGE, offset=len(lines)):
+        lines += [json.dumps({"key": item.key, **item.value}, default=str) for item in page]
+    path.write_text("".join(f"{line}\n" for line in sorted(lines)))
+    return path
 
 
 async def _library(ctx: RunContext, store: Any, profile: OrgProfile) -> list[StandardsPack]:

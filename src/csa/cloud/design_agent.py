@@ -36,6 +36,7 @@ from csa.cloud.profiles import library_for_cloud, profile_for, source_map_for, t
 from csa.cloud.specialists import (
     SPECIALIST_SKILLS,
     STAGE,
+    SpecialistFailureMiddleware,
     agent_middleware,
     design_sections,
     groups_for,
@@ -116,7 +117,7 @@ def default_design_agent_factory(
             ctx, cloud, scope, profile=profile, library=library, shared=shared
         ),
         skills=[skill_source(lead)],
-        middleware=agent_middleware(ctx, lead, "reasoning"),
+        middleware=[*agent_middleware(ctx, lead, "reasoning"), SpecialistFailureMiddleware()],
         checkpointer=False,
     )
 

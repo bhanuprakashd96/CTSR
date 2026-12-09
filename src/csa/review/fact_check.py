@@ -351,9 +351,14 @@ async def fact_check_review(state: DesignState, ctx: RunContext) -> list[Objecti
     items = [{"id": pid, "claim": e.claim, "quote": e.quote, "url": str(e.source_url)}
              for pid, _, e in pairs]  # fmt: skip
     verdicts: dict[str, ClaimVerdict] = {}
-    for start in range(0, len(items), VERDICT_BATCH):
-        batch = items[start : start + VERDICT_BATCH]
-        for v in await _verdicts(state, ctx, start // VERDICT_BATCH, batch):
+    batches = await asyncio.gather(
+        *(
+            _verdicts(state, ctx, start // VERDICT_BATCH, items[start : start + VERDICT_BATCH])
+            for start in range(0, len(items), VERDICT_BATCH)
+        )
+    )
+    for batch_verdicts in batches:
+        for v in batch_verdicts:
             held = verdicts.get(v.id)
             if held is None or VERDICT_RANK[v.verdict] > VERDICT_RANK[held.verdict]:
                 verdicts[v.id] = v

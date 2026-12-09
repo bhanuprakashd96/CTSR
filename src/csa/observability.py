@@ -13,6 +13,7 @@ from typing import Any
 
 from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.tracers.langchain import LangChainTracer
+from langgraph.errors import GraphBubbleUp
 
 from csa.config import Settings
 from csa.deliverables.package import all_records
@@ -70,23 +71,29 @@ def log_event(
 
 @contextmanager
 def timed_stage(thread_id: str, stage: str, role: str | None = None) -> Iterator[None]:
-    """Log `stage_end` with the elapsed milliseconds, or `stage_error` (re-raising) on failure."""
+    """Log `stage_end` with the elapsed milliseconds, `stage_paused` when the stage waits for
+    the architect, or `stage_error` (re-raising) on failure."""
     start = time.perf_counter()
+
+    def elapsed() -> float:
+        return round((time.perf_counter() - start) * MS_PER_SECOND)
+
     try:
         yield
+    except GraphBubbleUp:
+        log_event("stage_paused", thread_id=thread_id, stage=stage, role=role, latency_ms=elapsed())
+        raise
     except Exception as e:
-        latency = (time.perf_counter() - start) * MS_PER_SECOND
         log_event(
             "stage_error",
             thread_id=thread_id,
             stage=stage,
             role=role,
-            latency_ms=latency,
+            latency_ms=elapsed(),
             error=f"{type(e).__name__}: {e}",
         )
         raise
-    latency = (time.perf_counter() - start) * MS_PER_SECOND
-    log_event("stage_end", thread_id=thread_id, stage=stage, role=role, latency_ms=latency)
+    log_event("stage_end", thread_id=thread_id, stage=stage, role=role, latency_ms=elapsed())
 
 
 def _state_evidence(state: DesignState) -> list[Evidence]:

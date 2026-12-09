@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import math
 import random
+import time
 import uuid
 import weakref
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Iterator, Sequence
 from contextlib import nullcontext
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -23,13 +25,15 @@ from pydantic import SecretStr
 
 from csa.config import ConfigError, Settings
 
-MAX_RETRY_BACKOFF_S = 10.0
+MAX_RETRY_BACKOFF_S = 60.0
 UNKNOWN_ROLE = "unknown"
 DEFAULT_ORG_ID = "default"
 DEFAULT_THREAD_ID = "local"
 DEFAULT_PROJECT_ID = "unscoped"
 SERVER_ERROR_FLOOR = 500
 RATE_LIMITED = 429
+OVERLOADED = 503
+MS_PER_SECOND = 1000
 DEEPRELAY_BASE_URL = "https://api.deeprelay.ai/v1"
 OPENCODE_BASE_URL = "https://opencode.ai/inference/go/v1"
 OPENCODE_SESSION_HEADER = "x-opencode-session"
@@ -177,18 +181,50 @@ def run_identity() -> RunIdentity:
     )
 
 
-def is_transient(error: BaseException) -> bool:
-    """Timeouts, connection failures, HTTP 429 and 5xx, anywhere in the exception's
-    __cause__/__context__ chain (providers wrap SDK errors), or any langchain_core
-    ModelError marked is_retryable."""
+def error_chain(error: BaseException) -> Iterator[BaseException]:
+    """The error and its __cause__/__context__ chain (providers wrap SDK errors)."""
     seen: set[int] = set()
     current: BaseException | None = error
     while current is not None and id(current) not in seen:
-        if _is_transient_one(current):
-            return True
+        yield current
         seen.add(id(current))
         current = current.__cause__ or current.__context__
-    return False
+
+
+def _status(error: BaseException) -> int | None:
+    code = (
+        getattr(error, "status_code", None)
+        or getattr(error, "code", None)
+        or getattr(getattr(error, "response", None), "status_code", None)
+    )
+    return code if isinstance(code, int) else None
+
+
+def is_transient(error: BaseException) -> bool:
+    """Timeouts, connection failures, HTTP 429 and 5xx, anywhere in the exception's chain, or
+    any langchain_core ModelError marked is_retryable."""
+    return any(_is_transient_one(e) for e in error_chain(error))
+
+
+def is_throttled(error: BaseException) -> bool:
+    """The provider is rate limiting or overloaded (HTTP 429 or 503): worth waiting out."""
+    return any(_status(e) in {RATE_LIMITED, OVERLOADED} for e in error_chain(error))
+
+
+def retry_after_s(error: BaseException) -> float | None:
+    """Seconds from the first numeric `Retry-After` header anywhere in the error's chain."""
+    for e in error_chain(error):
+        headers = getattr(getattr(e, "response", None), "headers", None) or {}
+        value = headers.get("retry-after") or headers.get("Retry-After")
+        if value is None:
+            continue
+        try:
+            seconds = float(value)
+        except (TypeError, ValueError):
+            continue
+        if math.isfinite(seconds):
+            return max(seconds, 0.0)
+    return None
 
 
 def _is_transient_one(error: BaseException) -> bool:
@@ -210,18 +246,17 @@ def _is_transient_one(error: BaseException) -> bool:
         "APITimeoutError",
     }:
         return True
-    code = (
-        getattr(error, "status_code", None)
-        or getattr(error, "code", None)
-        or getattr(getattr(error, "response", None), "status_code", None)
-    )
-    return isinstance(code, int) and (code == RATE_LIMITED or code >= SERVER_ERROR_FLOOR)
+    code = _status(error)
+    return code is not None and (code == RATE_LIMITED or code >= SERVER_ERROR_FLOOR)
 
 
 class AttemptBudgetMiddleware(AgentMiddleware):
     """Replaces model retry and fallback middleware. Each model request runs the primary model
     followed by configured fallbacks (or jittered retries of the primary when no fallback is
-    configured), bounded by `max_model_retries`. Only async invocation is supported."""
+    configured), bounded by `max_model_retries`. A rate-limited or overloaded provider gets up
+    to `rate_limit_retries` more tries of the same model. Retries back off exponentially from
+    `retry_backoff_s`, or wait the provider's `Retry-After`. Only async invocation is
+    supported."""
 
     def __init__(
         self,
@@ -255,36 +290,79 @@ class AttemptBudgetMiddleware(AgentMiddleware):
     ) -> ModelResponse[Any]:
         role = run_config().get("role") or self._role or UNKNOWN_ROLE
         timeout = timeout_for(self._settings, role)
-        backoff = self._settings.resilience.retry_backoff_s
         targets = self._targets()
+        resilience = self._settings.resilience
+        throttle_budget = 0 if resilience.max_model_retries == 0 else resilience.rate_limit_retries
         errors: list[str] = []
         last_error: Exception | None = None
         emit_activity(role, "model", "Reasoning...")
-        for idx, model_id in enumerate(targets):
-            if idx > 0:
-                if backoff > 0:
-                    delay = min(backoff * (2 ** (idx - 1)), MAX_RETRY_BACKOFF_S)
-                    await asyncio.sleep(delay * (1 + 0.25 * random.random()))  # noqa: S311
+        idx, attempt = 0, 0
+        while idx < len(targets):
+            model_id = targets[idx]
+            if last_error is not None:
+                await asyncio.sleep(self._delay(max(attempt, 1), last_error))
                 emit_activity(
                     role,
                     "fallback",
                     f"{type(last_error).__name__} — retrying with {model_id or 'primary'}",
                 )
-            attempt_req = (
-                request.override(
-                    model=build_model(self._settings, model_id, role=role, timeout_s=timeout)
-                )
-                if model_id is not None
-                else request
-            )
-            limit = self._settings.resilience.max_concurrent_model_calls
-            sem = _loop_semaphore(limit) if limit > 0 else None
+            attempt += 1
             try:
-                async with sem if sem is not None else nullcontext():
-                    return await asyncio.wait_for(handler(attempt_req), timeout)
+                return await self._call(request, handler, model_id, role, timeout)
             except Exception as err:
                 if not is_transient(err):
                     raise
                 last_error = err
                 errors.append(f"{type(err).__name__}: {err}")
+                if is_throttled(err) and throttle_budget > 0:
+                    throttle_budget -= 1
+                else:
+                    idx += 1
+                    if idx < len(targets) and targets[idx] != model_id:
+                        attempt = 0  # a different model starts its backoff afresh
         raise AllModelsFailed(role, "; ".join(errors)) from last_error
+
+    def _delay(self, attempt: int, error: BaseException) -> float:
+        """Seconds before retry number `attempt`: the longer of the provider's Retry-After and
+        exponential backoff, with jitter, capped at MAX_RETRY_BACKOFF_S."""
+        base = self._settings.resilience.retry_backoff_s * 2.0 ** (attempt - 1)
+        wait = max(retry_after_s(error) or 0.0, base)
+        # Jitter spreads retries so concurrent callers told the same Retry-After do not collide.
+        return min(wait * (1 + 0.25 * random.random()), MAX_RETRY_BACKOFF_S)  # noqa: S311
+
+    async def _call(
+        self,
+        request: ModelRequest[Any],
+        handler: Callable[[ModelRequest[Any]], Awaitable[ModelResponse[Any]]],
+        model_id: str | None,
+        role: str,
+        timeout: float,
+    ) -> ModelResponse[Any]:
+        """One attempt under the concurrency cap, logged with its latency."""
+        from csa.observability import log_event  # avoids an import cycle
+
+        attempt_req = (
+            request.override(
+                model=build_model(self._settings, model_id, role=role, timeout_s=timeout)
+            )
+            if model_id is not None
+            else request
+        )
+        limit = self._settings.resilience.max_concurrent_model_calls
+        sem = _loop_semaphore(limit) if limit > 0 else None
+        async with sem if sem is not None else nullcontext():
+            start = time.perf_counter()
+            error: str | None = None
+            try:
+                return await asyncio.wait_for(handler(attempt_req), timeout)
+            except BaseException as err:
+                error = f"{type(err).__name__}: {err}"[:300] or "cancelled"
+                raise
+            finally:
+                log_event(
+                    "model_call",
+                    thread_id=run_identity().thread_id,
+                    role=role,
+                    latency_ms=round((time.perf_counter() - start) * MS_PER_SECOND),
+                    error=error,
+                )

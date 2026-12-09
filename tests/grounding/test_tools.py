@@ -45,21 +45,20 @@ def test_judge_claim_verdicts() -> None:
 async def test_verify_claim_confirmed_conflicting_and_unconfirmed(
     router: respx.MockRouter, make_tools: MakeTools
 ) -> None:
-    tools = make_tools(SEARCH_HIT)
     router.get(COMMUNITY).respond(text=COMMUNITY_HTML)
 
     router.get(MODEL_PAGE).respond(text="Gemini 2.5 Pro context window: 1,048,576 tokens")
-    confirmed = await tools.verify(CLAIM, "model", COMMUNITY)
+    confirmed = await make_tools(SEARCH_HIT).verify(CLAIM, "model", COMMUNITY)
     assert (confirmed.tier, confirmed.verification) == ("official", "verified")
     assert str(confirmed.source_url) == MODEL_PAGE and confirmed.corroborated_by == [COMMUNITY]
 
     router.get(MODEL_PAGE).respond(text="Gemini 2.5 Pro context window: 32000 tokens")
-    conflict = await tools.verify(CLAIM, "model", COMMUNITY)
+    conflict = await make_tools(SEARCH_HIT).verify(CLAIM, "model", COMMUNITY)
     assert (conflict.tier, conflict.verification) == ("official", "conflicts_official")
     assert str(conflict.source_url) == MODEL_PAGE
 
     router.get(MODEL_PAGE).respond(text="Cloud Run pricing page")
-    unconfirmed = await tools.verify(CLAIM, "model", COMMUNITY)
+    unconfirmed = await make_tools(SEARCH_HIT).verify(CLAIM, "model", COMMUNITY)
     assert (unconfirmed.tier, unconfirmed.verification) == ("community", "community_unverified")
     assert (unconfirmed.author, str(unconfirmed.published_at)) == ("Ada", "2026-11-01")
     assert str(unconfirmed.source_url) == COMMUNITY
@@ -536,3 +535,15 @@ async def test_grounding_tools_honors_config_retry_attempts(
             await call(tools, "gcp_lead", "fetch_official_page", url=RUN_PAGE, query="run")
         )
     assert out["status"] == "UNVERIFIED" and calls == 1
+
+
+async def test_a_page_is_fetched_once_per_process_however_many_callers_read_it(
+    router: respx.MockRouter, make_tools: MakeTools
+) -> None:
+    import asyncio
+
+    route = router.get(MODEL_PAGE).respond(text="Gemini 2.5 Pro context window: 1,048,576 tokens")
+    tools = make_tools()
+    pages = await asyncio.gather(*(tools.refetch(MODEL_PAGE) for _ in range(4)))
+    await tools.refetch(MODEL_PAGE)
+    assert route.call_count == 1 and all(p is not None for p in pages)

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -195,3 +196,33 @@ async def test_a_compliance_conflict_is_approved_as_a_recorded_exception() -> No
     reply = ComplianceDecision.model_validate(graph.resumes[0])
     assert reply.decision == "approved_exception"
     assert reply.approved_rules == ["banned_service:Cloud Run", "region:us-east1"]
+
+
+async def test_run_case_live_saves_the_run_audit_trail(
+    make_ctx: MakeCtx, stubs: Stubs, store: InMemoryStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import uuid
+
+    from csa.memory.store import NS
+
+    monkeypatch.setattr(run_eval.uuid, "uuid4", lambda: uuid.UUID(int=0))
+    await store.aput(NS.audit("default", "eval-00000000"), "1", {"event": "agent_start"})
+    ctx = make_ctx(SchemaRunner())
+    await run_case_live(ctx, golden(), OrgProfile(banned_services=["Cloud Run"]))
+    saved = Path(ctx.settings.output_dir) / "live" / "audit" / "eval-00000000.jsonl"
+    assert '"event": "agent_start"' in saved.read_text()
+
+
+async def test_a_crashed_case_becomes_an_error_outcome_even_if_its_audit_cannot_be_saved(
+    make_ctx: MakeCtx, stubs: Stubs, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class Crashing(SchemaRunner):
+        async def run(self, role: str, **kw: Any) -> Any:
+            raise RuntimeError("provider exploded")
+
+    async def broken_audit(*_: Any) -> Path:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(run_eval, "save_audit", broken_audit)
+    outcome = await run_case_live(make_ctx(Crashing()), golden(), None)
+    assert outcome.design is None and outcome.error == "RuntimeError: provider exploded"

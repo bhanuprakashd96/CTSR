@@ -105,10 +105,24 @@ async def test_budget_exceeded_ends_with_incomplete_package(
     assert "partial" in state["messages"][-1].text
 
 
-async def test_guarded_node_reraises_interrupts(graph_for: Graph, stubs: Stubs) -> None:
+async def test_every_stage_logs_its_duration(
+    graph_for: Graph, stubs: Stubs, capsys: pytest.CaptureFixture[str]
+) -> None:
+    await executed(graph_for(SchemaRunner()), first_turn())
+    lines = [json.loads(x) for x in capsys.readouterr().out.splitlines() if x.startswith("{")]
+    ends = {x["stage"]: x for x in lines if x["event"] == "stage_end"}
+    assert {"framing", "cloud_design", "composer"} <= set(ends)
+    assert all(x["latency_ms"] >= 0 and x["thread_id"] == "t1" for x in ends.values())
+
+
+async def test_guarded_node_reraises_interrupts(
+    graph_for: Graph, stubs: Stubs, capsys: pytest.CaptureFixture[str]
+) -> None:
     asking = framed(brief_over={"missing_critical": ["Is personal data involved?"]})
     graph = graph_for(SchemaRunner({"framing": [asking]}))
     result = await graph.ainvoke(first_turn(), cfg())
+    lines = [json.loads(x) for x in capsys.readouterr().out.splitlines() if x.startswith("{")]
+    assert [x["stage"] for x in lines if x["event"] == "stage_paused"] == ["ask_missing_facts"]
     [pause] = result["__interrupt__"]
     assert pause.value["type"] == "missing_facts"
     snapshot = await graph.aget_state(cfg())

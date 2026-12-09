@@ -49,7 +49,9 @@ resilience:
     gcp_lead: 240
     aws_lead: 240
     azure_lead: 240
-  retry_backoff_s: 0.25
+  retry_backoff_s: 2.0   # first retry delay; doubles per retry up to 60 s, or the provider's Retry-After
+  rate_limit_retries: 4   # extra retries of the same model when the provider answers 429 or 503
+  max_concurrent_model_calls: 12   # model requests in flight per process, shared by every agent
   max_schema_revisions: 2   # repair turns for output that fails its schema; each shows the rejected answer
   tool_timeout_s: 30
   lead_extra_tool_turns: 40   # design lead's tool-turn cap is 2 per coverage group plus this

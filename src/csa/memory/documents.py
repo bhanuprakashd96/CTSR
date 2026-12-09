@@ -144,9 +144,18 @@ async def _extract(
     system = ctx.prompts.get(PROMPT).text
     found: dict[str, DocumentInsight] = {}
     haystack = _squash(text)
-    for i, chunk in enumerate(chunks, 1):
-        user = f"## Document\n{source}\n\n## Excerpt {i} of {len(chunks)}\n{chunk}"
-        out: Extraction = await ctx.runner.run(ROLE, system=system, user=user, schema=Extraction)
+    outs: list[Extraction] = await asyncio.gather(
+        *(
+            ctx.runner.run(
+                ROLE,
+                system=system,
+                user=f"## Document\n{source}\n\n## Excerpt {i} of {len(chunks)}\n{chunk}",
+                schema=Extraction,
+            )
+            for i, chunk in enumerate(chunks, 1)
+        )
+    )
+    for out in outs:
         for item in out.insights:
             quote = _squash(item.quote)
             if not quote or quote not in haystack:

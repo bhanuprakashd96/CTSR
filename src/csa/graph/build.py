@@ -35,6 +35,7 @@ from csa.grounding.source_map import load_source_maps
 from csa.grounding.tools import GroundingTools
 from csa.hooks.stack import middleware_for
 from csa.memory.versions import DECISIONS_FILE
+from csa.observability import timed_stage
 from csa.program.service import ProgramService
 from csa.prompts import PromptRegistry
 from csa.review.board import review_board_node
@@ -218,7 +219,8 @@ def guarded(name: str, node: Bound, settings: Settings) -> Bound:
         _event(name, "started")
         writer_token = bind_stream_writer(get_stream_writer())
         try:
-            with run_identity_bound(state):
+            thread = str(get_config().get("configurable", {}).get("thread_id", ""))
+            with run_identity_bound(state), timed_stage(thread, name):
                 out = await node(state)
         except GraphBubbleUp:
             _event(name, "waiting", "paused for the architect")

@@ -49,6 +49,7 @@ from csa.grounding.mcp_tools import (
     load_azure_docs_tools,
     load_gcp_docs_tools,
 )
+from csa.grounding.memo import AsyncMemo
 from csa.grounding.oss import OssClient
 from csa.grounding.resilient import GroundedResult, with_fallback
 from csa.grounding.source_map import SourceMap
@@ -256,6 +257,12 @@ class GroundingTools:
         self._allowed = self._map.official_hosts() | all_vendor_hosts(vendors)
         self._oss = OssClient(client)
         self._standards_cache: tuple[tuple[Any, ...], BaseTool] | None = None
+        ttl = settings.cache.tool_ttl_s
+        # One memo per evidence kind: every agent and concurrent run of this process shares it.
+        self._memo: dict[str, AsyncMemo[Any]] = {
+            kind: AsyncMemo(ttl.get(kind, 0), timeout_s=settings.resilience.tool_timeout_s)
+            for kind in ("docs", "price", "model")
+        }
         self._tools = self._build_tools()
 
     @classmethod
@@ -362,16 +369,31 @@ class GroundingTools:
         )
 
     async def _official_page(self, url: str) -> FetchedPage:
-        return await fetching.fetch_official_page(url, client=self._client, allowed=self._allowed)
+        page: FetchedPage = await self._memo["docs"].get(
+            ("official", url),
+            lambda: fetching.fetch_official_page(url, client=self._client, allowed=self._allowed),
+        )
+        return page
+
+    async def _community_page(self, url: str) -> FetchedPage:
+        page: FetchedPage = await self._memo["docs"].get(
+            ("community", url),
+            lambda: fetching.fetch_community_page(url, client=self._client),
+        )
+        return page
+
+    async def _catalog(self, model: str | None) -> list[PublisherModel] | None:
+        found: list[PublisherModel] | None = await self._memo["model"].get(
+            ("catalog", model), lambda: self._backend.catalog_models(model)
+        )
+        return found
 
     async def refetch(self, url: str) -> FetchedPage | None:
         """Re-read a cited page (community pages too); None when it cannot be read."""
         if host_allowed(url, self._allowed):
             result = await self._run(lambda: self._official_page(url), url, "docs")
         else:
-            result = await self._run(
-                lambda: fetching.fetch_community_page(url, client=self._client), url, "docs"
-            )
+            result = await self._run(lambda: self._community_page(url), url, "docs")
         return result.value if result.verified else None
 
     @property
@@ -380,16 +402,18 @@ class GroundingTools:
 
     async def catalog_models(self, model: str | None = None) -> list[PublisherModel] | None:
         """The cloud's model catalog; None when it cannot be read or the cloud has none."""
-        result = await self._run(
-            lambda: self._backend.catalog_models(model), "model catalog", "model"
-        )
+        result = await self._run(lambda: self._catalog(model), "model catalog", "model")
         return result.value if result.verified else None
 
     async def service_names(self, wanted: Collection[str] = ()) -> set[str] | None:
         """Billable service names, or the confirmed members of `wanted` where the cloud cannot
         list them all; None when they cannot be read."""
         result = await self._run(
-            lambda: self._backend.service_names(wanted), "billing services", "price"
+            lambda: self._memo["price"].get(
+                ("services", tuple(sorted(wanted))), lambda: self._backend.service_names(wanted)
+            ),
+            "billing services",
+            "price",
         )
         return result.value if result.verified else None
 
@@ -509,8 +533,11 @@ class GroundingTools:
             limit: int = DEFAULT_PRICE_LIMIT,
         ) -> str:
             result = await self._run(
-                lambda: self._backend.price_lookup(
-                    service, region, query, min(max(1, limit), MAX_PRICE_RESULTS)
+                lambda: self._memo["price"].get(
+                    ("price", service, region, query, min(max(1, limit), MAX_PRICE_RESULTS)),
+                    lambda: self._backend.price_lookup(
+                        service, region, query, min(max(1, limit), MAX_PRICE_RESULTS)
+                    ),
                 ),
                 f"price of {service}",
                 "price",
@@ -522,7 +549,7 @@ class GroundingTools:
 
         async def model_catalog(model: str | None = None) -> str:
             async def catalog() -> str:
-                models = await self._backend.catalog_models(model)
+                models = await self._catalog(model)
                 if models is None:
                     raise LookupError(f"{profile.display_name} has no model catalog API")
                 shared = self._backend.catalog_source_url
@@ -593,7 +620,7 @@ class GroundingTools:
             if host_allowed(url, frozenset(self.settings.grounding.community.block_hosts)):
                 return status_json("BLOCKED", f"{url!r} is on the community block list")
             result = await self._run(
-                lambda: fetching.fetch_community_page(url, client=self._client),
+                lambda: self._community_page(url),
                 f"page {url}",
                 "docs",
             )

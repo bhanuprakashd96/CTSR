@@ -416,11 +416,11 @@ async def review_board_node(state: DesignState, *, ctx: RunContext) -> Command[A
     raised = [o for objections, _ in reviews for o in objections]
     assessments = [a for _, found in reviews for a in found]
     reviewed: DesignState = {**state, "assessments": assessments}
-    for critic in ctx.critics:
-        raised += await _run_critic(critic, reviewed, ctx)
-    raised += await independent_review(reviewed, ctx)
-    raised += await fact_check_review(reviewed, ctx)
-    notes = [*notes, *await catalog_notes(reviewed, ctx)]
+    checks = [_run_critic(c, reviewed, ctx) for c in ctx.critics]
+    checks += [independent_review(reviewed, ctx), fact_check_review(reviewed, ctx)]
+    found, catalog = await asyncio.gather(asyncio.gather(*checks), catalog_notes(reviewed, ctx))
+    raised += [o for objections in found for o in objections]
+    notes = [*notes, *catalog]
     agent = list({o.id: o for o in raised}.values())
     human = list(state.get("human_objections") or [])
     rulings = await arbiter_rule(agent, state, ctx)

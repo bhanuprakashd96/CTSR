@@ -22,6 +22,7 @@ def full_env() -> dict[str, str]:
         "CSA__MODELS__FAST": "google_genai:fast-x",
         "CSA__MODELS__EMBEDDING_MODEL": "google_genai:embed-x",
         "CSA__MODELS__EMBEDDING_DIMS": "768",
+        "CSA__RESILIENCE__RETRY_BACKOFF_S": "0",
     }
 
 

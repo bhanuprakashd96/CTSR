@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import re
 from collections.abc import Callable
@@ -20,6 +21,7 @@ from csa.schemas.design import CloudDesign
 DEFAULT_AGE_KEY = "docs"
 AGE_KEY_BY_KIND = {"price": "price", "model": "model", "oss": "oss", "standard": "standard"}
 UNAGED_KINDS = frozenset({"document"})
+PAGE_READS = 8  # pages re-read at once, so one design does not flood a docs host
 RETIREMENT = re.compile(r"deprecat|retire|sunset|end of life|discontinu|shut ?down", re.IGNORECASE)
 NAME_TOKEN = re.compile(r"[a-z0-9]+")
 PARENTHETICAL = re.compile(r"\([^)]*\)")
@@ -73,7 +75,11 @@ def _retirement_flags(record: DecisionRecord, page: FetchedPage) -> list[str]:
 
 
 async def _refresh(
-    record: DecisionRecord, tools: GroundingTools, settings: Settings, now: Clock
+    record: DecisionRecord,
+    tools: GroundingTools,
+    settings: Settings,
+    now: Clock,
+    gate: asyncio.Semaphore,
 ) -> tuple[DecisionRecord, list[str]]:
     flags: list[str] = []
     refreshed: list[Evidence] = []
@@ -86,7 +92,8 @@ async def _refresh(
             flags.append(f"{record.id}: {url} is a credentialed API; re-query it with the tools")
             refreshed.append(evidence)
             continue
-        page = await tools.refetch(url)
+        async with gate:
+            page = await tools.refetch(url)
         if page is None:
             flags.append(f"{record.id}: could not re-validate {url}")
             refreshed.append(evidence)
@@ -112,12 +119,12 @@ async def revalidate(
     """Re-read every stale evidence page, restamp it, and flag records whose chosen service or
     model is deprecated or retired (page text near its name; the cloud's model catalog lifecycle for
     models). Returns the refreshed design and the flags for the review to raise."""
-    records: list[DecisionRecord] = []
-    flags: list[str] = []
-    for record in design.records:
-        refreshed, found = await _refresh(record, tools, settings, clock)
-        records.append(refreshed)
-        flags += found
+    gate = asyncio.Semaphore(PAGE_READS)
+    results = await asyncio.gather(
+        *(_refresh(record, tools, settings, clock, gate) for record in design.records)
+    )
+    records = [refreshed for refreshed, _ in results]
+    flags = [flag for _, found in results for flag in found]
     models = [r for r in records if r.layer == CoverageArea.models and not r.not_needed]
     if models and profile_for(design.cloud).has_model_catalog_api:
         catalog = await tools.catalog_models()

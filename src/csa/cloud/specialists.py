@@ -4,12 +4,15 @@ lead: prompt sections, skills as virtual files, and the per-role middleware stac
 from __future__ import annotations
 
 import json
-from collections.abc import Iterable, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Sequence
 from pathlib import Path
 from typing import Any
 
 from deepagents import SubAgent
 from langchain.agents.middleware import AgentMiddleware, SummarizationMiddleware
+from langchain.agents.middleware.types import ToolCallRequest
+from langchain_core.messages import ToolMessage
+from langgraph.types import Command
 
 from csa.cloud.profiles import cloud_section, profile_for, source_map_for, tools_for
 from csa.config import model_for
@@ -19,7 +22,12 @@ from csa.grounding.source_map import SourceMap
 from csa.hooks.compaction import ContextCompactionMiddleware
 from csa.hooks.stack import middleware_for
 from csa.program.model import SharedDecision
-from csa.runtime.attempts import AttemptBudgetMiddleware, build_model
+from csa.runtime.attempts import (
+    AllModelsFailed,
+    AttemptBudgetMiddleware,
+    build_model,
+    error_chain,
+)
 from csa.runtime.stage_cache import IntermediateFilesMiddleware
 from csa.schemas.cloud import Cloud
 from csa.schemas.decision import COVERAGE_GROUPS, CoverageArea
@@ -31,6 +39,8 @@ STAGE = "cloud_design"
 RESEARCH_SKILL = "official-source-research"
 SPECIALIST_SKILLS = (RESEARCH_SKILL, "decision-record-writing")
 SKILLS_ROOT = "/skills"
+TASK_TOOL = "task"
+ERROR_CHARS = 300
 
 
 def groups_for(areas: Iterable[CoverageArea | str] | None) -> list[str]:
@@ -68,6 +78,34 @@ def agent_middleware(ctx: RunContext, role: str, tier: str) -> list[AgentMiddlew
         compaction,
         *extra,
     ]
+
+
+class SpecialistFailureMiddleware(AgentMiddleware):
+    """On the lead: a specialist whose model requests all failed comes back as an error tool
+    result, so the lead keeps the other groups' work and can delegate that group again. Any
+    other failure still ends the design."""
+
+    async def awrap_tool_call(
+        self,
+        request: ToolCallRequest,
+        handler: Callable[[ToolCallRequest], Awaitable[ToolMessage | Command[Any]]],
+    ) -> ToolMessage | Command[Any]:
+        call = request.tool_call
+        try:
+            return await handler(request)
+        except Exception as err:
+            if call["name"] != TASK_TOOL or not any(
+                isinstance(e, AllModelsFailed) for e in error_chain(err)
+            ):
+                raise
+            group = call["args"].get("subagent_type", "specialist")
+            return ToolMessage(
+                content=f"Specialist {group} failed before finishing ({str(err)[:ERROR_CHARS]}). "
+                f"Its areas are not designed yet: delegate {group} again once, after the others.",
+                tool_call_id=call["id"],
+                name=TASK_TOOL,
+                status="error",
+            )
 
 
 def role_model(ctx: RunContext, role: str, tier: str) -> Any:
