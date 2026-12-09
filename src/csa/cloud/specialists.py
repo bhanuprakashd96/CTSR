@@ -19,7 +19,7 @@ from csa.config import model_for
 from csa.context import RunContext
 from csa.grounding.evidence import all_vendor_hosts, load_vendors
 from csa.grounding.source_map import SourceMap
-from csa.hooks.compaction import ContextCompactionMiddleware
+from csa.hooks.compaction import compaction_for
 from csa.hooks.stack import middleware_for
 from csa.program.model import SharedDecision
 from csa.runtime.attempts import (
@@ -77,11 +77,7 @@ def agent_middleware(ctx: RunContext, role: str, tier: str) -> list[AgentMiddlew
     """The attempt budget first, the role's hook stack, outbound ToolMessage compaction, and
     optional incremental design file checkpointing."""
     vendors = all_vendor_hosts(load_vendors(ctx.settings.paths.vendors))
-    compaction = ContextCompactionMiddleware(
-        keep_recent_tools=ctx.settings.cache.compact_keep_recent_tools,
-        compact_after_chars=ctx.settings.cache.compact_message_chars,
-        batch=ctx.settings.cache.compact_batch,
-    )
+    compaction = compaction_for(ctx.settings.cache)
     extra: list[AgentMiddleware] = (
         [IntermediateFilesMiddleware(ctx.settings)] if ctx.settings.cache.save_intermediate else []
     )
@@ -163,7 +159,28 @@ def skill_files(skills: dict[str, list[Path]]) -> dict[str, str]:
     return files
 
 
-def sources_section(source_map: SourceMap, areas: Iterable[CoverageArea]) -> str:
+def sources_section(
+    source_map: SourceMap, areas: Iterable[CoverageArea], *, compact: bool = False
+) -> str:
+    """Each area's official pages. In full, with the tool, the facts each holds and the evidence
+    kind to cite; `compact` lists only the pages and leaves the rest to `source_map_lookup`."""
+    if compact:
+        return "\n".join(
+            [
+                "## Official sources: read these pages; source_map_lookup(area) gives the tool, "
+                "the facts each holds and the evidence kind to cite"
+            ]
+            + [
+                f"- {area.value}: "
+                + "; ".join(
+                    dict.fromkeys(
+                        e.url_pattern + (f" (surface {e.surface})" if e.surface else "")
+                        for e in source_map.entries_for(area)
+                    )
+                )
+                for area in areas
+            ]
+        )
     lines = ["## Official sources: read these pages for these facts"]
     for area in areas:
         for e in source_map.entries_for(area):
@@ -249,7 +266,7 @@ def specialist_specs(
             profile_section(profile),
             shared_section(shared),
             f"## Your coverage group: {group}\nAreas: {', '.join(a.value for a in members)}",
-            sources_section(source_map, members),
+            sources_section(source_map, members, compact=ctx.settings.design.compact_sources),
             guardrails_for(library, stage=STAGE, areas=members),
         ]
         specs.append(

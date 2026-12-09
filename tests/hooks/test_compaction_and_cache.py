@@ -264,3 +264,69 @@ async def test_intermediate_files_middleware_recovers_decisions(
         / "R-01.json"
     )
     assert expected.is_file()
+
+
+def _call(cid: str, name: str, **args: Any) -> AIMessage:
+    return AIMessage(content="", tool_calls=[{"id": cid, "name": name, "args": args}])
+
+
+def test_compacted_result_names_the_call_that_reads_it_again() -> None:
+    msgs = [
+        _call("t1", "fetch_official_page", url="https://cloud.google.com/run/docs"),
+        ToolMessage(content="p" * 2000, tool_call_id="t1", name="fetch_official_page"),
+        _call("t2", "search_gcp_docs", query="run"),
+        ToolMessage(content="q" * 2000, tool_call_id="t2", name="search_gcp_docs"),
+    ]
+    out = compact_messages(msgs, keep_recent_tools=1, compact_after_chars=600)
+    assert 'Call fetch_official_page({"url": "https://cloud.google.com/run/docs"})' in str(
+        out[1].content
+    )
+    assert out[3].content == "q" * 2000
+
+
+def test_compact_args_shortens_only_older_tool_call_arguments() -> None:
+    body = "record " * 300
+    msgs = [
+        _call("w1", "write_file", file_path="/decisions/a.json", content=body),
+        ToolMessage(content="r" * 2000, tool_call_id="w1", name="write_file"),
+        _call("w2", "write_file", file_path="/decisions/b.json", content=body),
+        ToolMessage(content="ok", tool_call_id="w2", name="write_file"),
+    ]
+    kept = compact_messages(msgs, keep_recent_tools=1, compact_after_chars=600)
+    assert kept[0].tool_calls[0]["args"]["content"] == body
+    out = compact_messages(msgs, keep_recent_tools=1, compact_after_chars=600, compact_args=True)
+    old = out[0].tool_calls[0]["args"]
+    assert old["file_path"] == "/decisions/a.json" and old["content"].startswith(COMPACTED_PREFIX)
+    assert out[2].tool_calls[0]["args"]["content"] == body
+    assert msgs[0].tool_calls[0]["args"]["content"] == body
+
+
+async def test_compaction_middleware_hides_listed_tools() -> None:
+    from langchain_core.tools import tool
+
+    @tool
+    def ls(path: str) -> str:
+        """List."""
+        return path
+
+    @tool
+    def read_file(path: str) -> str:
+        """Read."""
+        return path
+
+    offered: list[str] = []
+
+    async def handler(req: ModelRequest[Any]) -> Any:
+        offered.extend(t.name for t in req.tools)
+        return "ok"
+
+    mw = ContextCompactionMiddleware(hidden_tools=frozenset({"ls"}))
+    await mw.awrap_model_call(
+        ModelRequest(
+            model=ScriptedChatModel(script=[]),
+            messages=[HumanMessage("go")],
+            tools=[ls, read_file, {"name": "ls", "description": "", "parameters": {}}],
+        ),
+        handler,
+    )
+    assert offered == ["read_file"]

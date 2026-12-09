@@ -298,13 +298,9 @@ async def production_context(settings: Settings) -> RunContext:
     tools = await GroundingTools.create_all(settings, source_maps=source_maps, vendors=vendors)
 
     def middleware(role: str, ctx: RunContext) -> list[AgentMiddleware]:
-        from csa.hooks.compaction import ContextCompactionMiddleware
+        from csa.hooks.compaction import compaction_for
 
-        compaction = ContextCompactionMiddleware(
-            keep_recent_tools=settings.cache.compact_keep_recent_tools,
-            compact_after_chars=settings.cache.compact_message_chars,
-            batch=settings.cache.compact_batch,
-        )
+        compaction = compaction_for(settings.cache)
         extra = refine_middleware(settings) if role == REFINE_ROLE else []
         return [*middleware_for(role, ctx, vendor_hosts=hosts), compaction, *extra]
 

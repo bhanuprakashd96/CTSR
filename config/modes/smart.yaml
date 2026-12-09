@@ -39,6 +39,16 @@ design:
   specialist_merges:   # the small groups share one specialist each
     delivery: [quality, output]
     compute_infra: [edge]
+  compact_sources: true   # prompts list only the pages; source_map_lookup gives the rest
+
+cache:   # keep model requests small: old results become a note naming the call that re-reads them
+  compact_keep_recent_tools: 2
+  compact_message_chars: 600
+  compact_batch: 2
+  compact_tool_args: true   # old write_file/edit_file/task text lives in the file or task
+  hidden_tools: [ls, glob, grep]   # workspace paths are known; these only add tool definitions
+  summarize_trigger_tokens: 24000   # a history past this is summarized, newest messages kept
+  summarize_keep_messages: 8
 
 diagramming:
   use_agent: false   # views drawn from the design's stated data; no planner or diagrammer calls

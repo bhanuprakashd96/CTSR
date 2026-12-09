@@ -202,7 +202,7 @@ def test_design_agents_use_the_deepagents_summarizer_unless_a_trigger_is_set(
 
     from csa.cloud.specialists import agent_middleware
 
-    ctx = make_ctx()
+    ctx = _with_cache(make_ctx(), summarize_trigger_tokens=None)
     assert not any(
         isinstance(m, SummarizationMiddleware) for m in agent_middleware(ctx, "data", "fast")
     )
@@ -306,3 +306,18 @@ def test_revising_specialists_only_get_the_revision_tools(
     revising = {t.name for t in specs(narrowed, ["cdn"], revising=True)[0]["tools"]}
     assert revising == research & {"fetch_official_page", "verify_claim"} and revising
     assert {t.name for t in specs(narrowed, ["cdn"])[0]["tools"]} == research
+
+
+def test_compact_sources_lists_pages_and_points_to_the_lookup(
+    make_ctx: Callable[..., RunContext],
+) -> None:
+    from csa.cloud.specialists import sources_section
+
+    gcp = make_ctx().source_maps["gcp"]
+    areas = [CoverageArea("operational_db")]
+    full = sources_section(gcp, areas)
+    short = sources_section(gcp, areas, compact=True)
+    assert "source_map_lookup(area)" in short and "cite as" not in short
+    assert len(short) < len(full)
+    for entry in gcp.entries_for(areas[0]):
+        assert entry.url_pattern in short
