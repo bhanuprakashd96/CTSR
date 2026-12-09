@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import random
+import uuid
 import weakref
 from collections.abc import Awaitable, Callable, Sequence
 from contextlib import nullcontext
@@ -18,8 +19,9 @@ from langchain.agents.middleware.types import ModelRequest, ModelResponse
 from langchain.chat_models import init_chat_model
 from langchain_core.language_models import BaseChatModel
 from langgraph.config import get_config, get_stream_writer
+from pydantic import SecretStr
 
-from csa.config import Settings
+from csa.config import ConfigError, Settings
 
 MAX_RETRY_BACKOFF_S = 10.0
 UNKNOWN_ROLE = "unknown"
@@ -29,6 +31,9 @@ DEFAULT_PROJECT_ID = "unscoped"
 SERVER_ERROR_FLOOR = 500
 RATE_LIMITED = 429
 DEEPRELAY_BASE_URL = "https://api.deeprelay.ai/v1"
+OPENCODE_BASE_URL = "https://opencode.ai/inference/go/v1"
+OPENCODE_SESSION_HEADER = "x-opencode-session"
+_PROCESS_SESSION_ID = f"csa-{uuid.uuid4().hex}"
 _STREAM_WRITER: ContextVar[Callable[[Any], None] | None] = ContextVar(
     "_STREAM_WRITER", default=None
 )
@@ -95,27 +100,52 @@ def build_model(
     """Chat model with the configured timeout and no provider-level retries, so the attempt
     budget is the only retry layer."""
     timeout = timeout_for(settings, role) if timeout_s is None else timeout_s
-    if model_id.startswith("deeprelay:") or model_id.startswith("deeprelay/"):
-        actual = model_id.removeprefix("deeprelay:")
-        base_url = settings.secrets.deeprelay_base_url or DEEPRELAY_BASE_URL
-        key = settings.secrets.deeprelay_api_key
-        if key is not None:
-            return init_chat_model(
-                actual,
-                model_provider="openai",
-                base_url=base_url,
-                api_key=key.get_secret_value(),
-                timeout=timeout,
-                max_retries=0,
-            )
-        return init_chat_model(
-            actual,
-            model_provider="openai",
-            base_url=base_url,
+    secrets = settings.secrets
+    if model_id.startswith("opencode:"):
+        # Go routes requests by session and rejects any without the session header.
+        session = secrets.opencode_session_id or _PROCESS_SESSION_ID
+        return _relay_model(
+            model_id.removeprefix("opencode:"),
+            base_url=secrets.opencode_base_url or OPENCODE_BASE_URL,
+            key=secrets.opencode_api_key,
+            key_var="OPENCODE_API_KEY",
             timeout=timeout,
-            max_retries=0,
+            default_headers={OPENCODE_SESSION_HEADER: session},
+        )
+    if model_id.startswith("deeprelay:") or model_id.startswith("deeprelay/"):
+        return _relay_model(
+            model_id.removeprefix("deeprelay:"),
+            base_url=secrets.deeprelay_base_url or DEEPRELAY_BASE_URL,
+            key=secrets.deeprelay_api_key,
+            key_var="DEEPRELAY_API_KEY",
+            timeout=timeout,
         )
     return init_chat_model(model_id, timeout=timeout, max_retries=0)
+
+
+def _relay_model(
+    model: str,
+    *,
+    base_url: str,
+    key: SecretStr | None,
+    key_var: str,
+    timeout: float,
+    **extra: Any,
+) -> BaseChatModel:
+    """A model behind an OpenAI-compatible relay. The relay's own key is required: without one
+    the OpenAI client would fall back to `OPENAI_API_KEY` and send it to the relay."""
+    if key is None:
+        raise ConfigError(f"{key_var} is not set for model {model!r}")
+    built: BaseChatModel = init_chat_model(
+        model,
+        model_provider="openai",
+        base_url=base_url,
+        api_key=key.get_secret_value(),
+        timeout=timeout,
+        max_retries=0,
+        **extra,
+    )
+    return built
 
 
 def run_config() -> dict[str, Any]:

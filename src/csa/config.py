@@ -180,6 +180,9 @@ class Secrets(_Frozen):
     anthropic_api_key: SecretStr | None = None
     deeprelay_api_key: SecretStr | None = None
     deeprelay_base_url: str | None = None
+    opencode_api_key: SecretStr | None = None
+    opencode_base_url: str | None = None
+    opencode_session_id: str | None = None
     web_search_api_key: SecretStr | None = None
     postgres_uri: SecretStr | None = None
     langfuse_public_key: SecretStr | None = None
@@ -268,6 +271,9 @@ def _secrets_from_env(env: Mapping[str, str]) -> dict[str, str | None]:
         "anthropic_api_key": get("ANTHROPIC_API_KEY"),
         "deeprelay_api_key": get("DEEPRELAY_API_KEY"),
         "deeprelay_base_url": get("DEEPRELAY_BASE_URL"),
+        "opencode_api_key": get("OPENCODE_API_KEY"),
+        "opencode_base_url": get("OPENCODE_BASE_URL"),
+        "opencode_session_id": get("OPENCODE_SESSION_ID"),
         "web_search_api_key": get(WEB_SEARCH_KEY),
         "postgres_uri": get("CSA_POSTGRES_URI"),
         "langfuse_public_key": get("LANGFUSE_PUBLIC_KEY"),

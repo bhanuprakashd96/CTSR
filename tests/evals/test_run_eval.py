@@ -141,6 +141,13 @@ def test_find_regressions_uses_the_tolerance_and_reports_missing_metrics() -> No
     assert [f.split(":")[0] for f in found] == ["fmea", "gone"]
 
 
+def test_write_outputs_creates_the_output_directory(tmp_path: Path) -> None:
+    out = tmp_path / "new" / "out"
+    ev.write_outputs(EvalResult({"fmea": 1.0}, []), "# report\n", out)
+    assert (out / "report.md").read_text() == "# report\n"
+    assert json.loads((out / "report.json").read_text())["scores"] == {"fmea": 1.0}
+
+
 def test_render_report_lists_regressions_and_capped_defects() -> None:
     case = CaseScore("https://x", {"fmea": 0.0}, {"fmea": [f"d{i}" for i in range(7)], "ok": []})
     result = EvalResult({"fmea": 0.0}, [case])

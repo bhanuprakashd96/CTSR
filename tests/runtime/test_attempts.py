@@ -11,7 +11,7 @@ from langchain_core.tools import tool
 from langchain_google_genai.chat_models import GoogleInvalidRequestError, GoogleRateLimitError
 from pydantic import BaseModel
 
-from csa.config import Settings, load_settings
+from csa.config import ConfigError, Settings, load_settings
 from csa.runtime import attempts
 from csa.runtime.attempts import AllModelsFailed, AttemptBudgetMiddleware, run_config
 from tests.fakes import ScriptedChatModel, tool_call
@@ -231,6 +231,67 @@ def test_build_model_routes_deeprelay_to_openai_compatible_endpoint(
             },
         )
     ]
+
+
+def test_build_model_routes_opencode_to_go_with_a_session_header(
+    default_yaml: Any, full_env: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[tuple[str, dict[str, Any]]] = []
+
+    def fake_init(model_id: str, **kwargs: Any) -> ScriptedChatModel:
+        calls.append((model_id, kwargs))
+        return ScriptedChatModel(script=[])
+
+    monkeypatch.setattr(attempts, "init_chat_model", fake_init)
+    env = {**full_env, "OPENCODE_API_KEY": "oc_test", "OPENCODE_SESSION_ID": "csa-run-1"}
+    attempts.build_model(load_settings(default_yaml, env), "opencode:deepseek-v4.1-flash")
+    assert calls == [
+        (
+            "deepseek-v4.1-flash",
+            {
+                "timeout": 120.0,
+                "max_retries": 0,
+                "model_provider": "openai",
+                "base_url": attempts.OPENCODE_BASE_URL,
+                "api_key": "oc_test",
+                "default_headers": {attempts.OPENCODE_SESSION_HEADER: "csa-run-1"},
+            },
+        )
+    ]
+
+
+@pytest.mark.parametrize(
+    ("model_id", "key_var"),
+    [("opencode:glm-5.3-flash", "OPENCODE_API_KEY"), ("deeprelay:x", "DEEPRELAY_API_KEY")],
+)
+def test_build_model_refuses_a_relay_without_its_own_key(
+    default_yaml: Any,
+    full_env: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+    model_id: str,
+    key_var: str,
+) -> None:
+    monkeypatch.setattr(attempts, "init_chat_model", lambda *a, **k: pytest.fail("built"))
+    monkeypatch.setenv("OPENAI_API_KEY", "must-not-leak")
+    env = {k: v for k, v in full_env.items() if k != key_var}
+    with pytest.raises(ConfigError, match=key_var):
+        attempts.build_model(load_settings(default_yaml, env), model_id)
+
+
+def test_build_model_gives_opencode_a_session_id_when_none_is_configured(
+    default_yaml: Any, full_env: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[dict[str, Any]] = []
+    monkeypatch.setattr(
+        attempts,
+        "init_chat_model",
+        lambda model_id, **kw: calls.append(kw) or ScriptedChatModel(script=[]),
+    )
+    settings = load_settings(default_yaml, {**full_env, "OPENCODE_API_KEY": "oc_test"})
+    attempts.build_model(settings, "opencode:glm-5.3-flash")
+    attempts.build_model(settings, "opencode:glm-5.3-flash")
+    sessions = [c["default_headers"][attempts.OPENCODE_SESSION_HEADER] for c in calls]
+    assert sessions[0] and sessions[0] == sessions[1]
 
 
 async def test_multi_fallback_chain_tries_all_fallbacks_and_role_timeout(

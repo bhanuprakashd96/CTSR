@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import logging
 import os
 import sys
 import uuid
@@ -47,6 +48,7 @@ DEFAULT_COUNT = 15
 DEFAULT_OUT = Path(__file__).parent / "golden.json"
 CANDIDATE_OVERSAMPLE = 2
 MIX_REQUIRED: tuple[ComplexityClass, ...] = ("simple", "complex")
+log = logging.getLogger(__name__)
 
 
 class GoldenCase(Frozen):
@@ -83,13 +85,19 @@ def _candidate_urls(found: Candidates, cloud: Cloud) -> list[str]:
     return list(dict.fromkeys(u for u in urls if u))
 
 
-def check_mix(cases: Sequence[GoldenCase], count: int) -> None:
-    """Raise unless there are `count` cases including a simple one and a complex one."""
+def _missing(cases: Sequence[GoldenCase]) -> list[ComplexityClass]:
     have = {c.complexity for c in cases}
-    missing = [c for c in MIX_REQUIRED if c not in have]
+    return [c for c in MIX_REQUIRED if c not in have]
+
+
+def check_mix(cases: Sequence[GoldenCase], count: int, seen: Sequence[str] = ()) -> None:
+    """Raise unless there are `count` cases including a simple one and a complex one. `seen`
+    lists every derived case as "<complexity> <url>", for the error."""
+    missing = _missing(cases)
     if len(cases) < count or missing:
         raise GoldenSetIncomplete(
-            f"built {len(cases)} of {count} cases; missing complexity classes: {missing or 'none'}"
+            f"built {len(cases)} of {count} cases; missing complexity classes: "
+            f"{missing or 'none'}; derived: {', '.join(seen) or 'none'}"
         )
 
 
@@ -98,7 +106,11 @@ async def build_golden(
 ) -> list[GoldenCase]:
     """Pick candidate pages of the cloud's architecture center, then derive one case from each
     until `count` are built. A page the agent cannot turn into a valid case is skipped, and the
-    next candidate takes its place."""
+    next candidate takes its place; so is a case that would leave no room for the required mix."""
+    if count < len(MIX_REQUIRED):
+        raise GoldenSetIncomplete(
+            f"count {count} cannot hold the mix; use at least {len(MIX_REQUIRED)}"
+        )
     system = f"{ctx.prompts.get(ROLE).text}\n\n{cloud_section(cloud)}"
     tools = tools_for(ctx, cloud).as_langchain_tools(ROLE)
     wanted = count * CANDIDATE_OVERSAMPLE
@@ -113,6 +125,7 @@ async def build_golden(
         tools=tools,
     )
     cases: list[GoldenCase] = []
+    seen: list[str] = []
     for url in _candidate_urls(found, cloud):
         if len(cases) == count:
             break
@@ -126,8 +139,12 @@ async def build_golden(
             )
         except MalformedModelOutput:
             continue
+        seen.append(f"{case.complexity} {url}")
+        if len(cases) + 1 + len(_missing([*cases, case])) > count:
+            log.info("golden case skipped to keep room for the mix: %s %s", case.complexity, url)
+            continue
         cases.append(case.model_copy(update={"reference_url": url, "cloud": cloud}))
-    check_mix(cases, count)
+    check_mix(cases, count, seen)
     return cases
 
 

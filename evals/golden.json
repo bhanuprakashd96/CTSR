@@ -1,0 +1,38 @@
+[
+  {
+    "cloud": "azure",
+    "requirement": "We need a cheap, single-region web application to learn the platform and prove out a prototype before we commit to a production design. Scope and constraints: a small internal pilot user group generating modest, predictable traffic; the site must be served over HTTPS and users must sign in with our corporate directory identity without us writing our own login code; the app reads and writes business records in a relational database, and no database password may be stored in code or connection strings; we want request-level telemetry plus one consolidated health indicator across the app and its database so a tester can see whether the pilot is healthy. Because this is a proof of concept, keep it to one compute instance with no autoscaling, no private networking, no web application firewall, no custom domain or TLS certificate, minimal log retention, and no security add-ons \u2014 the overriding constraint is lowest possible cost, and we accept that the design is not suitable for production.",
+    "complexity": "simple",
+    "reference_url": "https://learn.microsoft.com/azure/architecture/web-apps/app-service/architectures/basic-web-app",
+    "reference_services": [
+      "Azure App Service",
+      "Microsoft Entra ID",
+      "Managed identities for Azure resources",
+      "Azure SQL Database",
+      "Azure Monitor",
+      "Application Insights",
+      "Azure Monitor Log Analytics",
+      "Azure Monitor health models"
+    ],
+    "reference_failure_modes": [
+      "The App Service plan runs on the Standard tier, which does not support availability zones, so App Service becomes unavailable if a problem occurs with the instance, the rack, or the datacenter hosting it.",
+      "SQL Database on the Basic tier does not support zone-redundancy, so data is not replicated across availability zones and committed data can be lost during an outage.",
+      "Deployments can cause downtime because most deployment techniques restart all running instances, and users may see 503 errors during that process.",
+      "Autoscaling is not enabled, so compute must be overprovisioned to handle maximum concurrent demand or the app risks reliability problems from insufficient resources.",
+      "Network privacy is not implemented: the data and management planes for App Service and Azure SQL Server are reachable over the public internet, significantly increasing the attack surface.",
+      "No Azure Web Application Firewall is deployed, so the web application is not protected against common exploits and vulnerabilities.",
+      "Secrets are kept in encrypted app settings during the POC phase, which lacks the centralized governance and access auditing that Key Vault provides.",
+      "Remote debugging and Kudu control-plane endpoints, plus local authentication for FTP and SCM site deployments, can remain enabled if not explicitly disabled before production.",
+      "Microsoft Defender for App Service is not enabled during the POC, so security recommendations and threat detection for the deployment are missing.",
+      "Logging is minimal with a short retention period in Azure Monitor Logs, and log sources that add noise rather than value increase cost if not pruned."
+    ]
+  },
+  {
+    "cloud": "azure",
+    "requirement": "placeholder",
+    "complexity": "complex",
+    "reference_url": "https://learn.microsoft.com/azure/architecture/web-apps/app-service/architectures/baseline-zone-redundant",
+    "reference_services": [],
+    "reference_failure_modes": []
+  }
+]

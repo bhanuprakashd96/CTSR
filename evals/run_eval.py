@@ -278,6 +278,7 @@ def render_report(
 
 
 def write_outputs(result: EvalResult, report: str, out_dir: Path) -> None:
+    out_dir.mkdir(parents=True, exist_ok=True)
     (out_dir / "report.md").write_text(report, encoding="utf-8")
     payload = {
         "scores": result.scores,

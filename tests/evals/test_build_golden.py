@@ -182,6 +182,43 @@ async def test_build_golden_requires_a_simple_and_a_complex_case(s: Settings) ->
         await build_golden(ctx_for(s, runner), "gcp", 2)
 
 
+async def test_build_golden_skips_a_case_that_would_leave_no_room_for_the_mix(
+    s: Settings,
+) -> None:
+    urls = [PAGE.format(x) for x in "abc"]
+    script = [
+        Candidates(urls=urls),
+        case("a", "complex"),
+        case("b", "complex"),
+        case("c", "simple"),
+    ]
+    runner = FakeAgentRunner({"eval_builder": script})
+    cases = await build_golden(ctx_for(s, runner), "gcp", 2)
+    assert [(c.reference_url, c.complexity) for c in cases] == [
+        (PAGE.format("a"), "complex"),
+        (PAGE.format("c"), "simple"),
+    ]
+
+
+async def test_build_golden_names_each_page_label_when_the_mix_is_missing(s: Settings) -> None:
+    script = [Candidates(urls=[PAGE.format("a"), PAGE.format("b")]), case("a", "complex")]
+    script.append(case("b", "complex"))
+    runner = FakeAgentRunner({"eval_builder": script})
+    with pytest.raises(GoldenSetIncomplete) as e:
+        await build_golden(ctx_for(s, runner), "gcp", 2)
+    assert f"complex {PAGE.format('a')}" in str(e.value)
+    assert f"complex {PAGE.format('b')}" in str(e.value)
+
+
+async def test_build_golden_rejects_a_count_too_small_for_the_mix_before_any_call(
+    s: Settings,
+) -> None:
+    runner = FakeAgentRunner({"eval_builder": []})
+    with pytest.raises(GoldenSetIncomplete, match="at least 2"):
+        await build_golden(ctx_for(s, runner), "gcp", 1)
+    assert runner.calls == []
+
+
 async def test_build_golden_fails_when_the_agent_finds_too_few_pages(s: Settings) -> None:
     script = [Candidates(urls=[PAGE.format("a")]), case("a", "simple")]
     runner = FakeAgentRunner({"eval_builder": script})
