@@ -283,6 +283,13 @@ def cached_embedder(
     return cached
 
 
+NO_MATCH_HINT = (
+    "No passage matched the query; the page text from `offset` follows. Read on with "
+    "`next_offset`, or try one query with different words; fetching the same query again "
+    "returns the same result."
+)
+
+
 def page_json(
     page: FetchedPage,
     max_chars: int,
@@ -300,6 +307,7 @@ def page_json(
         if passages:
             return json.dumps({**data, "query": query, "passages": passages})
         data["query_matched"] = False
+        data["hint"] = NO_MATCH_HINT
     start = min(max(offset, 0), total)
     end = start + max_chars
     data["offset"] = start

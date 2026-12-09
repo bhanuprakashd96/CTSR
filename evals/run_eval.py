@@ -27,7 +27,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command
 
 from csa.cloud.profiles import profile_for, source_map_for, tools_for
-from csa.config import load_settings, load_thresholds
+from csa.config import RUN_MODES, load_settings, load_thresholds
 from csa.context import RunContext
 from csa.graph.build import build_graph, production_context
 from csa.graph.state import effective_profile
@@ -288,10 +288,15 @@ def render_report(
     return "\n".join(lines) + "\n"
 
 
-def write_outputs(result: EvalResult, report: str, out_dir: Path) -> None:
+def write_outputs(
+    result: EvalResult, report: str, out_dir: Path, run_mode: str = RUN_MODES[0]
+) -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
-    (out_dir / "report.md").write_text(report, encoding="utf-8")
+    title, _, rest = report.partition("\n")
+    marked = f"{title}\n\nRun mode: {run_mode}\n{rest}"
+    (out_dir / "report.md").write_text(marked, encoding="utf-8")
     payload = {
+        "run_mode": run_mode,
         "scores": result.scores,
         "usage": result.usage,
         "cases": [
@@ -471,7 +476,9 @@ async def _main(args: argparse.Namespace, factory: RunnerFactory) -> int:
         else find_regressions(result.scores, baseline, tolerance)
         + find_token_regressions(result.usage, baseline_usage, args.token_tolerance)
     )
-    write_outputs(result, render_report(result, baseline, tolerance, regressions), args.out_dir)
+    report = render_report(result, baseline, tolerance, regressions)
+    mode = load_settings().run_mode
+    write_outputs(result, report, args.out_dir, run_mode=mode)
     if args.write_baseline:
         payload = {"scores": result.scores, "usage": result.usage}
         args.baseline.write_text(json.dumps(payload, indent=2) + "\n")

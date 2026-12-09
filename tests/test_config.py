@@ -1,4 +1,5 @@
 from pathlib import Path
+from typing import Any
 
 import pytest
 import yaml
@@ -6,9 +7,11 @@ import yaml
 from csa.config import ConfigError, Settings, config_hash, load_settings, model_for
 
 
-def test_missing_models_are_all_named(default_yaml: Path) -> None:
+def test_missing_models_are_all_named(default_yaml: Path, tmp_path: Path) -> None:
+    bare = tmp_path / "csa.yaml"  # no modes/ beside it, so no mode supplies the models
+    bare.write_text(default_yaml.read_text())
     with pytest.raises(ConfigError) as e:
-        load_settings(default_yaml, {})
+        load_settings(bare, {})
     assert "models.reasoning" in str(e.value) and "models.fast" in str(e.value)
     assert "GOOGLE_API_KEY" not in str(e.value) and "embedding" not in str(e.value)
 
@@ -37,7 +40,7 @@ def test_env_override_beats_yaml(default_yaml: Path, full_env: dict[str, str]) -
 def test_shipped_defaults(s: Settings) -> None:
     assert s.review.max_debate_rounds == 3
     assert s.review.max_external_rounds == 3
-    assert s.review.max_clarification_rounds == 2
+    assert s.review.max_clarification_rounds == 1  # smart mode
     assert s.grounding.max_evidence_age_days["price"] == 7
     assert s.resilience.run_model_call_ceiling == 20000
     assert s.resilience.max_tool_turns == 12
@@ -145,3 +148,57 @@ def test_blank_env_override_keeps_yaml_value(
     path.write_text(yaml.safe_dump(cfg))
     got = load_settings(path, {**full_env, "CSA__MODELS__REASONING": ""})
     assert got.models.reasoning == "from-yaml"
+
+
+@pytest.mark.parametrize(
+    "key", ["CSA__RESILIENCE__STAGE_TIMEOUTS_S__FRAMING", "CSA__RESILIENCE__ROLE_TIMEOUTS__EDGE"]
+)
+def test_a_timeout_of_zero_is_a_config_error(
+    default_yaml: Any, full_env: dict[str, str], key: str
+) -> None:
+    with pytest.raises(ConfigError):
+        load_settings(default_yaml, {**full_env, key: "0"})
+
+
+def test_smart_is_the_default_run_mode(default_yaml: Any, full_env: dict[str, str]) -> None:
+    s = load_settings(default_yaml, full_env)
+    assert s.run_mode == "smart"
+    assert s.resilience.role_tool_turns["ideation"] == 5
+    assert s.resilience.revision_tools == ("fetch_official_page", "verify_claim")
+    assert s.review.max_clarification_rounds == 1
+
+
+def test_deep_mode_keeps_the_full_research_budget(
+    default_yaml: Any, full_env: dict[str, str]
+) -> None:
+    s = load_settings(default_yaml, {**full_env, "CSA_RUN_MODE": "deep"})
+    assert s.run_mode == "deep"
+    assert s.resilience.role_tool_turns == {} and s.resilience.revision_tools is None
+    assert s.review.max_clarification_rounds == 2
+    smart = load_settings(default_yaml, full_env).resilience
+    assert s.resilience.model_timeout_s > smart.model_timeout_s
+    assert all(s.resilience.stage_timeouts_s[k] >= v for k, v in smart.stage_timeouts_s.items())
+
+
+def test_env_overrides_beat_the_run_mode(default_yaml: Any, full_env: dict[str, str]) -> None:
+    env = {**full_env, "CSA_RUN_MODE": "deep", "CSA__REVIEW__MAX_CLARIFICATION_ROUNDS": "0"}
+    assert load_settings(default_yaml, env).review.max_clarification_rounds == 0
+
+
+def test_an_unknown_run_mode_is_a_config_error(default_yaml: Any, full_env: dict[str, str]) -> None:
+    with pytest.raises(ConfigError, match="CSA_RUN_MODE"):
+        load_settings(default_yaml, {**full_env, "CSA_RUN_MODE": "turbo"})
+
+
+def test_run_mode_is_not_an_env_override(default_yaml: Any, full_env: dict[str, str]) -> None:
+    with pytest.raises(ConfigError, match="CSA_RUN_MODE"):
+        load_settings(default_yaml, {**full_env, "CSA__RUN_MODE": "deep"})
+
+
+def test_a_missing_mode_file_is_a_config_error(
+    default_yaml: Path, full_env: dict[str, str], tmp_path: Path
+) -> None:
+    bare = tmp_path / "csa.yaml"
+    bare.write_text(default_yaml.read_text())
+    with pytest.raises(ConfigError, match="modes/deep.yaml"):
+        load_settings(bare, {**full_env, "CSA_RUN_MODE": "deep"})

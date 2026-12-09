@@ -157,3 +157,13 @@ async def test_feasibility_surfaces_early_budget_conflict(
     assert conflict["origin"] == "feasibility"
     assert conflict["gap_usd"] == 20457.0
     assert conflict["cheapest_option"]["expected_monthly_usd"] == 23457.0
+
+
+async def test_the_revision_gets_only_the_configured_verification_tools(
+    make_grounded_ctx: MakeGroundedCtx, run_node: Callable[..., Any]
+) -> None:
+    dup = output(complexity(), complexity())
+    _, runner = await run(make_grounded_ctx, run_node, dup, output())
+    first, revision = runner.calls[0][4], runner.calls[1][4]
+    assert len(first) > 2
+    assert set(revision) <= {"fetch_official_page", "verify_claim"} and revision

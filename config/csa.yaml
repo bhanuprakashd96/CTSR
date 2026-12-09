@@ -42,16 +42,43 @@ grounding:
     cache_max_mb: 100
 
 resilience:
-  model_timeout_s: 120
+  # One model attempt's limit, by role; a role not listed gets model_timeout_s. After a timeout
+  # the next attempt's limit is multiplied by timeout_escalation, up to max_model_timeout_s.
+  model_timeout_s: 60
   role_timeouts:
-    ideation: 240
-    feasibility: 300
-    gcp_lead: 240
-    aws_lead: 240
-    azure_lead: 240
+    framing: 90
+    ideation: 90
+    feasibility: 150   # its final answer has taken up to 290 s; the retry gets 300
+    gcp_lead: 120
+    aws_lead: 120
+    azure_lead: 120
+  timeout_escalation: 2.0
+  max_model_timeout_s: 300
+  max_attempts_per_request: 3   # hard cap on attempts for one model request: retries, overload retries and fallbacks together
+  # Wall-clock deadline for each graph stage; past it the run ends at the composer, resumable.
+  stage_timeout_s: 900   # stages not listed below (the review gates)
+  stage_timeouts_s:
+    intake: 600
+    refine: 600
+    requirement_placement: 600
+    framing: 600
+    ask_missing_facts: 60
+    decomposition_gate: 120
+    compliance_gate: 300
+    register_requirements: 60
+    ideation: 900
+    feasibility: 900
+    cloud_design: 1800
+    cost_review: 600
+    budget_gate: 120
+    review_board: 900
+    external_rebut: 600
+    external_review: 900
+    planning: 900
+    composer: 900
   retry_backoff_s: 2.0   # first retry delay; doubles per retry up to 60 s, or the provider's Retry-After
-  rate_limit_retries: 4   # extra retries of the same model when the provider answers 429 or 503
-  max_concurrent_model_calls: 12   # model requests in flight per process, shared by every agent
+  rate_limit_retries: 2   # extra retries of the same model on 429 or 503, within max_attempts_per_request
+  max_concurrent_model_calls: 24   # model requests in flight per process, shared by every agent
   max_schema_revisions: 2   # repair turns for output that fails its schema; each shows the rejected answer
   tool_timeout_s: 30
   lead_extra_tool_turns: 40   # design lead's tool-turn cap is 2 per coverage group plus this

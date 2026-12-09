@@ -529,3 +529,28 @@ async def test_policy_blocks_general_purpose_subagent(s: Settings) -> None:
     assert isinstance(blocked, ToolMessage) and blocked.status == "error"
     allowed = await policy.awrap_tool_call(Req({"subagent_type": "edge"}), ok)  # type: ignore[arg-type]
     assert isinstance(allowed, ToolMessage) and allowed.content == "ok"
+
+
+def test_a_role_gets_its_own_research_turn_cap(default_yaml: Any, full_env: dict[str, str]) -> None:
+    from csa.config import load_settings
+
+    s = load_settings(
+        default_yaml,
+        {**full_env, "CSA__RESILIENCE__ROLE_TOOL_TURNS__IDEATION": "5",
+         "CSA__RESILIENCE__MAX_TOOL_TURNS": "12"},
+    )  # fmt: skip
+
+    def cap(role: str) -> int:
+        stack = middleware_for(role, make_ctx(s, Source()))
+        return next(m for m in stack if isinstance(m, ToolTurnLimitMiddleware))._max_turns
+
+    assert (cap("ideation"), cap("ciso")) == (5, 12)
+
+
+def test_shipped_research_turn_caps(default_yaml: Any, full_env: dict[str, str]) -> None:
+    from csa.config import load_settings
+    from csa.schemas.decision import COVERAGE_GROUPS
+
+    turns = load_settings(default_yaml, full_env).resilience.role_tool_turns
+    assert (turns["framing"], turns["ideation"], turns["feasibility"]) == (3, 5, 6)
+    assert all(turns[g] == 8 for g in COVERAGE_GROUPS)

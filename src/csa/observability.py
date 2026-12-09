@@ -55,8 +55,9 @@ def log_event(
     role: str | None = None,
     latency_ms: float | None = None,
     error: str | None = None,
+    **fields: Any,
 ) -> None:
-    """Write one JSON log line to stdout."""
+    """Write one JSON log line to stdout; `fields` are event-specific extras."""
     line = {
         "event": event,
         "thread_id": thread_id,
@@ -64,6 +65,7 @@ def log_event(
         "role": role,
         "latency_ms": latency_ms,
         "error": error,
+        **fields,
     }
     sys.stdout.write(json.dumps(line) + "\n")
     sys.stdout.flush()

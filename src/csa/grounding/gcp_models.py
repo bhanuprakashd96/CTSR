@@ -41,6 +41,7 @@ class GcpModelCatalog:
         headers = {"Authorization": f"Bearer {await self._token_provider()}"}
         models: list[PublisherModel] = []
         token = ""
+        seen: set[str] = set()
         while True:
             response = await self._client.get(
                 f"{BASE_URL}/publishers/{publisher}/models",
@@ -66,5 +67,6 @@ class GcpModelCatalog:
                     )
                 )
             token = body.get("nextPageToken", "")
-            if not token:
+            if not token or token in seen:  # a repeated token would page forever
                 return models
+            seen.add(token)

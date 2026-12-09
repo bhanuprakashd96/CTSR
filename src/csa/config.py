@@ -7,7 +7,7 @@ import json
 import os
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError
@@ -17,6 +17,10 @@ from sitemapper.models import MapConfig
 ENV_PREFIX = "CSA__"
 DEFAULT_CONFIG_PATH = Path("config/csa.yaml")
 TOOL_POLICY_FILE = "tool_policy.yaml"
+RUN_MODE_ENV = "CSA_RUN_MODE"
+RUN_MODES = ("smart", "deep")
+MODES_DIR = "modes"
+RunMode = Literal["smart", "deep"]
 TIERS = ("reasoning", "fast")
 REQUIRED_PARAMS = ("models.reasoning", "models.fast")
 WEB_SEARCH_KEY = "CSA_WEB_SEARCH_API_KEY"
@@ -35,6 +39,9 @@ class Models(_Frozen):
     fast: str
     overrides: dict[str, str]
     fallbacks: dict[str, tuple[str, ...]]
+    # per tier: how much hidden reasoning a relay model may spend (none, low, medium, high);
+    # a tier not listed uses the model's default
+    reasoning_effort: dict[str, Literal["none", "low", "medium", "high"]] = {}
     embedding_model: str | None = None
     embedding_dims: int | None = None
     # tool: the answer is a tool call (any tool-calling model); provider: the provider enforces
@@ -76,14 +83,24 @@ class Grounding(_Frozen):
     docs_map: MapConfig = MapConfig()
 
 
+PositiveSeconds = Annotated[float, Field(gt=0)]
+
+
 class Resilience(_Frozen):
     model_timeout_s: float = Field(gt=0)
     tool_timeout_s: float = Field(gt=0)
     max_tool_turns: int = Field(ge=1)
+    role_tool_turns: dict[str, Annotated[int, Field(ge=1)]] = {}
+    revision_tools: tuple[str, ...] | None = None
     run_model_call_ceiling: int = Field(ge=1)
     run_spend_limit_usd: float | None = Field(default=None, ge=0)
     model_usd_per_mtok: dict[str, float]
-    role_timeouts: dict[str, float] = {}
+    role_timeouts: dict[str, PositiveSeconds] = {}
+    timeout_escalation: float = Field(default=2.0, ge=1)
+    max_model_timeout_s: float = Field(default=300.0, gt=0)
+    max_attempts_per_request: int = Field(default=3, ge=1)
+    stage_timeout_s: float = Field(default=900.0, gt=0)
+    stage_timeouts_s: dict[str, PositiveSeconds] = {}
     retry_backoff_s: float = Field(default=0.25, ge=0)
     max_concurrent_model_calls: int = Field(default=4, ge=0)
     lead_extra_tool_turns: int = Field(default=40, ge=0)
@@ -192,6 +209,7 @@ class Secrets(_Frozen):
 
 
 class Settings(_Frozen):
+    run_mode: RunMode = "smart"
     models: Models
     review: Review
     grounding: Grounding
@@ -234,6 +252,34 @@ def _with_default_tool_policy(data: dict[str, Any], config_path: Path) -> dict[s
     hooks = dict(data.get("hooks") or {})
     hooks["tool_policy"] = {**_read_yaml(policy_path), **(hooks.get("tool_policy") or {})}
     return {**data, "hooks": hooks}
+
+
+def _merged(base: dict[str, Any], overlay: Mapping[str, Any]) -> dict[str, Any]:
+    """`base` with `overlay` laid over it: mappings merge key by key, other values replace."""
+    out = dict(base)
+    for key, value in overlay.items():
+        both = isinstance(value, Mapping) and isinstance(out.get(key), dict)
+        out[key] = _merged(out[key], value) if both else value
+    return out
+
+
+def _with_run_mode(
+    data: dict[str, Any], config_path: Path, env: Mapping[str, str]
+) -> dict[str, Any]:
+    """Lay `modes/<mode>.yaml` (beside the config file) over the config. The mode comes from
+    CSA_RUN_MODE, else the config's `run_mode`, else smart. A chosen mode must have its file;
+    the default mode without one runs the config as it is."""
+    if f"{ENV_PREFIX}RUN_MODE" in env:
+        raise ConfigError(f"set the run mode with {RUN_MODE_ENV}, not {ENV_PREFIX}RUN_MODE")
+    chosen = env.get(RUN_MODE_ENV) or data.get("run_mode")
+    mode = chosen or RUN_MODES[0]
+    if mode not in RUN_MODES:
+        raise ConfigError(f"{RUN_MODE_ENV} must be one of {RUN_MODES}, not {mode!r}")
+    overlay_path = config_path.parent / MODES_DIR / f"{mode}.yaml"
+    if chosen and not overlay_path.is_file():
+        raise ConfigError(f"run mode {mode!r} has no {MODES_DIR}/{mode}.yaml beside {config_path}")
+    overlay = _read_yaml(overlay_path) if overlay_path.is_file() else {}
+    return {**_merged(data, overlay), "run_mode": mode}
 
 
 def _apply_env_overrides(data: dict[str, Any], env: Mapping[str, str]) -> dict[str, Any]:
@@ -288,9 +334,8 @@ def load_settings(
 ) -> Settings:
     """Load YAML, apply CSA__ env overrides, attach env secrets; raise ConfigError naming
     every missing secret and unset required parameter."""
-    data = _apply_env_overrides(
-        _with_default_tool_policy(_read_yaml(config_path), config_path), env
-    )
+    base = _with_default_tool_policy(_read_yaml(config_path), config_path)
+    data = _apply_env_overrides(_with_run_mode(base, config_path, env), env)
     secrets = _secrets_from_env(env)
 
     problems = [

@@ -13,6 +13,7 @@ from typing import Any, Literal
 
 from langchain_core.messages import AIMessage, HumanMessage
 from langgraph.config import get_config, get_store
+from langgraph.store.base import BaseStore
 
 from csa.cloud.profiles import library_for_cloud, role_skill_paths
 from csa.config import config_hash
@@ -33,6 +34,7 @@ from csa.memory.versions import (
 from csa.program.model import Program
 from csa.program.service import Flag, program_markdown, program_view
 from csa.review.external import final_blockers
+from csa.runtime.stage_cache import load_design_files_checkpoint
 from csa.schemas.design import CloudDesign
 from csa.schemas.manifest import RunManifest
 from csa.schemas.profile import OrgProfile
@@ -44,6 +46,7 @@ Status = Literal["draft", "final", "incomplete"]
 TRIGGER_CHARS = 200
 SUMMARY_INDEX = ["summary"]
 PROGRAM_FILE = "program.md"
+PARTIAL_DIR = "partial"
 
 
 def design_status(state: DesignState) -> Status:
@@ -209,6 +212,27 @@ def _chat_summary(
     return "\n".join([*lines, *impact])
 
 
+async def _write_partial_files(
+    store: BaseStore, org: str, thread: str, run_seq: int | str, out: Path
+) -> list[str]:
+    """Copy the failed stage's checkpointed design files (finished specialists' decisions and
+    artefacts) under `out/partial/`, so an incomplete package keeps the work done so far."""
+    files = await load_design_files_checkpoint(store, org_id=org, thread_id=thread, run_seq=run_seq)
+    root = (out / PARTIAL_DIR).resolve()
+    written: list[str] = []
+    for name, content in sorted(files.items()):
+        try:
+            target = (root / name.lstrip("/")).resolve()
+            if target == root or not target.is_relative_to(root):
+                continue  # a stored path must not escape the package
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(content, encoding="utf-8")
+        except (OSError, ValueError):
+            continue  # one unwritable path must not cost the rest of the partial package
+        written.append(target.relative_to(out.resolve()).as_posix())
+    return written
+
+
 async def composer_node(state: DesignState, *, ctx: RunContext) -> dict[str, Any]:
     store, org, project = get_store(), state["org_id"], state["project_id"]
     thread = get_config()["configurable"]["thread_id"]
@@ -249,12 +273,14 @@ async def composer_node(state: DesignState, *, ctx: RunContext) -> dict[str, Any
         (out / PROGRAM_FILE).write_text(program_markdown(program, project, flags), "utf-8")
     notes: list[str] = []
     if status == "incomplete":
+        partial = await _write_partial_files(store, org, thread, state["run_seq"], out)
         (out / "status.json").write_text(
             json.dumps(
                 {
                     "status": "incomplete",
                     "error": state.get("error"),
                     "failed_stage": state.get("failed_stage"),
+                    "partial_files": partial,
                     "project_id": project,
                     "thread_id": thread,
                     "resume_command": f"csa resume --thread {thread}",
@@ -263,12 +289,10 @@ async def composer_node(state: DesignState, *, ctx: RunContext) -> dict[str, Any
             ),
             encoding="utf-8",
         )
-        notes.append("composer: skipped DOCX/HTML export because the run is incomplete")
-    else:
-        try:
-            export_package(out, ctx.settings)
-        except (OSError, RuntimeError) as e:
-            notes.append(f"composer: document export failed: {e}")
+    try:
+        export_package(out, ctx.settings)
+    except (OSError, RuntimeError) as e:
+        notes.append(f"composer: document export failed: {e}")
     saved = await save_version(store, org, project, draft, run_key)
     await _store_summary(state, saved)
     spend = await ctx.budget.summary(store, org, thread, state["run_seq"])

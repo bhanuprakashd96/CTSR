@@ -1,0 +1,30 @@
+# Smart run: short and fast. Laid over csa.yaml when CSA_RUN_MODE=smart (the default).
+models:   # fastest tested model with reliable tool calls; hidden reasoning kept low
+  reasoning: opencode:claude-haiku-5-5
+  fast: opencode:claude-haiku-5-5
+  reasoning_effort: {reasoning: low, fast: none}
+
+resilience:
+  role_tool_turns:   # research-turn caps; a role not listed gets max_tool_turns
+    framing: 3
+    ideation: 5
+    feasibility: 6
+    non_functional_targets: 8
+    foundation: 8
+    identity_access: 8
+    edge: 8
+    compute_infra: 8
+    ai_platform: 8
+    data: 8
+    integration: 8
+    security_compliance: 8
+    delivery: 8
+    operations: 8
+    quality: 8
+    output: 8
+    resilience: 8
+  # A grounded stage's evidence-defect revision may only re-check claims, not research again.
+  revision_tools: [fetch_official_page, verify_claim]
+
+review:
+  max_clarification_rounds: 1

@@ -37,7 +37,7 @@ from csa.memory.versions import list_versions
 from csa.requirements.intake import IntakeResult, classify_intake
 from csa.requirements.registry import RequirementRegistry
 from csa.requirements.trace import TraceIndex
-from csa.runtime.attempts import build_model
+from csa.runtime.attempts import build_model, timeout_for
 from csa.schemas.base import Frozen
 from csa.schemas.decision import DecisionRecord
 from csa.schemas.manifest import Objection
@@ -79,7 +79,12 @@ def refine_middleware(settings: Settings) -> list[AgentMiddleware]:
     cfg = settings.refinement
     return [
         SummarizationMiddleware(
-            build_model(settings, model_for(settings, ROLE, "fast")),
+            build_model(
+                settings,
+                model_for(settings, ROLE, "fast"),
+                tier="fast",
+                timeout_s=timeout_for(settings, ROLE),
+            ),
             trigger=("tokens", cfg.summarize_trigger_tokens),
             keep=("messages", cfg.summarize_keep_messages),
         )

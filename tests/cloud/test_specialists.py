@@ -16,7 +16,7 @@ from csa.config import Settings
 from csa.context import RunContext
 from csa.grounding.source_map import SourceMap
 from csa.hooks.audit import AuditMiddleware
-from csa.runtime.attempts import AttemptBudgetMiddleware
+from csa.runtime.attempts import AttemptBudgetMiddleware, client_timeout
 from csa.schemas.decision import COVERAGE_GROUPS, CoverageArea
 from csa.schemas.profile import OrgProfile
 from tests.conftest import REPO_ROOT
@@ -40,7 +40,7 @@ def test_one_specialist_per_group_with_fast_model_skills_sources_and_guardrails(
     assert [sp["name"] for sp in found] == list(COVERAGE_GROUPS)
     data = next(sp for sp in found if sp["name"] == "data")
     assert data["model"].model == "fast-x"
-    assert data["model"].timeout == s.resilience.model_timeout_s
+    assert data["model"].timeout == client_timeout(s, "data")
     assert isinstance(data["middleware"][0], AttemptBudgetMiddleware)
     assert any(isinstance(m, AuditMiddleware) for m in data["middleware"])
     assert data["skills"] == ["/skills/data/"]
@@ -104,7 +104,7 @@ def test_factory_builds_lead_without_checkpointer_and_with_budget_first(
     )
     assert seen["checkpointer"] is False
     assert seen["model"].model == "reasoning-x"
-    assert seen["model"].timeout == s.resilience.role_timeouts["gcp_lead"]
+    assert seen["model"].timeout == client_timeout(s, "gcp_lead")
     assert isinstance(seen["middleware"][0], AttemptBudgetMiddleware)
     assert [sp["name"] for sp in seen["subagents"]] == ["edge"]
     assert seen["skills"] == ["/skills/gcp_lead/"]
@@ -231,7 +231,8 @@ async def test_a_failed_specialist_returns_an_error_to_the_lead_instead_of_endin
 
     msg = await SpecialistFailureMiddleware().awrap_tool_call(_task_request(), failing)
     assert msg.status == "error" and msg.tool_call_id == "c1"
-    assert "resilience" in msg.text and "again" in msg.text
+    assert "resilience" in msg.text and "again now" in msg.text
+    assert "decision files are kept" in msg.text
 
 
 @pytest.mark.parametrize(

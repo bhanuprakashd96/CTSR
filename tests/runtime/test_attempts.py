@@ -70,7 +70,7 @@ async def test_fallback_model_used_on_second_attempt(
 
     def fake_init(model_id: str, **kwargs: Any) -> ScriptedChatModel:
         built.append(model_id)
-        assert kwargs["max_retries"] == 0 and kwargs["timeout"] == 120
+        assert kwargs["max_retries"] == 0 and kwargs["timeout"] == 300
         return fallback
 
     monkeypatch.setattr(attempts, "init_chat_model", fake_init)
@@ -223,7 +223,7 @@ def test_build_model_routes_deeprelay_to_openai_compatible_endpoint(
         (
             "deeprelay/deepseek-v4.1-flash",
             {
-                "timeout": 120.0,
+                "timeout": 300.0,
                 "max_retries": 0,
                 "model_provider": "openai",
                 "base_url": attempts.DEEPRELAY_BASE_URL,
@@ -249,7 +249,7 @@ def test_build_model_routes_opencode_to_go_with_a_session_header(
         (
             "deepseek-v4.1-flash",
             {
-                "timeout": 120.0,
+                "timeout": 300.0,
                 "max_retries": 0,
                 "model_provider": "openai",
                 "base_url": attempts.OPENCODE_BASE_URL,
@@ -400,12 +400,13 @@ def test_role_timeout_propagates_to_build_model(
         {
             **full_env,
             "CSA__RESILIENCE__MODEL_TIMEOUT_S": "90",
-            "CSA__RESILIENCE__ROLE_TIMEOUTS__FEASIBILITY": "180",
+            "CSA__RESILIENCE__ROLE_TIMEOUTS__FEASIBILITY": "400",
+            "CSA__RESILIENCE__MAX_MODEL_TIMEOUT_S": "200",
         },
     )
     attempts.build_model(settings, "google_genai:x", role="feasibility")
     attempts.build_model(settings, "google_genai:y", role="framing")
-    assert timeouts == [180.0, 90.0]
+    assert timeouts == [400.0, 200.0]  # the client allows the longest attempt
 
 
 async def test_openai_connection_error_is_transient_and_retried(
@@ -443,6 +444,7 @@ def throttle_settings(
             **full_env,
             "CSA__RESILIENCE__RATE_LIMIT_RETRIES": str(retries),
             "CSA__RESILIENCE__RETRY_BACKOFF_S": backoff,
+            "CSA__RESILIENCE__MAX_ATTEMPTS_PER_REQUEST": "10",
         },
     )
 
@@ -555,9 +557,171 @@ async def test_a_fallback_model_starts_its_backoff_afresh(
             "CSA__MODELS__FALLBACKS__REASONING": f"[{FALLBACK_ID}]",
             "CSA__RESILIENCE__RATE_LIMIT_RETRIES": "2",
             "CSA__RESILIENCE__RETRY_BACKOFF_S": "2",
+            "CSA__RESILIENCE__MAX_ATTEMPTS_PER_REQUEST": "10",
         },
     )
     fallback = ScriptedChatModel(script=[FINAL])
     monkeypatch.setattr(attempts, "init_chat_model", lambda *_, **__: fallback)
     await invoke(make_agent(ScriptedChatModel(script=[Throttled()] * 3), settings))
     assert delays == [2.0, 4.0, 2.0] and fallback.requests == 1
+
+
+def attempt_settings(default_yaml: Any, full_env: dict[str, str], **values: str) -> Settings:
+    env = {f"CSA__RESILIENCE__{k.upper()}": v for k, v in values.items()}
+    return load_settings(default_yaml, {**full_env, **env})
+
+
+async def test_a_timed_out_attempt_is_retried_with_a_longer_timeout(
+    default_yaml: Any, full_env: dict[str, str]
+) -> None:
+    import asyncio
+
+    settings = attempt_settings(
+        default_yaml, full_env, model_timeout_s="0.05", timeout_escalation="4",
+        max_model_timeout_s="1",
+    )  # fmt: skip
+    mw = AttemptBudgetMiddleware(settings)
+    started: list[float] = []
+
+    async def slow_handler(_: Any) -> Any:
+        started.append(asyncio.get_running_loop().time())
+        await asyncio.sleep(0.1)  # longer than the first limit, inside the escalated one
+        return "ok"
+
+    assert await mw.awrap_model_call(None, slow_handler) == "ok"  # type: ignore[arg-type]
+    assert len(started) == 2
+
+
+async def test_escalated_timeouts_stop_at_the_ceiling(
+    default_yaml: Any, full_env: dict[str, str]
+) -> None:
+    settings = attempt_settings(
+        default_yaml, full_env, model_timeout_s="10", timeout_escalation="4",
+        max_model_timeout_s="25",
+    )  # fmt: skip
+    mw = AttemptBudgetMiddleware(settings)
+    assert [mw._attempt_timeout(10.0, n) for n in range(3)] == [10.0, 25.0, 25.0]
+
+
+async def test_a_role_timeout_above_the_ceiling_is_kept(
+    default_yaml: Any, full_env: dict[str, str]
+) -> None:
+    settings = attempt_settings(default_yaml, full_env, max_model_timeout_s="25")
+    mw = AttemptBudgetMiddleware(settings)
+    assert mw._attempt_timeout(60.0, 0) == 60.0 and mw._attempt_timeout(60.0, 2) == 60.0
+
+
+async def test_every_model_request_makes_at_most_max_attempts(
+    default_yaml: Any, full_env: dict[str, str]
+) -> None:
+    settings = attempt_settings(
+        default_yaml, full_env, rate_limit_retries="4", max_attempts_per_request="3"
+    )
+    primary = ScriptedChatModel(script=[Throttled()] * 10)
+    with pytest.raises(AllModelsFailed):
+        await invoke(make_agent(primary, settings))
+    assert primary.requests == 3
+
+
+async def test_max_attempts_also_caps_a_fallback_chain(
+    default_yaml: Any, full_env: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings = load_settings(
+        default_yaml,
+        {
+            **full_env,
+            "CSA__RESILIENCE__MAX_ATTEMPTS_PER_REQUEST": "2",
+            "CSA__MODELS__FALLBACKS__REASONING": "[fb-1, fb-2]",
+        },
+    )
+    built: list[str] = []
+
+    def fake_init(model_id: str, **_: Any) -> ScriptedChatModel:
+        built.append(model_id)
+        return ScriptedChatModel(script=[TimeoutError(model_id)])
+
+    monkeypatch.setattr(attempts, "init_chat_model", fake_init)
+    with pytest.raises(AllModelsFailed):
+        await invoke(make_agent(ScriptedChatModel(script=[TimeoutError("p")]), settings))
+    assert built == ["fb-1"]
+
+
+def test_shipped_config_allows_three_attempts_per_request(
+    default_yaml: Any, full_env: dict[str, str]
+) -> None:
+    assert load_settings(default_yaml, full_env).resilience.max_attempts_per_request == 3
+
+
+async def test_overload_retries_leave_an_attempt_for_the_fallback(
+    default_yaml: Any, full_env: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings = load_settings(
+        default_yaml,
+        {
+            **full_env,
+            "CSA__MODELS__FALLBACKS__REASONING": f"[{FALLBACK_ID}]",
+            "CSA__RESILIENCE__RATE_LIMIT_RETRIES": "4",
+            "CSA__RESILIENCE__MAX_ATTEMPTS_PER_REQUEST": "3",
+        },
+    )
+    fallback = ScriptedChatModel(script=[FINAL])
+    monkeypatch.setattr(attempts, "init_chat_model", lambda *_a, **_k: fallback)
+    primary = ScriptedChatModel(script=[Throttled()] * 5)
+    result = await invoke(make_agent(primary, settings))
+    assert result["structured_response"].answer == "done"
+    assert (primary.requests, fallback.requests) == (2, 1)
+
+
+def test_an_explicit_client_timeout_overrides_the_ceiling(
+    default_yaml: Any, full_env: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: list[float] = []
+    monkeypatch.setattr(
+        attempts, "init_chat_model", lambda _m, **kw: seen.append(kw["timeout"]) or None
+    )
+    attempts.build_model(load_settings(default_yaml, full_env), "google_genai:x", timeout_s=30)
+    assert seen == [30]
+
+
+def test_a_relay_model_gets_its_tiers_reasoning_effort(
+    default_yaml: Any, full_env: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: list[dict[str, Any]] = []
+    monkeypatch.setattr(attempts, "init_chat_model", lambda _m, **kw: seen.append(kw))
+    env = {**full_env, "OPENCODE_API_KEY": "oc_test",
+           "CSA__MODELS__REASONING_EFFORT__FAST": "none"}  # fmt: skip
+    settings = load_settings(default_yaml, env)
+    attempts.build_model(settings, "opencode:m", tier="fast")
+    attempts.build_model(settings, "opencode:m")
+    attempts.build_model(settings, "google_genai:g", tier="fast")
+    assert seen[0]["reasoning_effort"] == "none"
+    assert "reasoning_effort" not in seen[1] and "reasoning_effort" not in seen[2]
+
+
+def test_shipped_modes_pick_fast_models_for_smart_and_strong_ones_for_deep(
+    default_yaml: Any,
+) -> None:
+    smart = load_settings(default_yaml, {}).models
+    deep = load_settings(default_yaml, {"CSA_RUN_MODE": "deep"}).models
+    assert smart.reasoning == smart.fast == "opencode:claude-haiku-5-5"
+    assert smart.reasoning_effort == {"reasoning": "low", "fast": "none"}
+    assert deep.reasoning == "opencode:gpt-6-luna" and deep.reasoning_effort == {}
+
+
+async def test_each_model_call_logs_its_tokens_and_queue_wait(
+    s: Settings, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import json
+
+    from langchain_core.messages import AIMessage
+
+    usage = {"input_tokens": 900, "output_tokens": 120, "total_tokens": 1020,
+             "output_token_details": {"reasoning": 80}}  # fmt: skip
+
+    async def handler(_: Any) -> ModelResponse[Any]:
+        return ModelResponse(result=[AIMessage(content="ok", usage_metadata=usage)])
+
+    await AttemptBudgetMiddleware(s).awrap_model_call(None, handler)  # type: ignore[arg-type]
+    [line] = [json.loads(x) for x in capsys.readouterr().out.splitlines() if "model_call" in x]
+    assert (line["input_tokens"], line["output_tokens"], line["reasoning_tokens"]) == (900, 120, 80)
+    assert line["wait_ms"] >= 0

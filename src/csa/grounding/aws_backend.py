@@ -137,14 +137,16 @@ class AwsBackend:
             try:
                 codes: list[str] = []
                 token = ""
+                seen: set[str] = set()
                 while True:
                     response = await asyncio.to_thread(
                         self._pricing.describe_services, **({"NextToken": token} if token else {})
                     )
                     codes += [s["ServiceCode"] for s in response["Services"]]
                     token = response.get("NextToken", "")
-                    if not token:
+                    if not token or token in seen:  # a repeated token would page forever
                         return codes
+                    seen.add(token)
             except (NoCredentialsError, PartialCredentialsError):
                 if self._client is None:
                     raise
@@ -178,6 +180,7 @@ class AwsBackend:
                 ]
             items: list[dict[str, Any]] = []
             token = ""
+            seen: set[str] = set()
             for _ in range(MAX_PRICE_PAGES):
                 response = await asyncio.to_thread(
                     self._pricing.get_products,
@@ -186,8 +189,9 @@ class AwsBackend:
                 )
                 items += [json.loads(p) for p in response["PriceList"]]
                 token = response.get("NextToken", "")
-                if not token:
+                if not token or token in seen:  # a repeated token would page forever
                     break
+                seen.add(token)
         except (NoCredentialsError, PartialCredentialsError):
             if self._client is None:
                 raise

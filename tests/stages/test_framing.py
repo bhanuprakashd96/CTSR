@@ -137,17 +137,16 @@ async def test_past_design_summaries_in_framing_prompt(
 async def test_clarification_capped_then_gaps_become_assumptions(
     make_ctx: MakeCtx, store: InMemoryStore
 ) -> None:
-    runner = FakeAgentRunner({"framing": [framed(brief_over=MISSING)] * 3})
+    runner = FakeAgentRunner({"framing": [framed(brief_over=MISSING)] * 2})
     graph = build_graph(make_ctx(runner), store)
     config = cfg()
     result = await graph.ainvoke(human("Build it"), config)
-    result = await graph.ainvoke(Command(resume="not sure"), config)
     assert pause(result)["type"] == "missing_facts"
 
     result = await graph.ainvoke(Command(resume="still not sure"), config)
 
-    assert framing_calls(runner) == 3
-    assert result["clarification_round"] == 2
+    assert framing_calls(runner) == 2  # smart mode allows one clarification round
+    assert result["clarification_round"] == 1
     assert result["brief"].missing_critical == []
     assert critical_texts(result) == ["Is personal data involved?"]
     assert result["stage_notes"][-1] == "reached:ideation"
@@ -243,9 +242,7 @@ async def test_requirement_specs_populate_priority_acceptance_and_verification(
             verification_method="e2e",
         )
     ]
-    runner = FakeAgentRunner(
-        {"framing": [framed(brief_over={"requirement_specs": specs})]}
-    )
+    runner = FakeAgentRunner({"framing": [framed(brief_over={"requirement_specs": specs})]})
     graph = build_graph(make_ctx(runner), store)
     done = await graph.ainvoke(human("Build it"), cfg("specs"))
     by_text = {r.text: r for r in done["requirements"]}
@@ -255,3 +252,49 @@ async def test_requirement_specs_populate_priority_acceptance_and_verification(
     assert fn_req.verification_method == "e2e"
     nfr_req = by_text["latency: p95 under 60s"]
     assert nfr_req.verification_method == "load"
+
+
+async def test_framing_after_a_clarification_reuses_its_brief_without_research_tools(
+    make_ctx: MakeCtx, store: InMemoryStore
+) -> None:
+    runner = FakeAgentRunner({"framing": [framed(brief_over=MISSING), framed()]})
+    graph = build_graph(make_ctx(runner), store)
+    config = cfg()
+    await graph.ainvoke(human("Build it"), config)
+
+    await graph.ainvoke(Command(resume="no personal data"), config)
+
+    _, _, first_user, _, first_tools = runner.calls[0]
+    _, _, rerun_user, _, rerun_tools = runner.calls[1]
+    assert first_tools == ["load_skill"] and rerun_tools == []
+    assert "Clarification: no personal data" in rerun_user
+    assert "## Previous brief" in rerun_user and "Is personal data involved?" in rerun_user
+    assert "## Previous brief" not in first_user
+
+
+async def test_a_reframe_not_caused_by_a_clarification_researches_again(
+    make_ctx: MakeCtx, store: InMemoryStore
+) -> None:
+    from functools import partial
+
+    from langgraph.graph import END, START, StateGraph
+
+    from csa.graph.state import DesignState
+    from csa.stages.framing import framing_node
+
+    runner = FakeAgentRunner({"framing": [framed()]})
+    graph = StateGraph(DesignState)
+    graph.add_node("framing", partial(framing_node, ctx=make_ctx(runner)))
+    for name in ("ask_missing_facts", "decomposition_gate", "compliance_gate",
+                 "register_requirements"):  # fmt: skip
+        graph.add_node(name, lambda _s: {})
+        graph.add_edge(name, END)
+    graph.add_edge(START, "framing")
+    state = {"org_id": "default", "project_id": "p1", "requirement": "Build it",
+             "profile": OrgProfile(), "clarification_round": 1,
+             "brief": framed(brief_over=MISSING).brief}  # fmt: skip
+
+    await graph.compile(store=store).ainvoke(state)
+
+    _, _, user, _, tools = runner.calls[0]
+    assert tools == ["load_skill"] and "## Previous brief" not in user

@@ -95,7 +95,16 @@ NODES: dict[str, Node] = {
     "composer": composer_node,
 }
 GATED_STAGES = ("framing", "ideation", "feasibility", "cost_review", "planning")
-RUN_ENDING = (BudgetExceeded, AllModelsFailed, MalformedModelOutput)
+
+
+class StageDeadlineExceeded(Exception):
+    """A stage ran past its wall-clock deadline (`resilience.stage_timeouts_s`)."""
+
+    def __init__(self, stage: str, seconds: float) -> None:
+        super().__init__(f"stage {stage!r} passed its {seconds:g} s deadline")
+
+
+RUN_ENDING = (BudgetExceeded, AllModelsFailed, MalformedModelOutput, StageDeadlineExceeded)
 COMPOSER = "composer"
 
 
@@ -208,12 +217,25 @@ def run_identity_bound(state: DesignState) -> Iterator[None]:
         var_child_runnable_config.reset(token)
 
 
+async def _within_deadline(work: Awaitable[Any], name: str, seconds: float) -> Any:
+    """Await a stage's work, ending it with StageDeadlineExceeded once `seconds` pass."""
+    try:
+        async with asyncio.timeout(seconds) as limit:
+            return await work
+    except TimeoutError as err:
+        if limit.expired():
+            raise StageDeadlineExceeded(name, seconds) from err
+        raise
+
+
 def guarded(name: str, node: Bound, settings: Settings) -> Bound:
     """Streams the node's progress and turns a run-ending error into the end of the run: the
     composer for every node, END (after a minimal package) for the composer itself. LangGraph
     control flow (`GraphBubbleUp`, which includes interrupts) passes through unchanged. A plain
     update is routed to the node's canonical successor."""
     route = ROUTES.get(name)
+    resilience = settings.resilience
+    deadline = resilience.stage_timeouts_s.get(name, resilience.stage_timeout_s)
 
     async def run(state: DesignState) -> Any:
         _event(name, "started")
@@ -221,7 +243,7 @@ def guarded(name: str, node: Bound, settings: Settings) -> Bound:
         try:
             thread = str(get_config().get("configurable", {}).get("thread_id", ""))
             with run_identity_bound(state), timed_stage(thread, name):
-                out = await node(state)
+                out = await _within_deadline(node(state), name, deadline)
         except GraphBubbleUp:
             _event(name, "waiting", "paused for the architect")
             raise

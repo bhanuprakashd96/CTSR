@@ -142,6 +142,7 @@ async def ask_missing_facts_node(state: DesignState, *, ctx: RunContext) -> Comm
         update={
             "requirement": updated,
             "clarification_round": state.get("clarification_round", 0) + 1,
+            "clarified": True,
         },
         goto="framing",
     )
@@ -304,9 +305,7 @@ async def budget_gate_node(state: DesignState, *, ctx: RunContext) -> Command[An
     if reply.action == "new_budget":
         design = state.get("design")
         areas = (
-            cost_driving_areas(cost, design)
-            if (cost is not None and design is not None)
-            else []
+            cost_driving_areas(cost, design) if (cost is not None and design is not None) else []
         )
         return Command(
             update={

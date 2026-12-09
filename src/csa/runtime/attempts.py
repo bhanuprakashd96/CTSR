@@ -94,16 +94,26 @@ def timeout_for(settings: Settings, role: str | None = None) -> float:
     return settings.resilience.model_timeout_s
 
 
+def client_timeout(settings: Settings, role: str | None = None) -> float:
+    """The HTTP client's own limit: the longest any attempt may run. Each attempt's real limit
+    is enforced by `AttemptBudgetMiddleware`, which lengthens it after a timeout."""
+    return max(timeout_for(settings, role), settings.resilience.max_model_timeout_s)
+
+
 def build_model(
     settings: Settings,
     model_id: str,
     *,
     role: str | None = None,
+    tier: str | None = None,
     timeout_s: float | None = None,
 ) -> BaseChatModel:
-    """Chat model with the configured timeout and no provider-level retries, so the attempt
-    budget is the only retry layer."""
-    timeout = timeout_for(settings, role) if timeout_s is None else timeout_s
+    """Chat model with no provider-level retries, so the attempt budget is the only retry
+    layer. A relay model gets its tier's `reasoning_effort`. `timeout_s` is for a model used
+    outside that budget, where nothing else bounds a call."""
+    timeout = client_timeout(settings, role) if timeout_s is None else timeout_s
+    effort = settings.models.reasoning_effort.get(tier) if tier else None
+    relay_extra: dict[str, Any] = {"reasoning_effort": effort} if effort else {}
     secrets = settings.secrets
     if model_id.startswith("opencode:"):
         # Go routes requests by session and rejects any without the session header.
@@ -115,6 +125,7 @@ def build_model(
             key_var="OPENCODE_API_KEY",
             timeout=timeout,
             default_headers={OPENCODE_SESSION_HEADER: session},
+            **relay_extra,
         )
     if model_id.startswith("deeprelay:") or model_id.startswith("deeprelay/"):
         return _relay_model(
@@ -123,6 +134,7 @@ def build_model(
             key=secrets.deeprelay_api_key,
             key_var="DEEPRELAY_API_KEY",
             timeout=timeout,
+            **relay_extra,
         )
     return init_chat_model(model_id, timeout=timeout, max_retries=0)
 
@@ -211,6 +223,28 @@ def is_throttled(error: BaseException) -> bool:
     return any(_status(e) in {RATE_LIMITED, OVERLOADED} for e in error_chain(error))
 
 
+def _token_counts(response: ModelResponse[Any] | None) -> dict[str, Any]:
+    """Input, output and hidden-reasoning tokens a reply reports ({} for no reply)."""
+    if response is None:
+        return {}
+    counts = {"input_tokens": 0, "output_tokens": 0, "reasoning_tokens": 0}
+    for message in getattr(response, "result", ()):
+        usage = getattr(message, "usage_metadata", None) or {}
+        counts["input_tokens"] += usage.get("input_tokens", 0)
+        counts["output_tokens"] += usage.get("output_tokens", 0)
+        counts["reasoning_tokens"] += (usage.get("output_token_details") or {}).get("reasoning", 0)
+    return counts
+
+
+def is_timeout(error: BaseException) -> bool:
+    """The attempt ran out of time, anywhere in the exception's chain."""
+    return any(
+        isinstance(e, TimeoutError | openai.APITimeoutError)
+        or type(e).__name__ in {"OpenAITimeoutError", "APITimeoutError"}
+        for e in error_chain(error)
+    )
+
+
 def retry_after_s(error: BaseException) -> float | None:
     """Seconds from the first numeric `Retry-After` header anywhere in the error's chain."""
     for e in error_chain(error):
@@ -256,7 +290,8 @@ class AttemptBudgetMiddleware(AgentMiddleware):
     configured), bounded by `max_model_retries`. A rate-limited or overloaded provider gets up
     to `rate_limit_retries` more tries of the same model. Retries back off exponentially from
     `retry_backoff_s`, or wait the provider's `Retry-After`. Only async invocation is
-    supported."""
+    supported. Every request makes at most `max_attempts_per_request` attempts, and an attempt
+    after a timeout gets a longer limit."""
 
     def __init__(
         self,
@@ -269,6 +304,7 @@ class AttemptBudgetMiddleware(AgentMiddleware):
         super().__init__()
         self._settings = settings
         self._role = role
+        self._tier = tier
         self._fallbacks = tuple(
             settings.models.fallbacks.get(tier, ()) if fallbacks is None else fallbacks
         )
@@ -289,15 +325,15 @@ class AttemptBudgetMiddleware(AgentMiddleware):
         handler: Callable[[ModelRequest[Any]], Awaitable[ModelResponse[Any]]],
     ) -> ModelResponse[Any]:
         role = run_config().get("role") or self._role or UNKNOWN_ROLE
-        timeout = timeout_for(self._settings, role)
+        base_timeout = timeout_for(self._settings, role)
         targets = self._targets()
         resilience = self._settings.resilience
         throttle_budget = 0 if resilience.max_model_retries == 0 else resilience.rate_limit_retries
         errors: list[str] = []
         last_error: Exception | None = None
         emit_activity(role, "model", "Reasoning...")
-        idx, attempt = 0, 0
-        while idx < len(targets):
+        idx, attempt, calls, timeouts = 0, 0, 0, 0
+        while idx < len(targets) and calls < resilience.max_attempts_per_request:
             model_id = targets[idx]
             if last_error is not None:
                 await asyncio.sleep(self._delay(max(attempt, 1), last_error))
@@ -307,6 +343,8 @@ class AttemptBudgetMiddleware(AgentMiddleware):
                     f"{type(last_error).__name__} — retrying with {model_id or 'primary'}",
                 )
             attempt += 1
+            calls += 1
+            timeout = self._attempt_timeout(base_timeout, timeouts)
             try:
                 return await self._call(request, handler, model_id, role, timeout)
             except Exception as err:
@@ -314,13 +352,23 @@ class AttemptBudgetMiddleware(AgentMiddleware):
                     raise
                 last_error = err
                 errors.append(f"{type(err).__name__}: {err}")
-                if is_throttled(err) and throttle_budget > 0:
+                timeouts += is_timeout(err)
+                untried = len(targets) - idx - 1  # each other target keeps one attempt
+                spare = resilience.max_attempts_per_request - calls - untried
+                if is_throttled(err) and throttle_budget > 0 and spare > 0:
                     throttle_budget -= 1
                 else:
                     idx += 1
                     if idx < len(targets) and targets[idx] != model_id:
                         attempt = 0  # a different model starts its backoff afresh
         raise AllModelsFailed(role, "; ".join(errors)) from last_error
+
+    def _attempt_timeout(self, base: float, timeouts: int) -> float:
+        """Limit for the next attempt: the role's timeout, multiplied by `timeout_escalation` for
+        each earlier timeout, up to `max_model_timeout_s` (a role timeout above it is kept)."""
+        resilience = self._settings.resilience
+        ceiling = max(base, resilience.max_model_timeout_s)
+        return float(min(base * resilience.timeout_escalation**timeouts, ceiling))
 
     def _delay(self, attempt: int, error: BaseException) -> float:
         """Seconds before retry number `attempt`: the longer of the provider's Retry-After and
@@ -343,18 +391,21 @@ class AttemptBudgetMiddleware(AgentMiddleware):
 
         attempt_req = (
             request.override(
-                model=build_model(self._settings, model_id, role=role, timeout_s=timeout)
+                model=build_model(self._settings, model_id, role=role, tier=self._tier)
             )
             if model_id is not None
             else request
         )
         limit = self._settings.resilience.max_concurrent_model_calls
         sem = _loop_semaphore(limit) if limit > 0 else None
+        queued = time.perf_counter()
         async with sem if sem is not None else nullcontext():
             start = time.perf_counter()
             error: str | None = None
+            response: ModelResponse[Any] | None = None
             try:
-                return await asyncio.wait_for(handler(attempt_req), timeout)
+                response = await asyncio.wait_for(handler(attempt_req), timeout)
+                return response
             except BaseException as err:
                 error = f"{type(err).__name__}: {err}"[:300] or "cancelled"
                 raise
@@ -365,4 +416,6 @@ class AttemptBudgetMiddleware(AgentMiddleware):
                     role=role,
                     latency_ms=round((time.perf_counter() - start) * MS_PER_SECOND),
                     error=error,
+                    wait_ms=round((start - queued) * MS_PER_SECOND),
+                    **_token_counts(response),
                 )

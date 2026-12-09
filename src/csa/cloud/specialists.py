@@ -101,7 +101,8 @@ class SpecialistFailureMiddleware(AgentMiddleware):
             group = call["args"].get("subagent_type", "specialist")
             return ToolMessage(
                 content=f"Specialist {group} failed before finishing ({str(err)[:ERROR_CHARS]}). "
-                f"Its areas are not designed yet: delegate {group} again once, after the others.",
+                f"Its finished decision files are kept: delegate {group} again now, once, for "
+                "only the areas that have no decision file yet.",
                 tool_call_id=call["id"],
                 name=TASK_TOOL,
                 status="error",
@@ -110,7 +111,7 @@ class SpecialistFailureMiddleware(AgentMiddleware):
 
 def role_model(ctx: RunContext, role: str, tier: str) -> Any:
     """The role's chat model, built with the configured request timeout."""
-    return build_model(ctx.settings, model_for(ctx.settings, role, tier), role=role)
+    return build_model(ctx.settings, model_for(ctx.settings, role, tier), role=role, tier=tier)
 
 
 def role_skills(ctx: RunContext, role: str, base: Sequence[str]) -> list[Path]:

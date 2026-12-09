@@ -138,7 +138,9 @@ class LangChainAgentRunner:
         messages: list[AnyMessage] | None = None,
         tier: Literal["reasoning", "fast"] = "reasoning",
     ) -> T:
-        model = build_model(self._settings, model_for(self._settings, role, tier), role=role)
+        model = build_model(
+            self._settings, model_for(self._settings, role, tier), role=role, tier=tier
+        )
 
         def agent(
             agent_tools: Sequence[BaseTool],
@@ -201,7 +203,9 @@ class LangChainAgentRunner:
                     f"{type(last_err).__name__} — schema revision via {fb_id or 'primary'}",
                 )
                 retry_model = (
-                    build_model(self._settings, fb_id, role=role) if fb_id is not None else model
+                    build_model(self._settings, fb_id, role=role, tier=tier)
+                    if fb_id is not None
+                    else model
                 )
                 retry_agent = (
                     agent((), fmt, agent_model=retry_model, agent_fallbacks=remaining)

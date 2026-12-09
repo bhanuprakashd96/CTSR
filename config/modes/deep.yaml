@@ -1,0 +1,38 @@
+# Deep run: best output. Laid over csa.yaml when CSA_RUN_MODE=deep. Every agent keeps the full
+# research budget (max_tool_turns) and the full toolset for revisions; limits are generous.
+models:   # strongest tested model for reasoning, full hidden reasoning on every tier
+  reasoning: opencode:gpt-6-luna
+  fast: opencode:claude-haiku-5-5
+
+resilience:
+  model_timeout_s: 120
+  role_timeouts:
+    framing: 180
+    ideation: 240
+    feasibility: 300
+    gcp_lead: 240
+    aws_lead: 240
+    azure_lead: 240
+  max_model_timeout_s: 600
+  stage_timeouts_s:
+    intake: 1200
+    refine: 1200
+    requirement_placement: 1200
+    framing: 1200
+    ask_missing_facts: 120
+    decomposition_gate: 240
+    compliance_gate: 600
+    register_requirements: 120
+    ideation: 2400
+    feasibility: 2400
+    cloud_design: 5400
+    cost_review: 1800
+    budget_gate: 240
+    review_board: 2400
+    external_rebut: 1200
+    external_review: 2400
+    planning: 2400
+    composer: 1800
+
+review:
+  max_clarification_rounds: 2

@@ -182,6 +182,7 @@ async def test_page_json_query_pages_and_keeps_full_page_hash(
 
     miss = json.loads(page_json(page, 400, query="zzz"))
     assert miss["query_matched"] is False and miss["text"] == page.text[:400]
+    assert "next_offset" in miss["hint"] and "same query" in miss["hint"]
 
     second = json.loads(page_json(page, 400, offset=400))
     assert second["text"] == page.text[400:800] and second["next_offset"] == 800

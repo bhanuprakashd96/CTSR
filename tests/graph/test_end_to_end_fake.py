@@ -101,7 +101,7 @@ async def test_budget_exceeded_ends_with_incomplete_package(
     assert state["error"].startswith("framing: ")
     assert state["failed_stage"] == "framing"
     assert (Path(state["package_path"]) / "design.md").is_file()
-    assert not (Path(state["package_path"]) / "design.docx").exists()
+    assert (Path(state["package_path"]) / "design.docx").is_file()
     assert "partial" in state["messages"][-1].text
 
 
@@ -208,7 +208,7 @@ async def test_a_forked_thread_refines_independently(graph_for: Graph, stubs: St
     assert len((await state_of(graph))["messages"]) == 2
 
 
-async def test_feasibility_timeout_recovers_via_resume_without_partial_docx(
+async def test_feasibility_timeout_gives_partial_documents_and_recovers_via_resume(
     make_ctx: Callable[..., Any],
     store: InMemoryStore,
     stubs: Stubs,
@@ -223,15 +223,13 @@ async def test_feasibility_timeout_recovers_via_resume_without_partial_docx(
         return {"complexity": "moderate", "feasibility_records": []}
 
     monkeypatch.setitem(build.NODES, "feasibility", flaky_feasibility)
-    graph = build.build_graph(
-        make_ctx(SchemaRunner()), checkpointer=InMemorySaver(), store=store
-    )
+    graph = build.build_graph(make_ctx(SchemaRunner()), checkpointer=InMemorySaver(), store=store)
     ran = await executed(graph, first_turn(), thread="t-rec")
     assert ran == ["intake", "framing", "ideation", "feasibility", "composer"]
     partial = await state_of(graph, "t-rec")
     assert partial["status"] == "incomplete"
     assert partial["failed_stage"] == "feasibility"
-    assert not (Path(partial["package_path"]) / "design.docx").exists()
+    assert (Path(partial["package_path"]) / "design.docx").is_file()
 
     recovered = await resume(graph, "t-rec")
     assert recovered["status"] == "draft"
@@ -260,9 +258,7 @@ async def test_early_feasibility_budget_conflict_pauses_before_cloud_design(
 
     monkeypatch.setitem(build.NODES, "feasibility", conflict_feasibility)
     await put_profile(store, budget_monthly_usd=3000.0)
-    graph = build.build_graph(
-        make_ctx(SchemaRunner()), checkpointer=InMemorySaver(), store=store
-    )
+    graph = build.build_graph(make_ctx(SchemaRunner()), checkpointer=InMemorySaver(), store=store)
     paused = await graph.ainvoke(first_turn(), cfg("t-early"))
     assert paused["__interrupt__"][0].value["origin"] == "feasibility"
     assert stubs.design_calls == []
@@ -271,3 +267,84 @@ async def test_early_feasibility_budget_conflict_pauses_before_cloud_design(
         Command(resume={"action": "accept_overrun", "owner": "cfo"}), cfg("t-early")
     )
     assert done["status"] == "draft" and len(stubs.design_calls) == 1
+
+
+async def test_a_stage_past_its_deadline_ends_at_the_composer(
+    make_ctx: Callable[..., Any],
+    store: InMemoryStore,
+    stubs: Stubs,
+    monkeypatch: pytest.MonkeyPatch,
+    default_yaml: Any,
+    full_env: dict[str, str],
+) -> None:
+    import asyncio
+
+    from csa.config import load_settings
+
+    async def stuck_feasibility(state: DesignState, *, ctx: Any) -> dict[str, Any]:
+        await asyncio.sleep(5)
+        return {"complexity": "moderate", "feasibility_records": []}
+
+    monkeypatch.setitem(build.NODES, "feasibility", stuck_feasibility)
+    own = load_settings(
+        default_yaml, {**full_env, "CSA__RESILIENCE__STAGE_TIMEOUTS_S__FEASIBILITY": "0.05"}
+    )
+    graph = build.build_graph(
+        make_ctx(SchemaRunner(), own=own), checkpointer=InMemorySaver(), store=store
+    )
+    ran = await executed(graph, first_turn(), thread="t-late")
+    assert ran == ["intake", "framing", "ideation", "feasibility", "composer"]
+    state = await state_of(graph, "t-late")
+    assert state["failed_stage"] == "feasibility"
+    assert "deadline" in state["error"]
+
+
+def test_every_stage_has_its_own_deadline_in_the_shipped_config(
+    default_yaml: Any, full_env: dict[str, str]
+) -> None:
+    from csa.config import load_settings
+
+    deadlines = load_settings(default_yaml, full_env).resilience.stage_timeouts_s
+    assert set(build.NODES) <= set(deadlines)
+    assert all(seconds > 0 for seconds in deadlines.values())
+
+
+async def test_a_timeout_inside_a_stage_is_not_mistaken_for_its_deadline() -> None:
+    async def failing() -> None:
+        raise TimeoutError("tool timed out")
+
+    with pytest.raises(TimeoutError, match="tool timed out"):
+        await build._within_deadline(failing(), "framing", 5)
+
+
+async def test_an_interrupt_passes_through_the_stage_deadline() -> None:
+    from langgraph.errors import GraphInterrupt
+
+    async def pausing() -> None:
+        raise GraphInterrupt(())
+
+    with pytest.raises(GraphInterrupt):
+        await build._within_deadline(pausing(), "framing", 5)
+
+
+def test_stage_deadlines_name_only_real_stages_and_outlast_a_full_retry_chain(
+    default_yaml: Any, full_env: dict[str, str]
+) -> None:
+    from csa.config import load_settings
+
+    resilience = load_settings(default_yaml, full_env).resilience
+    assert set(resilience.stage_timeouts_s) <= set(build.NODES)
+    from csa.runtime.attempts import AttemptBudgetMiddleware
+
+    budget = AttemptBudgetMiddleware(load_settings(default_yaml, full_env))
+
+    def worst_call(stage: str) -> float:
+        base = resilience.role_timeouts.get(stage, resilience.model_timeout_s)
+        return sum(
+            budget._attempt_timeout(base, n) for n in range(resilience.max_attempts_per_request)
+        )
+
+    model_stages = {"intake", "refine", "requirement_placement", "framing", "ideation",
+                    "feasibility", "cloud_design", "cost_review", "review_board",
+                    "external_rebut", "external_review", "planning", "composer"}  # fmt: skip
+    assert all(resilience.stage_timeouts_s[s] >= worst_call(s) for s in model_stages)

@@ -169,15 +169,23 @@ async def test_error_gives_an_incomplete_partial_package(
         signoffs=[signed_by_human()],
     )
     state.pop("design")  # type: ignore[misc]
+    from csa.runtime.stage_cache import DESIGN_FILES_NS
+
+    checkpoint = (DESIGN_FILES_NS, ORG, THREAD, str(state["run_seq"]))
+    await store.aput(checkpoint, "/decisions/sql.json", {"content": '{"id": "sql"}'})
+    for odd in ("", "/../escape.json", "/decisions/sql.json/inner"):
+        await store.aput(checkpoint, odd, {"content": "x"})
 
     result = await run_composer(ctx, state)
 
     assert result["status"] == "incomplete"
     pkg = Path(result["package_path"])
     assert "INCOMPLETE" in (pkg / "design.md").read_text()
-    assert not (pkg / "design.docx").exists()
+    assert (pkg / "design.docx").is_file()  # partial documents beat none
+    assert (pkg / "partial" / "decisions" / "sql.json").read_text() == '{"id": "sql"}'
     status_data = json.loads((pkg / "status.json").read_text())
     assert status_data["status"] == "incomplete"
+    assert status_data["partial_files"] == ["partial/decisions/sql.json"]
     assert status_data["failed_stage"] == "feasibility"
     assert status_data["resume_command"] == f"csa resume --thread {THREAD}"
     assert "partial: spend limit exceeded" in chat_text(result)

@@ -32,6 +32,9 @@ from csa.standards.model import StandardsPack
 
 ROLE = "framing"
 OPTIONAL_TOOLS = ("search_documents", "search_standards")
+PREVIOUS_BRIEF_HEADER = (
+    "## Previous brief\nUpdate this brief with the clarification above; research is done."
+)
 REQUIREMENT_SOURCE = "chat"
 PAST_DESIGNS_HEADER = "## Past designs (context only: learn from them, never a template to copy)"
 
@@ -118,17 +121,17 @@ async def framing_node(state: DesignState, *, ctx: RunContext) -> Command[Any]:
         )
         if part
     )
-    tools: list[BaseTool] = [load_skill_tool(skill_paths)] if skill_paths else []
-    box = ctx.tools.get(design_cloud(state))
-    tools += [box[name] for name in OPTIONAL_TOOLS if box is not None and name in box]
+    previous = state.get("brief") if state.get("clarified") else None
+    tools: list[BaseTool] = []
+    if previous is None:  # a re-frame after a clarification only folds the answer in
+        tools = [load_skill_tool(skill_paths)] if skill_paths else []
+        box = ctx.tools.get(design_cloud(state))
+        tools += [box[name] for name in OPTIONAL_TOOLS if box is not None and name in box]
     past = await _past_designs(store, ctx, org_id, requirement)
-    out = await ctx.runner.run(
-        ROLE,
-        system=system,
-        user=_user_message(requirement, profile, past),
-        schema=FramingOutput,
-        tools=tools,
-    )
+    user = _user_message(requirement, profile, past)
+    if previous is not None:
+        user += f"\n\n{PREVIOUS_BRIEF_HEADER}\n{previous.model_dump_json(exclude_defaults=True)}"
+    out = await ctx.runner.run(ROLE, system=system, user=user, schema=FramingOutput, tools=tools)
 
     asking = bool(out.brief.missing_critical) and (
         state.get("clarification_round", 0) < ctx.settings.review.max_clarification_rounds
@@ -140,6 +143,7 @@ async def framing_node(state: DesignState, *, ctx: RunContext) -> Command[Any]:
         "scope": out.scope,
         "compliance_block": block,
         "cloud": select_cloud(brief.named_clouds),
+        "clarified": False,
     }
     note = cloud_note(brief.named_clouds)
     if note and note not in state.get("stage_notes", []):

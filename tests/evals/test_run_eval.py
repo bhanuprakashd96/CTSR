@@ -163,7 +163,7 @@ def test_find_regressions_uses_the_tolerance_and_reports_missing_metrics() -> No
 def test_write_outputs_creates_the_output_directory(tmp_path: Path) -> None:
     out = tmp_path / "new" / "out"
     ev.write_outputs(EvalResult({"fmea": 1.0}, []), "# report\n", out)
-    assert (out / "report.md").read_text() == "# report\n"
+    assert (out / "report.md").read_text() == "# report\n\nRun mode: smart\n"
     assert json.loads((out / "report.json").read_text())["scores"] == {"fmea": 1.0}
 
 
@@ -268,3 +268,9 @@ def test_main_fails_when_tokens_grow_past_the_baseline(
     assert ev.main(args_for(tmp_path), factory_of(TokenRecorder(1050))) == 0
     assert ev.main(args_for(tmp_path), factory_of(TokenRecorder(2000))) == ev.EXIT_REGRESSION
     assert "Token usage" in (tmp_path / "report.md").read_text()
+
+
+def test_outputs_record_the_run_mode(tmp_path: Path) -> None:
+    ev.write_outputs(EvalResult({"fmea": 1.0}, []), "# report\n", tmp_path, run_mode="deep")
+    assert json.loads((tmp_path / "report.json").read_text())["run_mode"] == "deep"
+    assert (tmp_path / "report.md").read_text().startswith("# report\n\nRun mode: deep")

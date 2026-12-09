@@ -129,6 +129,8 @@ async def run_grounded(
     )
     found = await defects(out)
     if found:
+        allowed = ctx.settings.resilience.revision_tools
+        rev_tools = tools if allowed is None else [t for t in tools if t.name in allowed]
         revision = REVISION.format(
             user=user,
             defects="\n".join(f"- {d}" for d in found),
@@ -143,9 +145,9 @@ async def run_grounded(
             system=system,
             user=revision,
             schema=schema,
-            extra_fingerprint=[t.name for t in tools],
+            extra_fingerprint=[t.name for t in rev_tools],
             run_fn=lambda: ctx.runner.run(
-                role, system=system, user=revision, schema=schema, tools=tools
+                role, system=system, user=revision, schema=schema, tools=rev_tools
             ),
         )
         found = await defects(out)

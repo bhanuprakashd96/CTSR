@@ -57,7 +57,8 @@ def middleware_for(
     official = official_hosts(ctx.source_maps)
     allowed_hosts = official | vendor_hosts
     allowed = set(ctx.settings.hooks.tool_policy.get(role, ()))
-    max_turns = ctx.settings.resilience.max_tool_turns
+    resilience = ctx.settings.resilience
+    max_turns = resilience.role_tool_turns.get(role, resilience.max_tool_turns)
     lead_turns = lead_min_workspace_turns(ctx.settings.resilience.lead_extra_tool_turns)
     max_total = max(2 * max_turns, lead_turns) if "task" in allowed else None
     return [

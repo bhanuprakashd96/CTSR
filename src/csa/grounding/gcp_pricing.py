@@ -22,6 +22,7 @@ class GcpPricingClient:
     async def _pages(self, path: str, field: str, params: dict[str, Any]) -> list[dict[str, Any]]:
         items: list[dict[str, Any]] = []
         token = ""
+        seen: set[str] = set()
         while True:
             response = await self._client.get(
                 f"{BASE_URL}{path}",
@@ -32,8 +33,9 @@ class GcpPricingClient:
             body = response.json()
             items.extend(body.get(field, []))
             token = body.get("nextPageToken", "")
-            if not token:
+            if not token or token in seen:  # a repeated token would page forever
                 return items
+            seen.add(token)
 
     async def list_services(self) -> list[dict[str, Any]]:
         services = await self._pages("/services", "services", {})

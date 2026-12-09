@@ -73,6 +73,7 @@ class DesignState(TypedDict, total=False):
     program_id: str | None
     run_seq: int
     clarification_round: int
+    clarified: bool  # the architect just answered missing facts; framing folds the answer in
     requirement: str
     profile: OrgProfile
     requirements: list[Any]
