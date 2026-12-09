@@ -106,7 +106,7 @@
     html = html.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
     html = html.replace(/\*([^*]+)\*/g, "<em>$1</em>");
     html = html.replace(
-      /!\[([^\]]*)\]\(([^)\s]+)\)/g,
+      /!\[([^\]]*)\]\(([^)\s]+)\)(?:\{[^}]*\})?/g,
       (_, alt, src) => {
         const resolved = /^https?:\/\//i.test(src) || src.startsWith("/") ? safeHref(src) : artifactFileUrl(src);
         return resolved === "#"

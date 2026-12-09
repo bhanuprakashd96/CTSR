@@ -765,3 +765,21 @@ async def test_model_calls_carry_no_participant_names(s: Settings) -> None:
     await agent.ainvoke({"messages": [named]}, config=CONFIG)
     assert sent and all(m.name is None for m in sent)
     assert named.name == "gcp_lead"
+
+
+def test_per_minute_quota_throttling_is_not_a_spent_quota() -> None:
+    per_minute = Throttled()
+    per_minute.args = ("429 Quota exceeded for requests per minute; retry after 1s",)
+    assert attempts.is_quota_spent(QuotaSpent()) is True
+    assert attempts.is_quota_spent(per_minute) is False
+
+
+async def test_a_spent_quota_is_never_turned_into_a_redelegation() -> None:
+    from csa.cloud.specialists import SpecialistFailureMiddleware
+    from tests.cloud.test_specialists import _task_request
+
+    async def failing(_: Any) -> Any:
+        raise attempts.QuotaSpent("resilience", "usage limit reached")
+
+    with pytest.raises(attempts.QuotaSpent):
+        await SpecialistFailureMiddleware().awrap_tool_call(_task_request(), failing)

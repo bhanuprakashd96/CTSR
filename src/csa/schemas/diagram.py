@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Literal
 
 from csa.schemas.base import Frozen
@@ -24,13 +25,14 @@ class DiagramEdge(Frozen):
 
 
 ASYNC_PROTOCOLS = frozenset(
-    {"async", "pubsub", "event", "sqs", "sns", "kafka", "servicebus", "eventhub"}
+    {"async", "pubsub", "event", "queue", "sqs", "sns", "kafka", "servicebus", "eventhub"}
 )
 
 
 def is_async(edge: DiagramEdge) -> bool:
-    """Whether an edge is asynchronous: every format draws such an edge dashed."""
-    proto = (edge.protocol or "").lower()
+    """Whether an edge is asynchronous: every format draws such an edge dashed. Protocols are
+    compared without punctuation, so `Pub/Sub` and `pub-sub` read as `pubsub`."""
+    proto = re.sub(r"[^a-z0-9]", "", (edge.protocol or "").lower())
     return any(p in proto for p in ASYNC_PROTOCOLS) or "async" in edge.label.lower()
 
 

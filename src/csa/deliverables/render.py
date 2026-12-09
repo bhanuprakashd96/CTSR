@@ -114,14 +114,22 @@ _CLUSTER_PALETTE: tuple[tuple[str, str], ...] = (
 )
 
 
+def _plain(text: str) -> str:
+    """Text Graphviz shows literally: backslashes are not escape sequences (`\\N` is not the
+    node name) and a `<...>` label is not read as HTML; line breaks are kept."""
+    escaped = text.replace("\\", "\\\\")
+    return f"{escaped} " if escaped.startswith("<") and escaped.endswith(">") else escaped
+
+
 def _wrap_label(text: str, width: int = 22) -> str:
-    """Wrap each explicit line cleanly so long service/record titles do not collide horizontally."""
+    """Wrap each explicit line cleanly so long service/record titles do not collide
+    horizontally, as text Graphviz shows literally."""
     lines: list[str] = []
     for raw in str(text).splitlines():
         wrapped = textwrap.fill(raw.strip(), width=width) if raw.strip() else ""
         if wrapped:
             lines.append(wrapped)
-    return "\n".join(lines) or str(text)
+    return _plain("\n".join(lines) or str(text))
 
 
 def _icon(node: DiagramNode, cloud: Cloud) -> Any:
@@ -342,11 +350,14 @@ def _render_one(view: DiagramView, out: Path, cloud: Cloud) -> list[Path]:
         "fontname": "Sans-Serif",
         "bgcolor": "white",
         "compound": "true",
+        # Unconnected parts sit in a grid instead of one tall column.
+        "pack": "true",
+        "packmode": "array_c4",
     }
     node_attr = {"fontsize": "11", "fontname": "Sans-Serif", "margin": "0.18,0.12"}
     edge_attr = {"fontsize": "9", "fontname": "Sans-Serif"}
     with Diagram(
-        view.title,
+        _plain(view.title),
         filename=str(out / stem),
         outformat=["png", "svg"],
         show=False,
@@ -365,7 +376,7 @@ def _render_one(view: DiagramView, out: Path, cloud: Cloud) -> list[Path]:
         for g_idx, (group_name, members) in enumerate(grouped.items()):
             bg, border = _CLUSTER_PALETTE[g_idx % len(_CLUSTER_PALETTE)]
             with Cluster(
-                group_name,
+                _plain(group_name),
                 graph_attr={
                     "bgcolor": bg,
                     "pencolor": border,

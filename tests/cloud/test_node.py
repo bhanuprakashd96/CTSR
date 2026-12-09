@@ -362,3 +362,56 @@ async def test_a_revision_past_its_limit_keeps_the_earlier_design(
     assert out["design"] == earlier
     assert any("earlier design is kept" in n for n in out["stage_notes"])
     assert "visited cost_review" in out["stage_notes"]
+
+
+class DefectiveThenSlowAgent(FakeDesignAgent):
+    """First call: a draft whose record has one alternative (a defect); re-ask: too slow."""
+
+    def __init__(self) -> None:
+        bad = rec("D-db2", "operational_db", alternatives=[{"name": "x", "why_rejected": "y"}])
+        super().__init__(design_files([bad]))
+        self.calls = 0
+
+    async def ainvoke(self, input: Any, config: Any = None, **_: Any) -> dict[str, Any]:
+        import asyncio
+
+        self.calls += 1
+        if self.calls > 1:
+            await asyncio.sleep(5)
+        return await super().ainvoke(input, config)
+
+
+def _limited(ctx: RunContext, seconds: float) -> RunContext:
+    import dataclasses
+
+    resilience = ctx.settings.resilience.model_copy(update={"design_revision_timeout_s": seconds})
+    return dataclasses.replace(
+        ctx, settings=ctx.settings.model_copy(update={"resilience": resilience})
+    )
+
+
+async def test_a_reask_past_the_limit_keeps_the_earlier_design_not_the_rejected_draft(
+    make_ctx: Callable[..., RunContext],
+) -> None:
+    agent = DefectiveThenSlowAgent()
+    ctx = _limited(make_ctx(design_agent_factory=Factory(agent)), 0.3)
+    earlier = previous_design()
+    out = await run(ctx, design=earlier, rerun_areas=["operational_db"])
+    assert agent.calls == 2
+    assert out["design"] == earlier
+    assert any("earlier design is kept" in n for n in out["stage_notes"])
+
+
+async def test_a_kept_earlier_design_still_meets_the_current_hard_guardrails(
+    make_ctx: Callable[..., RunContext],
+) -> None:
+    slow = SlowDesignAgent(design_files([rec("D-db2", "operational_db")]))
+    ctx = _limited(make_ctx(design_agent_factory=Factory(slow)), 0.05)
+    out = await run(
+        ctx,
+        design=previous_design(),
+        rerun_areas=["operational_db"],
+        profile=OrgProfile(banned_services=["Cloud Run"]),
+    )
+    assert "visited compliance_gate" in out["stage_notes"]
+    assert out["compliance_block"]["record_ids"] == ["D-run"]

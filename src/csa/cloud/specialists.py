@@ -25,6 +25,7 @@ from csa.program.model import SharedDecision
 from csa.runtime.attempts import (
     AllModelsFailed,
     AttemptBudgetMiddleware,
+    QuotaSpent,
     build_model,
     error_chain,
 )
@@ -104,7 +105,7 @@ def agent_middleware(ctx: RunContext, role: str, tier: str) -> list[AgentMiddlew
 class SpecialistFailureMiddleware(AgentMiddleware):
     """On the lead: a specialist whose model requests all failed comes back as an error tool
     result, so the lead keeps the other groups' work and can delegate that group again. Any
-    other failure still ends the design."""
+    other failure, a spent provider quota included, still ends the design."""
 
     async def awrap_tool_call(
         self,
@@ -115,8 +116,12 @@ class SpecialistFailureMiddleware(AgentMiddleware):
         try:
             return await handler(request)
         except Exception as err:
-            if call["name"] != TASK_TOOL or not any(
-                isinstance(e, AllModelsFailed) for e in error_chain(err)
+            chain = list(error_chain(err))
+            spent = any(isinstance(e, QuotaSpent) for e in chain)
+            if (
+                call["name"] != TASK_TOOL
+                or spent
+                or not any(isinstance(e, AllModelsFailed) for e in chain)
             ):
                 raise
             group = call["args"].get("subagent_type", "specialist")

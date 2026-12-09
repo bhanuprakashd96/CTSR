@@ -377,7 +377,7 @@ async def failure_mode_critic(state: DesignState, ctx: RunContext) -> list[Objec
             "failure_mode_critic",
             d,
             target=d.split(":", 1)[0],
-            severity="should" if d.endswith(CONNECTION_GAP) else "must",
+            severity="must",
         )
         for d in fmea_defects(state["design"])
     ]

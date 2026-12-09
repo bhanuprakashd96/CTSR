@@ -372,11 +372,28 @@ class _Deadline:
         return self._stop is not None and self._clock() >= self._stop
 
 
-def _revision_kept(state: DesignState, seconds: float) -> Command[str]:
-    """A revision that ran out of time: the earlier design stands, noted for the reviewers."""
+def _routed(
+    state: DesignState, update: dict[str, Any], hard: Sequence[tuple[str, str]]
+) -> Command[str]:
+    """Residual hard-guardrail violations go to the compliance gate, anything else onwards."""
+    if hard:
+        block = {
+            "origin": "design",
+            "violations": list(dict.fromkeys(v for _, v in hard)),
+            "record_ids": list(dict.fromkeys(rid for rid, _ in hard)),
+        }
+        return Command(goto=COMPLIANCE_GATE, update={**update, "compliance_block": block})
+    return Command(goto=next_stage(STAGE, state), update=update)
+
+
+def _revision_kept(
+    state: DesignState, seconds: float, hard: Sequence[tuple[str, str]]
+) -> Command[str]:
+    """A revision that ran out of time: the earlier design stands, noted for the reviewers,
+    and is held to the current hard guardrails like any other design."""
     note = f"{STAGE}: revision passed its {seconds:g} s limit; the earlier design is kept"
     update = {"rerun_areas": None, "start_stage": None, "stage_notes": [note]}
-    return Command(goto=next_stage(STAGE, state), update=update)
+    return _routed(state, update, hard)
 
 
 async def cloud_design_node(state: DesignState, *, ctx: RunContext) -> Command[str]:
@@ -449,15 +466,23 @@ async def cloud_design_node(state: DesignState, *, ctx: RunContext) -> Command[s
     limit = ctx.settings.resilience.design_revision_timeout_s if revising else None
     deadline = _Deadline(limit)
     first = {"messages": [task], "files": {p: create_file_data(t) for p, t in seed.items()}}
+
+    def kept() -> Command[str]:
+        earlier = previous.records if previous is not None else []
+        held = _hard_violations(earlier, library, profile, exceptions)
+        return _revision_kept(state, limit or 0.0, held)
+
     try:
         out = await deadline.run(agent.ainvoke(first, **invoke_kwargs))
     except TimeoutError:
         if limit is None or not deadline.passed():
             raise
-        return _revision_kept(state, limit)
+        return kept()
     found = collect(out["files"], cloud=cloud, require_diagrams=require_diagrams)
     defects = await check(found)
-    if defects and not deadline.passed():
+    if defects:
+        if deadline.passed():
+            return kept()
         reask = HumanMessage(REASK + "\n".join(f"- {d}" for d in defects))
         try:
             out = await deadline.run(
@@ -466,9 +491,9 @@ async def cloud_design_node(state: DesignState, *, ctx: RunContext) -> Command[s
         except TimeoutError:
             if not deadline.passed():
                 raise
-        else:
-            found = collect(out["files"], cloud=cloud, require_diagrams=require_diagrams)
-            defects = await check(found)
+            return kept()
+        found = collect(out["files"], cloud=cloud, require_diagrams=require_diagrams)
+        defects = await check(found)
 
     merged_records = merge_records(previous, areas, found.records)
     design = _design(
@@ -508,11 +533,4 @@ async def cloud_design_node(state: DesignState, *, ctx: RunContext) -> Command[s
         "start_stage": None,
         "stage_notes": [f"{STAGE}: {d}" for d in defects if d not in hard_defects],
     }
-    if hard:
-        update["compliance_block"] = {
-            "origin": "design",
-            "violations": list(dict.fromkeys(v for _, v in hard)),
-            "record_ids": list(dict.fromkeys(rid for rid, _ in hard)),
-        }
-        return Command(goto=COMPLIANCE_GATE, update=update)
-    return Command(goto=next_stage(STAGE, state), update=update)
+    return _routed(state, update, hard)

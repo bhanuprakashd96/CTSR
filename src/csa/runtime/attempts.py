@@ -88,6 +88,10 @@ class AllModelsFailed(Exception):
         self.detail = detail
 
 
+class QuotaSpent(AllModelsFailed):
+    """The provider's plan or balance is used up: no retry or re-delegation can succeed."""
+
+
 def timeout_for(settings: Settings, role: str | None = None) -> float:
     """Role-specific request timeout if configured, else the global model timeout."""
     if role:
@@ -219,7 +223,10 @@ def is_transient(error: BaseException) -> bool:
     return any(_is_transient_one(e) for e in error_chain(error))
 
 
-QUOTA_SPENT = re.compile(r"usage limit|insufficient_quota|quota exceeded|billing", re.I)
+# Only a plan or balance that is used up; per-minute "quota exceeded" throttling is retried.
+QUOTA_SPENT = re.compile(
+    r"usage limit reached|insufficient_quota|exceeded your current quota", re.I
+)
 
 
 def is_quota_spent(error: BaseException) -> bool:
@@ -374,7 +381,7 @@ class AttemptBudgetMiddleware(AgentMiddleware):
                 last_error = err
                 errors.append(f"{type(err).__name__}: {err}")
                 if resilience.fail_fast_on_quota and is_quota_spent(err):
-                    break
+                    raise QuotaSpent(role, "; ".join(errors)) from err
                 timeouts += is_timeout(err)
                 untried = len(targets) - idx - 1  # each other target keeps one attempt
                 spare = resilience.max_attempts_per_request - calls - untried

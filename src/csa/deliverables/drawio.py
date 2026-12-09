@@ -4,9 +4,11 @@ swimlane trust-boundary containers for grouped views and page links for drill-do
 from __future__ import annotations
 
 import base64
+import html
 import math
+import re
 import zlib
-from collections import defaultdict, deque
+from collections import Counter, defaultdict, deque
 from collections.abc import Sequence
 from typing import TYPE_CHECKING
 from urllib.parse import unquote
@@ -301,7 +303,7 @@ def _add_page(mxfile: ET.Element, view: DiagramView) -> None:
     for index, edge in enumerate(view.edges):
         if edge.src not in known or edge.dst not in known:
             raise ValueError(f"view {view.id}: edge references an unknown node")
-        label = f"{edge.label} ({edge.protocol})" if edge.protocol else edge.label
+        label = _edge_value(edge)
         attrs = {
             "id": f"e{index}",
             "value": label,
@@ -336,42 +338,67 @@ def page_model(page: ET.Element) -> ET.Element:
         return page
 
 
-def _page_parts(page: ET.Element) -> tuple[dict[str, str], set[tuple[str, str]]]:
-    """Node cell ids (with their page link, if any) and edges (source, target) of one page."""
-    nodes: dict[str, str] = {}
+def _text(value: str) -> str:
+    """Label text as shown, whatever its markup: tags and line breaks become spaces."""
+    plain = html.unescape(re.sub(r"<[^>]*>", " ", value))
+    return " ".join(plain.split()).casefold()
+
+
+def _edge_value(edge: DiagramEdge) -> str:
+    return f"{edge.label} ({edge.protocol})" if edge.protocol else edge.label
+
+
+Parts = tuple[dict[str, tuple[str, str]], Counter[tuple[str, str, str]]]
+
+
+def _page_parts(page: ET.Element) -> Parts:
+    """Node cells (id `n:...`) with their shown label and page link, and the connections
+    between them as (source, target, shown label), counted."""
+    nodes: dict[str, tuple[str, str]] = {}
     for obj in page.iter("object"):
         if obj.get("id", "").startswith("n:"):
-            nodes[obj.get("id", "")] = obj.get("link", "")
+            nodes[obj.get("id", "")] = (_text(obj.get("label", "")), obj.get("link", ""))
     for cell in page.iter("mxCell"):
         if cell.get("vertex") == "1" and cell.get("id", "").startswith("n:"):
-            nodes.setdefault(cell.get("id", ""), cell.get("link", ""))
-    edges = {
-        (c.get("source", ""), c.get("target", ""))
+            shown = (_text(cell.get("value", "")), cell.get("link", ""))
+            nodes.setdefault(cell.get("id", ""), shown)
+    edges = Counter(
+        (c.get("source", ""), c.get("target", ""), _text(c.get("value", "")))
         for c in page.iter("mxCell")
         if c.get("edge") == "1" and c.get("source", "").startswith("n:")
-    }
+    )
     return nodes, edges
 
 
 def _view_mismatches(view: DiagramView, page: ET.Element) -> list[str]:
     nodes, edges = _page_parts(page)
     want_nodes = {_cell_id(n.id): n for n in view.nodes}
-    want_edges = {(_cell_id(e.src), _cell_id(e.dst)) for e in view.edges}
+    want_edges = Counter(
+        (_cell_id(e.src), _cell_id(e.dst), _text(_edge_value(e))) for e in view.edges
+    )
     out = [f"{view.id}: node {cid} missing" for cid in want_nodes.keys() - nodes.keys()]
     out += [f"{view.id}: node {cid} not in the view" for cid in nodes.keys() - want_nodes.keys()]
-    out += [f"{view.id}: connection {s}->{d} missing" for s, d in want_edges - edges]
-    out += [f"{view.id}: connection {s}->{d} not in the view" for s, d in edges - want_edges]
+    out += [f"{view.id}: connection {s}->{d} '{t}' missing" for s, d, t in want_edges - edges]
+    out += [
+        f"{view.id}: connection {s}->{d} '{t}' not in the view" for s, d, t in edges - want_edges
+    ]
     for cid, node in want_nodes.items():
-        link = f"data:page/id,{node.expands_to}" if node.expands_to else ""
-        if cid in nodes and nodes[cid] != link:
-            out.append(f"{view.id}: node {cid} links to {nodes[cid] or 'nothing'}")
+        if cid not in nodes:
+            continue
+        shown, link = nodes[cid]
+        if shown != _text(node.label):
+            out.append(f"{view.id}: node {cid} is labelled '{shown}'")
+        want_link = f"data:page/id,{node.expands_to}" if node.expands_to else ""
+        if link != want_link:
+            out.append(f"{view.id}: node {cid} links to {link or 'nothing'}")
     return out
 
 
 def drawio_mismatches(xml_text: str | None, views: Sequence[DiagramView]) -> list[str]:
-    """How a draw.io file differs in meaning from `views`: pages, node cells (id `n:<node id>`),
-    connections (source and target) and drill-down links must match exactly; geometry and
-    styling may differ. Empty when the file shows the same architecture."""
+    """How a draw.io file differs in meaning from `views`: pages, node cells (id `n:<node id>`)
+    and their labels, connections (source, target and label, each as often as in the view) and
+    drill-down links must match; markup, geometry and styling may differ. Empty when the file
+    shows the same architecture."""
     if not xml_text:
         return ["no draw.io file"]
     try:

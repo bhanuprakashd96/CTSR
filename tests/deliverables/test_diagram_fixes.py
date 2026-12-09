@@ -1,0 +1,128 @@
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta, timezone
+from typing import Any
+from xml.etree import ElementTree as ET
+
+import pytest
+
+from csa.deliverables import diagram_views as dv
+from csa.deliverables.diagram_planner import PlannedDiagram
+from csa.deliverables.drawio import drawio_mismatches, to_drawio
+from csa.deliverables.layout import page_defects
+from csa.deliverables.minutes import _utc
+from csa.deliverables.package import _description, _figure_size
+from csa.review import critics
+from csa.schemas.decision import CoverageArea
+from csa.schemas.design import CloudDesign
+from csa.schemas.diagram import DiagramEdge, DiagramNode, DiagramView, is_async
+from tests.deliverables.conftest import rec
+
+
+def node(nid: str, label: str = "", rids: list[str] | None = None) -> DiagramNode:
+    return DiagramNode(id=nid, label=label or nid, record_ids=rids or [])
+
+
+def test_an_exact_service_name_wins_and_ambiguous_names_match_nothing() -> None:
+    api = rec(CoverageArea.compute_model, id="R-api", chosen="Cloud Run")
+    worker = rec(CoverageArea.etl_elt, id="R-worker", chosen="Cloud Run Worker")
+    assert dv.match_record("Cloud Run Worker", [api, worker]) == "R-worker"
+    assert dv.match_record("Cloud Run", [api, worker]) == "R-api"
+    twin = rec(CoverageArea.storage, id="R-twin", chosen="Cloud Run")
+    assert dv.match_record("Cloud Run", [api, twin]) is None
+
+
+def test_a_planned_sequence_keeps_only_the_interactions_of_its_records() -> None:
+    hops = [
+        dv.Hop(dv.CLIENT_ID, "R-orders", "POST /orders", "https", "EP-1"),
+        dv.Hop("R-orders", "R-db", "insert", "sql", "EP-1"),
+        dv.Hop(dv.CLIENT_ID, "R-health", "GET /health", "https", "EP-2"),
+    ]
+    planned = PlannedDiagram(id="seq", title="t", kind="sequence", purpose="p",
+                             record_ids=["R-orders"])  # fmt: skip
+    assert [h.source_id for h in dv._planned_hops(planned, hops)] == ["EP-1", "EP-1"]
+    every = planned.model_copy(update={"record_ids": []})
+    assert len(dv._planned_hops(every, hops)) == 3
+
+
+def test_repair_never_duplicates_a_node_id() -> None:
+    records = [rec(CoverageArea.compute_model, id="R1"), rec(CoverageArea.storage, id="R2")]
+    design = CloudDesign(cloud="gcp", records=records)
+    taken = node("rec_r2", "something else", ["R1"])
+    overview = DiagramView(id="ov", title="ov", kind="overview", nodes=[taken], edges=[])
+    [repaired], _ = dv.repair_views([overview], design)
+    ids = [n.id for n in repaired.nodes]
+    assert len(ids) == len(set(ids)) and "rec_r2_2" in ids
+
+
+def _view() -> DiagramView:
+    nodes = [node("api", "Cloud Run API"), node("db", "Cloud SQL")]
+    edge = DiagramEdge(src="api", dst="db", label="reads orders", protocol="sql")
+    return DiagramView(id="ov", title="ov", kind="overview", nodes=nodes, edges=[edge])
+
+
+def test_drawio_validation_compares_labels_and_connection_counts() -> None:
+    view = _view()
+    xml = to_drawio([view])
+    assert drawio_mismatches(xml, [view]) == []
+    renamed = xml.replace("Cloud Run API", "Unapproved Oracle VM")
+    assert any("labelled" in m for m in drawio_mismatches(renamed, [view]))
+    relabelled = xml.replace("reads orders", "deletes orders")
+    assert drawio_mismatches(relabelled, [view])
+    doubled = view.model_copy(update={"edges": [*view.edges, *view.edges]})
+    assert any("missing" in m for m in drawio_mismatches(xml, [doubled]))
+
+
+def test_a_routed_connector_is_measured_along_its_waypoints() -> None:
+    boxes = "".join(
+        f'<mxCell id="n:{n}" vertex="1" parent="1" value="{n}">'
+        f'<mxGeometry x="{x}" y="0" width="100" height="60"/></mxCell>'
+        for n, x in (("a", 0), ("b", 200), ("c", 400))
+    )
+    route = '<Array as="points"><mxPoint x="50" y="150"/><mxPoint x="450" y="150"/></Array>'
+    edge = (
+        '<mxCell id="e" edge="1" parent="1" source="n:a" target="n:c">'
+        f'<mxGeometry relative="1">{route}</mxGeometry></mxCell>'
+    )
+    page = ET.fromstring(
+        '<diagram id="v"><mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>'
+        f"{boxes}{edge}</root></mxGraphModel></diagram>"
+    )
+    assert not [d for d in page_defects("v", page, False) if "runs through" in d]
+    straight = ET.fromstring(ET.tostring(page))
+    for arr in straight.iter("Array"):
+        arr.clear()
+    assert [d for d in page_defects("v", straight, False) if "runs through n:b" in d]
+
+
+def test_figures_fit_the_page_height_and_width() -> None:
+    assert _figure_size(1139, 3297) == "height=8in"
+    assert _figure_size(1335, 376) == "width=6.50in"
+    assert _figure_size(480, 240) == "width=5.00in"
+
+
+def test_a_view_with_an_empty_label_is_still_described() -> None:
+    view = DiagramView(id="v", title="v", kind="flow", nodes=[node("n1", " ")], edges=[])
+    view = view.model_copy(update={"nodes": [DiagramNode(id="n1", label="", record_ids=[])]})
+    assert "n1" in _description(view)
+
+
+@pytest.mark.parametrize("protocol", ["Pub/Sub", "pub-sub", "PUBSUB", "Cloud Tasks queue"])
+def test_pubsub_spellings_are_async(protocol: str) -> None:
+    assert is_async(DiagramEdge(src="a", dst="b", label="publish", protocol=protocol))
+
+
+def test_signoff_times_are_shown_in_utc() -> None:
+    ist = timezone(timedelta(hours=5, minutes=30))
+    assert _utc(datetime(2026, 12, 9, 10, 30, tzinfo=ist)) == datetime(
+        2026, 12, 9, 5, 0, tzinfo=UTC
+    )
+    naive = datetime(2026, 12, 9, 10, 30)
+    assert _utc(naive) == naive
+
+
+async def test_missing_connection_fmea_cannot_be_overruled(monkeypatch: Any) -> None:
+    gap = f"a->b: {critics.CONNECTION_GAP}"
+    monkeypatch.setattr(critics, "fmea_defects", lambda _: [gap])
+    [objection] = await critics.failure_mode_critic({"design": None}, None)  # type: ignore[arg-type]
+    assert objection.severity == "must"

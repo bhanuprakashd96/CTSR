@@ -115,15 +115,47 @@ def _shrunk(box: Box, margin: float = 4.0) -> Box:
     return box[0] + margin, box[1] + margin, box[2] - 2 * margin, box[3] - 2 * margin
 
 
-def _edges(page: ET.Element, boxes: dict[str, Box]) -> list[tuple[str, str]]:
+Route = tuple[str, str, list[Point]]
+
+
+def _waypoints(edge: ET.Element, origin: Point) -> list[Point]:
+    """An edge's explicit route points, made absolute from its parent's `origin`."""
+    points = edge.find("mxGeometry/Array[@as='points']")
+    if points is None:
+        return []
     return [
-        (s, t)
-        for e in page.iter("mxCell")
-        if e.get("edge") == "1"
-        and (s := e.get("source", "")) in boxes
-        and (t := e.get("target", "")) in boxes
-        and s != t
+        (float(p.get("x", "0")) + origin[0], float(p.get("y", "0")) + origin[1])
+        for p in points.iter("mxPoint")
     ]
+
+
+def _routes(page: ET.Element, boxes: dict[str, Box]) -> list[Route]:
+    """Each connector between two boxes as the polyline it is drawn along: from the source
+    centre through its waypoints to the target centre."""
+    out: list[Route] = []
+    for e in page.iter("mxCell"):
+        s, t = e.get("source", ""), e.get("target", "")
+        if e.get("edge") != "1" or s not in boxes or t not in boxes or s == t:
+            continue
+        parent = boxes.get(e.get("parent", ""))
+        origin = (parent[0], parent[1]) if parent else (0.0, 0.0)
+        out.append((s, t, [_centre(boxes[s]), *_waypoints(e, origin), _centre(boxes[t])]))
+    return out
+
+
+def _segments(points: Sequence[Point]) -> list[tuple[Point, Point]]:
+    return list(zip(points, points[1:], strict=False))
+
+
+def _crossings(routes: Sequence[Route]) -> int:
+    paths = [_segments(points) for _, _, points in routes]
+    return sum(
+        _crosses(a, b)
+        for i, path in enumerate(paths)
+        for other in paths[i + 1 :]
+        for a in path
+        for b in other
+    )
 
 
 def page_defects(view_id: str, page: ET.Element, sequence: bool) -> list[str]:
@@ -143,18 +175,18 @@ def page_defects(view_id: str, page: ET.Element, sequence: bool) -> list[str]:
     ]
     if sequence:
         return out
-    edges = _edges(page, boxes)
-    segments = [(_centre(boxes[s]), _centre(boxes[t])) for s, t in edges]
-    for (s, t), seg in zip(edges, segments, strict=True):
+    routes = _routes(page, boxes)
+    for s, t, points in routes:
         out += [
             f"{view_id}: connector {s}->{t} runs through {n}"
             for n in nodes
-            if n not in (s, t) and _through(seg, _shrunk(boxes[n]))
+            if n not in (s, t)
+            and any(_through(seg, _shrunk(boxes[n])) for seg in _segments(points))
         ]
-    crossings = sum(_crosses(a, b) for i, a in enumerate(segments) for b in segments[i + 1 :])
-    allowed = max(MIN_CROSSINGS_ALLOWED, CROSSINGS_PER_EDGE * len(segments))
+    crossings = _crossings(routes)
+    allowed = max(MIN_CROSSINGS_ALLOWED, CROSSINGS_PER_EDGE * len(routes))
     if crossings > allowed:
-        out.append(f"{view_id}: {crossings} edge crossings for {len(segments)} edges")
+        out.append(f"{view_id}: {crossings} edge crossings for {len(routes)} edges")
     return out
 
 

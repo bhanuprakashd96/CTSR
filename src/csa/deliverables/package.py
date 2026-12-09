@@ -5,10 +5,12 @@ from __future__ import annotations
 
 import json
 from collections import defaultdict
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+
+from PIL import Image
 
 from csa.deliverables.diagram_planner import DiagramPlan, PlannedDiagram
 from csa.deliverables.diagram_views import fallback_views_from_plan
@@ -67,7 +69,7 @@ class _Doc:
     state: DesignState
     design: CloudDesign
     manifest: RunManifest | None
-    rendered: frozenset[str]  # view stems with a PNG
+    rendered: Mapping[str, tuple[int, int]]  # view stem -> pixel size of its PNG
     figures: dict[str, int]  # view id -> figure number, in document order
 
     @property
@@ -108,11 +110,23 @@ def figure_numbers(views: Sequence[DiagramView]) -> dict[str, int]:
 
 def _description(view: DiagramView) -> str:
     """A text equivalent of a figure: what it shows, from the view itself."""
-    names = [n.label.splitlines()[0] for n in view.nodes]
+    names = [(n.label.splitlines() or [n.id])[0] for n in view.nodes]
     shown = ", ".join(names[:12]) + (f" and {len(names) - 12} more" if len(names) > 12 else "")
     links = f"{len(view.edges)} stated connection{'s' if len(view.edges) != 1 else ''}"
     purpose = f"{view.purpose.rstrip('.')}. " if view.purpose else ""
     return f"{purpose}Shows {shown}, with {links}."
+
+
+FIGURE_MAX_W_IN, FIGURE_MAX_H_IN, PNG_DPI = 6.5, 8.0, 96
+
+
+def _figure_size(width_px: int, height_px: int) -> str:
+    """The figure's size on a portrait page: its natural size, shrunk to fit the text width
+    and a page height that leaves room for its caption."""
+    width_in = min(width_px / PNG_DPI, FIGURE_MAX_W_IN)
+    if width_in * height_px / max(width_px, 1) > FIGURE_MAX_H_IN:
+        return f"height={FIGURE_MAX_H_IN:g}in"
+    return f"width={width_in:.2f}in"
 
 
 def _diagram(view: DiagramView, doc: _Doc) -> str:
@@ -120,7 +134,8 @@ def _diagram(view: DiagramView, doc: _Doc) -> str:
     caption = f"Figure {doc.figures.get(view.id, 0)}: {lit(view.title)}"
     about = f"*Description:* {lit(_description(view))}"
     if stem in doc.rendered:
-        return f"![{caption}]({DIAGRAMS_DIR}/{stem}.png)\n\n{about}"
+        size = _figure_size(*doc.rendered[stem])
+        return f"![{caption}]({DIAGRAMS_DIR}/{stem}.png){{{size}}}\n\n{about}"
     return f"```mermaid\n{to_mermaid(view).strip()}\n```\n\n{caption}\n\n{about}"
 
 
@@ -777,10 +792,10 @@ def _drop_dangling_edges(
 
 def _write_diagrams(
     views: Sequence[DiagramView], out: Path, cloud: Cloud, drawio_xml: str | None = None
-) -> tuple[frozenset[str], list[str]]:
+) -> tuple[dict[str, tuple[int, int]], list[str]]:
     """Mermaid and draw.io sources plus the renders of the views (already cleaned of dangling
     edges). A given draw.io file is used only if it shows exactly these views; returns the
-    stems that have a PNG and the renderer's notes."""
+    pixel size of each stem's PNG and the renderer's notes."""
     folder = out / DIAGRAMS_DIR
     folder.mkdir(parents=True, exist_ok=True)
     for view in views:
@@ -790,7 +805,7 @@ def _write_diagrams(
         chosen = drawio_xml if same and drawio_xml is not None else to_drawio(views)
         (folder / DRAWIO_FILE).write_text(chosen, encoding="utf-8")
     produced = render_views(views, folder, cloud) if views else []
-    stems = frozenset(p.stem for p in produced if p.suffix == ".png")
+    stems = {p.stem: _pixels(p) for p in produced if p.suffix == ".png"}
     notes = [
         line
         for p in produced
@@ -799,6 +814,11 @@ def _write_diagrams(
         if line.strip()
     ]
     return stems, notes
+
+
+def _pixels(png: Path) -> tuple[int, int]:
+    with Image.open(png) as img:
+        return img.size
 
 
 def _preliminary_views(design: CloudDesign) -> tuple[list[DiagramView], list[str]]:

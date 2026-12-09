@@ -4,6 +4,7 @@ state is reported as a gap and never drawn."""
 
 from __future__ import annotations
 
+import itertools
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -96,19 +97,33 @@ def _norm(text: str) -> str:
 
 
 def match_record(name: str, records: Sequence[DecisionRecord]) -> str | None:
-    """The record a participant name refers to: its id, or a name containing its service (or
-    contained in it). None when nothing matches."""
+    """The record a participant name refers to: its id, its exact service name, the most
+    specific service the name contains, or the one service containing the name. None when
+    nothing matches or the match is ambiguous."""
     wanted = _norm(name)
     if not wanted:
         return None
     for r in records:
         if _norm(r.id) == wanted:
             return r.id
-    for r in records:
-        service = _norm(service_name(r))
-        if len(service) >= MIN_MATCH_LEN and (service in wanted or wanted in service):
-            return r.id
-    return None
+    services = {r.id: _norm(service_name(r)) for r in records}
+    exact = [rid for rid, svc in services.items() if svc == wanted]
+    if exact:
+        return exact[0] if len(exact) == 1 else None
+    # A name containing several services means the most specific (longest) one.
+    named = [
+        (len(svc), rid)
+        for rid, svc in services.items()
+        if len(svc) >= MIN_MATCH_LEN and svc in wanted
+    ]
+    if named:
+        best = max(size for size, _ in named)
+        top = [rid for size, rid in named if size == best]
+        return top[0] if len(top) == 1 else None
+    within = [
+        rid for rid, svc in services.items() if len(wanted) >= MIN_MATCH_LEN and wanted in svc
+    ]
+    return within[0] if len(within) == 1 else None
 
 
 def _api_hops(e: ApiEndpoint, live: set[str]) -> tuple[list[Hop], list[str]]:
@@ -170,6 +185,13 @@ def interactions(design: CloudDesign) -> Interactions:
 
 def _record_node_id(view_id: str, rid: str) -> str:
     return f"{view_id}_{rid.lower().replace('-', '_')}"
+
+
+def _free_id(base: str, taken: set[str]) -> str:
+    """`base`, or `base_N` with the smallest N from 2 that is not taken."""
+    if base not in taken:
+        return base
+    return next(f"{base}_{n}" for n in itertools.count(2) if f"{base}_{n}" not in taken)
 
 
 def _external_node(key: str, name: str, *, grouped: bool = True) -> DiagramNode:
@@ -245,6 +267,16 @@ def _context_view(
     )
 
 
+def _planned_hops(planned: PlannedDiagram, hops: Sequence[Hop]) -> list[Hop]:
+    """The hops of every interaction (endpoint or event) that touches a planned record; all
+    hops when the plan names no records."""
+    if not planned.record_ids:
+        return list(hops)
+    wanted = set(planned.record_ids)
+    touching = {h.source_id for h in hops if h.src in wanted or h.dst in wanted}
+    return [h for h in hops if h.source_id in touching]
+
+
 def _sequence_view(
     planned: PlannedDiagram, by_id: dict[str, DecisionRecord], acts: Interactions
 ) -> DiagramView:
@@ -272,7 +304,7 @@ def _sequence_view(
             label=f"{step}. {h.label}",
             protocol=h.protocol,
         )
-        for step, h in enumerate(acts.hops, 1)
+        for step, h in enumerate(_planned_hops(planned, acts.hops), 1)
     ]
     return DiagramView(
         id=planned.id,
@@ -358,7 +390,7 @@ def _view_from_plan(
     by_id = {r.id: r for r in active_records(design)}
     selected = [by_id[rid] for rid in planned.record_ids if rid in by_id]
     if planned.kind == "sequence":
-        return _sequence_view(planned, by_id, acts) if acts.hops else None
+        return _sequence_view(planned, by_id, acts) if _planned_hops(planned, acts.hops) else None
     if not selected:
         return None
     if planned.kind == "context":
@@ -494,16 +526,16 @@ def repair_views(
         gaps += view_gaps
     ov_idx = next(i for i, v in enumerate(repaired) if v.id == overview_id)
     drawn = {rid for v in repaired for n in v.nodes for rid in n.record_ids}
-    missing = [
-        DiagramNode(
-            id=_record_node_id("rec", r.id),
-            label=record_label(r),
-            record_ids=[r.id],
-            group=group_label(r),
+    taken = {n.id for n in repaired[ov_idx].nodes}
+    missing: list[DiagramNode] = []
+    for r in live:
+        if r.id in drawn:
+            continue
+        nid = _free_id(_record_node_id("rec", r.id), taken)
+        taken.add(nid)
+        missing.append(
+            DiagramNode(id=nid, label=record_label(r), record_ids=[r.id], group=group_label(r))
         )
-        for r in live
-        if r.id not in drawn
-    ]
     gaps += [f"{n.record_ids[0]}: in no view; added to the overview unconnected" for n in missing]
     ov = repaired[ov_idx]
     repaired[ov_idx] = ov.model_copy(update={"nodes": [*ov.nodes, *missing]})

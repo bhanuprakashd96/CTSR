@@ -4,6 +4,7 @@ was discussed and ruled, the decisions, every dissent and the actions with owner
 from __future__ import annotations
 
 from collections.abc import Sequence
+from datetime import UTC, datetime
 
 from csa.deliverables.markdown import lit
 from csa.graph.state import DesignState, effective_profile
@@ -93,10 +94,15 @@ def _decisions(state: DesignState) -> list[str]:
     ]
 
 
+def _utc(at: datetime) -> datetime:
+    """`at` in UTC; a time without a zone is taken as UTC already."""
+    return at.astimezone(UTC) if at.tzinfo else at
+
+
 def _signoffs(state: DesignState) -> list[str]:
     return [
         f"- {_title(s.stakeholder, state)}: {s.status} at stage {s.stage} on "
-        f"{s.at:%Y-%m-%d %H:%M} UTC"
+        f"{_utc(s.at):%Y-%m-%d %H:%M} UTC"
         + (f" (open objections: {', '.join(s.objection_ids)})" if s.objection_ids else "")
         for s in state.get("signoffs") or []
     ]
