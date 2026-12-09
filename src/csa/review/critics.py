@@ -19,6 +19,7 @@ from csa.grounding.checks import evidence_defects, model_surface_defects
 from csa.program.model import Interface, Program, SharedDecision
 from csa.requirements.registry import RequirementRegistry
 from csa.requirements.trace import TraceIndex
+from csa.review.fact_check import fact_check_critic
 from csa.schemas.cloud import Cloud
 from csa.schemas.decision import CoverageArea, DecisionRecord, Evidence
 from csa.schemas.design import CloudDesign
@@ -676,4 +677,5 @@ CRITICS: tuple[Critic, ...] = (
     program_consistency_critic,
     implementation_critic,
     consistency_critic,
+    fact_check_critic,
 )

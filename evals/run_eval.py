@@ -63,6 +63,7 @@ CASE_METRICS = (
     "coverage",
     "alternatives",
     "sources",
+    "fact_check",
     "models_exist",
     "model_surfaces",
     "right_sizing",
@@ -134,6 +135,7 @@ def _structural_defects(o: CaseOutcome, design: CloudDesign) -> dict[str, list[s
         "coverage": checks.check_coverage(design),
         "alternatives": checks.check_alternatives(design),
         "sources": checks.check_sources(design),
+        "fact_check": checks.check_fact_quotes(design),
         "models_exist": checks.check_models_exist(design, o.model_catalog),
         "model_surfaces": checks.check_model_surfaces(design, o.source_map),
         "right_sizing": checks.check_right_sizing(

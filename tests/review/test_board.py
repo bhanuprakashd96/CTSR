@@ -256,3 +256,23 @@ async def test_independent_reviewer_runs_when_model_override_configured(
         for o in values["objections"]
     )
     assert any("independent_reviewer" in b for b in final_blockers(values))
+
+
+async def test_the_board_runs_the_fact_checker_and_its_findings_withhold_the_ea_signoff(
+    make_ctx: MakeCtx, store: InMemoryStore
+) -> None:
+    from csa.review.fact_check import ClaimVerdict, FactCheckOutput
+    from tests.grounding.conftest import evidence
+
+    quoted = evidence("https://cloud.google.com/run/quotas", "quota", claim="max 1000",
+                      quote="Maximum 1,000")  # fmt: skip
+    wrong = FactCheckOutput(verdicts=[ClaimVerdict(id="r1#0", verdict="contradicted", reason="")])
+    runner = ReviewRunner({"fact_checker": [wrong]})
+    ctx = make_ctx(runner, critics=[])
+    values, _ = await settle(
+        ctx, store, debate_round=3, design=design(rec("r1", evidence=[quoted]))
+    )
+    [found] = [o for o in values["objections"] if o.raised_by == "fact_checker"]
+    assert found.severity == "must" and "contradicted" in found.text
+    withheld = [s for s in values["signoffs"] if s.stakeholder == "enterprise_architect"]
+    assert withheld and all(found.id in s.objection_ids for s in withheld)

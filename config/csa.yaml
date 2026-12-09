@@ -120,6 +120,7 @@ roles:
   - arbiter
   - devils_advocate
   - independent_reviewer
+  - fact_checker
   - refine
   - diagram_planner
   - diagrammer

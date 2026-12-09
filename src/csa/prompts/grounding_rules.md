@@ -1,5 +1,5 @@
 ---
-version: 1.1.0
+version: 1.2.0
 ---
 ## Grounding rules (apply to every fact you state)
 
@@ -14,6 +14,10 @@ version: 1.1.0
 4. A fact you cannot verify is written as the literal `UNVERIFIED`. Never drop it and never invent
    a replacement.
 5. Every service, model, limit, price and open-source fact carries evidence: claim, source URL
-   and retrieval time.
+   and retrieval time. A claim with a number, price, limit, SLA, version, region or launch
+   stage also carries `quote`: the sentence from the page, copied character for character
+   (at most 500 characters), that states it. A strict fact checker re-reads the page; a quote
+   not on it, or a claim number missing from the quote, blocks the design. Write the claim no
+   stronger than the quote: same number, unit, scope and region.
 6. Issue independent lookups (searches, page fetches, price lookups, claim checks) together as
    parallel tool calls in one turn, not one per turn.

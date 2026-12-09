@@ -104,3 +104,4 @@ requirements_analyst: [load_skill, search_documents, search_standards]
 document_extractor: [load_skill]
 eval_builder: [load_skill, search_gcp_docs, search_aws_docs, search_azure_docs, browse_docs, fetch_official_page, source_map_lookup]
 design_judge: [load_skill]  # judges the design it is given; no research tools
+fact_checker: [load_skill]  # rules on each quote alone; no research tools

@@ -31,6 +31,7 @@ from csa.review.critics import (
     model_defects,
     right_sizing_defects,
 )
+from csa.review.fact_check import quote_defects
 from csa.schemas.decision import UNVERIFIED, CoverageArea, DecisionRecord
 from csa.schemas.design import AcceptedRisk, CloudDesign, ExceptionApproval
 from csa.schemas.profile import OrgProfile
@@ -117,6 +118,13 @@ def check_sources(design: CloudDesign) -> list[str]:
             ):
                 out.append(f"{r.id}: community source {e.source_url} presented as verified")
     return out
+
+
+def check_fact_quotes(design: CloudDesign) -> list[str]:
+    """Every factual official or vendor claim carries a verbatim quote holding the claim's
+    numbers. The page re-read and the prose sweep, which needs the brief, are the live fact
+    checker's; this offline check never fetches."""
+    return [d for r in _active(design) for e in r.evidence for d in quote_defects(r.id, e)]
 
 
 def check_models_exist(design: CloudDesign, catalog: Sequence[PublisherModel] | None) -> list[str]:

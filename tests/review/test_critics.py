@@ -520,7 +520,7 @@ def test_default_critic_panel_lists_every_process_critic() -> None:
         "coverage_critic", "grounding_critic", "catalog_critic", "research_completeness_critic",
         "profile_critic", "diagram_critic", "failure_mode_critic", "traceability_critic",
         "standards_critic", "right_sizing_critic", "program_consistency_critic",
-        "implementation_critic", "consistency_critic",
+        "implementation_critic", "consistency_critic", "fact_check_critic",
     ]  # fmt: skip
 
 

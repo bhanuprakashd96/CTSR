@@ -19,6 +19,7 @@ from csa.graph.state import DesignState, design_cloud, effective_profile
 from csa.memory.versions import DECISIONS_FILE
 from csa.requirements.trace import TraceIndex
 from csa.review.critics import consistency_defects, implementation_defects
+from csa.review.fact_check import fact_check_md
 from csa.schemas.cloud import Cloud
 from csa.schemas.decision import COVERAGE_GROUPS, UNVERIFIED, DecisionRecord, Evidence
 from csa.schemas.design import CloudDesign
@@ -1064,6 +1065,7 @@ def write_package(state: DesignState, out_dir: str | Path) -> Path:
         "design.md": _design_md(doc, notes),
         "traceability.md": _traceability_md(state, design),
         "conformance.md": _conformance_md(state, manifest),
+        "fact_check.md": fact_check_md(state),
         "project_plan.md": _project_plan_md(state),
         "minutes.md": _minutes_md(state),
         "requirement_changes.md": _requirement_changes_md(state),

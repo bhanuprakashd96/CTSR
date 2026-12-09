@@ -12,6 +12,7 @@ from evals.checks import (
     check_coverage,
     check_diagram_readability,
     check_diagrams,
+    check_fact_quotes,
     check_fmea,
     check_implementation,
     check_model_surfaces,
@@ -130,6 +131,19 @@ def test_sources_fail_for_community_fact_presented_as_verified() -> None:
 
 def test_sources_fail_for_a_record_without_evidence() -> None:
     assert check_sources(design_of(record(evidence=[]))) == ["r1: no evidence"]
+
+
+def test_fact_quotes_pass_with_a_quote_holding_the_claims_numbers() -> None:
+    quoted = evidence(kind="quota", claim="max 1,000 requests", quote="Maximum: 1,000 requests")
+    assert check_fact_quotes(design_of(record(evidence=[quoted, evidence()]))) == []
+
+
+def test_fact_quotes_catch_a_planted_number_and_a_missing_quote() -> None:
+    planted = evidence(kind="quota", claim="max 5000 requests", quote="Maximum: 1,000 requests")
+    bare = evidence(kind="sla", claim="SLA 99.95%")
+    defects = check_fact_quotes(design_of(record(evidence=[planted, bare])))
+    assert len(defects) == 2
+    assert "5000" in defects[0] and "without a verbatim quote" in defects[1]
 
 
 # --- models ---------------------------------------------------------------------------------

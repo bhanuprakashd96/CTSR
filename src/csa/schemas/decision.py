@@ -161,6 +161,7 @@ class Evidence(Frozen):
     author: str | None = None
     published_at: date | None = None
     corroborated_by: list[str] = []
+    quote: str | None = None
 
     @field_serializer("source_url")
     def _url_text(self, url: HttpUrl | str) -> str:

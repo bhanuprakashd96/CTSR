@@ -18,6 +18,7 @@ from csa.context import RunContext
 from csa.graph.state import DesignState, Reset
 from csa.requirements.trace import TraceIndex
 from csa.review.critics import catalog_notes
+from csa.review.fact_check import FACT_CHECKER, fact_check_review
 from csa.review.stakeholders import (
     DEVILS_ADVOCATE,
     RACI,
@@ -40,7 +41,11 @@ PROMPT = "arbiter"
 INDEPENDENT_REVIEWER = "independent_reviewer"
 MUST_RISK_OWNER = "enterprise_architect"
 # A critic's objections withhold its owner's sign-off.
-CRITIC_OWNERS = {"failure_mode_critic": "sre", "program_consistency_critic": MUST_RISK_OWNER}
+CRITIC_OWNERS = {
+    "failure_mode_critic": "sre",
+    "program_consistency_critic": MUST_RISK_OWNER,
+    FACT_CHECKER: MUST_RISK_OWNER,
+}
 NO_RULING = "The arbiter gave no ruling; the objection stands."
 NO_REBUTTAL = "The arbiter gave no rebuttal; the objection stands until you decide on it."
 NOTHING_REVISED = "nothing was revised for this objection."
@@ -414,6 +419,7 @@ async def review_board_node(state: DesignState, *, ctx: RunContext) -> Command[A
     for critic in ctx.critics:
         raised += await _run_critic(critic, reviewed, ctx)
     raised += await independent_review(reviewed, ctx)
+    raised += await fact_check_review(reviewed, ctx)
     notes = [*notes, *await catalog_notes(reviewed, ctx)]
     agent = list({o.id: o for o in raised}.values())
     human = list(state.get("human_objections") or [])
