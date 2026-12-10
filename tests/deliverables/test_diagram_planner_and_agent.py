@@ -375,3 +375,36 @@ def test_views_draw_one_box_per_service_and_keep_practices_on_the_platform() -> 
     drawn = design.model_copy(update={"views": views})
     assert not [d for d in diagram_defects(drawn) if "appears in no diagram view" in d]
     assert all(len(n.label) <= MAX_LABEL_CHARS for v in views for n in v.nodes)
+
+
+def test_drawn_fmea_defects_name_the_targets_the_drawn_views_still_need() -> None:
+    from csa.cloud.collector import FMEA
+    from csa.cloud.design_agent import drawn_fmea_defects
+    from csa.schemas.failure import FailureMode
+
+    design = _service_design()
+    gaps = drawn_fmea_defects(design, max_views=6)
+    assert f"{FMEA}: add a component failure mode with target `compute-1`" in gaps
+    assert f"{FMEA}: add a connection failure mode with target `client->compute-1`" in gaps
+    assert not any("runbook-1" in g or "tag-1" in g for g in gaps)  # practices are not drawn
+    covered = [
+        FailureMode(
+            id=f"FM-{i}",
+            requirement_ids=["R-1"],
+            target=target,
+            target_kind=kind,  # type: ignore[arg-type]
+            category="dependency_outage",
+            trigger="t",
+            likelihood="low",
+            blast_radius="b",
+            detection="d",
+            mitigation="m",
+            recovery="r",
+            test="t",
+            evidence=[],
+        )  # fmt: skip
+        for i, (kind, target) in enumerate(
+            (g.split(" failure mode")[0].rsplit(" ", 1)[1], g.split("`")[1]) for g in gaps
+        )
+    ]
+    assert drawn_fmea_defects(design.model_copy(update={"failure_modes": covered}), 6) == []

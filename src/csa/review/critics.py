@@ -333,16 +333,18 @@ def _connection_names(src: str, dst: str, records: dict[str, list[str]]) -> set[
     return {f"{src}->{dst}", *(f"{a}->{b}" for a in ends[0] for b in ends[1])}
 
 
-def _fmea_gaps(design: CloudDesign) -> list[str]:
+def fmea_uncovered(design: CloudDesign) -> list[tuple[str, str, str]]:
+    """Each drawn component and connection no failure mode targets, as (where it is drawn,
+    target kind, a target an FMEA entry can name to cover it in every view)."""
     component_targets = {f.target for f in design.failure_modes if f.target_kind == "component"}
     connection_targets = {f.target for f in design.failure_modes if f.target_kind == "connection"}
-    out: list[str] = []
+    out: list[tuple[str, str, str]] = []
     components = {
         n.id: n for v in design.views for n in v.nodes if not (n.external or is_navigation(n))
     }
     for n in components.values():
         if not {n.id, n.label, *n.record_ids} & component_targets:
-            out.append(f"{n.id}: component has no failure mode")
+            out.append((n.id, "component", (n.record_ids or [n.id])[0]))
     records = {n.id: n.record_ids for v in design.views for n in v.nodes}
     reported: set[frozenset[str]] = set()
     for v in design.views:
@@ -351,7 +353,16 @@ def _fmea_gaps(design: CloudDesign) -> list[str]:
             if {e.label, *names} & connection_targets or frozenset(names) in reported:
                 continue
             reported.add(frozenset(names))
-            out.append(f"{e.src}->{e.dst}: {CONNECTION_GAP}")
+            ends = [(records.get(end) or [end])[0] for end in (e.src, e.dst)]
+            out.append((f"{e.src}->{e.dst}", "connection", "->".join(ends)))
+    return out
+
+
+def _fmea_gaps(design: CloudDesign) -> list[str]:
+    out = [
+        f"{where}: {CONNECTION_GAP if kind == 'connection' else 'component has no failure mode'}"
+        for where, kind, _ in fmea_uncovered(design)
+    ]
     covered = {f.category for f in design.failure_modes} | {
         n.category for n in design.not_applicable
     }

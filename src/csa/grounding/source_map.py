@@ -11,7 +11,13 @@ import yaml
 from pydantic import model_validator
 
 from csa.schemas.base import Frozen
-from csa.schemas.decision import COVERAGE_GROUPS, CoverageArea, DecisionRecord, EvidenceKind
+from csa.schemas.decision import (
+    COVERAGE_GROUPS,
+    PRACTICE_AREAS,
+    CoverageArea,
+    DecisionRecord,
+    EvidenceKind,
+)
 from csa.schemas.profile import OrgProfile
 from sitemapper.models import Guide, Scope
 from sitemapper.sites import guide_tokens
@@ -101,7 +107,7 @@ def required_kinds_for(
     price for a billed pick, quota, SLA or model evidence where the area needs it, and region
     evidence when the organisation approves regions."""
     kinds: set[EvidenceKind] = {"docs", "launch_stage"}
-    if billed:
+    if billed and layer not in PRACTICE_AREAS:  # a practice's services are priced on their own
         kinds.add("price")
     if layer is not None:
         if any(layer in COVERAGE_GROUPS[g] for g in QUOTA_GROUPS):

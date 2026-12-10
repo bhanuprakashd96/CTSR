@@ -55,13 +55,21 @@ from csa.cloud.specialists import (
 from csa.cloud.synthesis import SynthesisDesigner
 from csa.context import RunContext
 from csa.deliverables.diagram_agent import generate_design_diagrams
+from csa.deliverables.diagram_planner import fallback_diagram_plan
+from csa.deliverables.diagram_views import fallback_views_from_plan
 from csa.graph.routing import next_stage
 from csa.graph.state import DesignState, design_cloud, effective_profile
 from csa.grounding.checks import DECISION_CRITICAL, evidence_defects, model_surface_defects
 from csa.observability import tracing_callbacks
+from csa.review.critics import fmea_uncovered
 from csa.runtime.attempts import run_identity
 from csa.runtime.runner import LangChainAgentRunner, MalformedModelOutput
-from csa.runtime.stage_cache import load_design_files_checkpoint, payload_hash, save_checkpoint
+from csa.runtime.stage_cache import (
+    load_design_files_checkpoint,
+    payload_hash,
+    save_checkpoint,
+    write_intermediate,
+)
 from csa.schemas.cloud import Cloud
 from csa.schemas.decision import MIN_REJECTION_WORDS, CoverageArea, DecisionRecord
 from csa.schemas.design import CloudDesign, ExceptionApproval
@@ -72,6 +80,7 @@ from csa.standards.model import StandardsPack
 LEAD_SKILLS = (*SPECIALIST_SKILLS, "c4-diagramming", "fmea", "stride-threat-modelling")
 COMPLIANCE_GATE = "compliance_gate"
 PREVIEW = "preview"
+REASK_FILE = "cloud_design_reask.json"  # the defects a pass was re-asked for
 REASK = (
     "Your design has these defects. Fix ONLY the affected records and artefacts listed below — "
     "do NOT re-run unaffected specialists or rewrite valid files:\n"
@@ -225,6 +234,19 @@ async def precheck(
         defects += model_surface_defects(r, source_map, cloud)
         defects += _record_defects(r, requirement_ids)
     return list(dict.fromkeys(defects))
+
+
+def drawn_fmea_defects(design: CloudDesign, max_views: int) -> list[str]:
+    """The failure modes the FMEA still needs for the views the package draws from this
+    design's data, each naming the exact target to write."""
+    views, _ = fallback_views_from_plan(fallback_diagram_plan(design, max_views=max_views), design)
+    drawn = design.model_copy(update={"views": views})
+    return list(
+        dict.fromkeys(
+            f"{FMEA}: add a {kind} failure mode with target `{target}`"
+            for _, kind, target in fmea_uncovered(drawn)
+        )
+    )
 
 
 def merge_records(
@@ -535,12 +557,20 @@ async def cloud_design_node(state: DesignState, *, ctx: RunContext) -> Command[s
         ctx.settings.diagramming.enabled and isinstance(ctx.runner, LangChainAgentRunner)
     )
 
+    drawn = synth and not ctx.settings.diagramming.use_agent
+    max_views = ctx.settings.diagramming.max_views
+
     async def check(found: CollectResult) -> list[str]:
         uncovered = _uncovered(found.records, areas).split(", ") if synth else []
         return (
             found.defects
             + [f"{a}: no decision record and no not_needed record" for a in uncovered if a]
             + mismatch_defects(found.records, outline)
+            + (
+                drawn_fmea_defects(_design(cloud, found.records, found), max_views)
+                if drawn and found.records
+                else []
+            )
             + await precheck(
                 found.records,
                 ctx,
@@ -580,6 +610,9 @@ async def cloud_design_node(state: DesignState, *, ctx: RunContext) -> Command[s
     found = collect(out["files"], cloud=cloud, require_diagrams=require_diagrams)
     defects = await check(found)
     if defects and not salvaged and not deadline.passed():
+        write_intermediate(
+            ctx.settings, state["project_id"], state.get("run_seq", 0), REASK_FILE, defects
+        )
         reask = HumanMessage(REASK + "\n".join(f"- {d}" for d in defects))
         try:
             out = await deadline.run(

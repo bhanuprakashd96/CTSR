@@ -193,3 +193,12 @@ def test_an_event_between_practice_records_draws_no_invented_actor() -> None:
     )  # fmt: skip
     acts = dv.interactions(CloudDesign(cloud="azure", records=records, event_contracts=[event]))
     assert acts.externals == {} and acts.hops == ()
+
+
+def test_an_external_label_from_a_long_participant_name_stays_within_the_limit() -> None:
+    from csa.deliverables.layout import MAX_LABEL_CHARS
+
+    name = "azure monitor action group that pages the on-call engineer through the paging tool"
+    node = dv._external_node("ext:monitor", name)
+    assert len(node.label) <= MAX_LABEL_CHARS
+    assert node.label.endswith("\n(no decision record)")

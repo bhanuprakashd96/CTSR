@@ -281,6 +281,49 @@ async def test_each_batch_is_told_the_evidence_kinds_its_records_must_carry(s: S
     )
     prompts = "\n".join(runner.users)
     assert "## Evidence each record must carry" in prompts
-    assert "- compute_model: docs, launch_stage" in prompts
-    assert "- availability_slo: docs, launch_stage, quota, sla" in prompts
-    assert "`price` as well when it has `catalog_ids`" in prompts
+    assert "- compute_model: docs, launch_stage (+ `price` when it has `catalog_ids`)" in prompts
+    assert "- availability_slo: docs, launch_stage, quota, sla\n" in prompts
+
+
+class FixOnlyRunner(Runner):
+    """Answers a re-ask with just the record it was told to fix."""
+
+    async def run(self, role: str, *, schema: type[Any], user: str, **kw: Any) -> Any:
+        out = await super().run(role, schema=schema, user=user, **kw)
+        if "## Fix these defects" in user and schema is SynthesisOutput:
+            return SynthesisOutput(
+                records=[r for r in out.records if r["layer"] == "compute_model"]
+            )
+        return out
+
+
+async def test_a_reask_that_answers_only_the_fixed_record_keeps_the_rest_of_its_batch(
+    s: Settings,
+) -> None:
+    runner = FixOnlyRunner()
+    d = designer(s, runner)
+    first = await d.ainvoke({**task(), "files": {}})
+
+    fix = "fix:\n- rec-compute_model: missing quota evidence"
+    out = await d.ainvoke({**task(fix), "files": first["files"]})
+
+    assert set(out["files"]) == set(first["files"])
+
+
+async def test_the_artefacts_call_is_told_which_records_are_drawn_and_sees_what_it_fixes(
+    s: Settings,
+) -> None:
+    runner = Runner()
+    d = designer(s, runner, areas=["compute_model", "availability_slo"])
+    out = await d.ainvoke({**task(), "files": {}})
+    first = runner.users[-1]
+    drawn = first.split("## Drawn components", 1)[1].split("\n\n", 1)[0]
+    assert "rec-compute_model" in drawn and "rec-availability_slo" not in drawn
+
+    runner.users.clear()
+    gap = f"- {FMEA}: add a component failure mode with target `rec-compute_model`"
+    await d.ainvoke({**task(f"fix:\n{gap}"), "files": out["files"]})
+    assert runner.calls[-1] == "artefacts"
+    fix_prompt = runner.users[-1]
+    assert f"## Current {FMEA}" in fix_prompt
+    assert '"failure_modes"' in fix_prompt.split(f"## Current {FMEA}", 1)[1]

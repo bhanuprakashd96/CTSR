@@ -243,9 +243,10 @@ def _free_id(base: str, taken: set[str]) -> str:
 
 
 def _external_node(key: str, name: str, *, grouped: bool = True) -> DiagramNode:
+    tag = "(no decision record)"
     return DiagramNode(
         id=key.replace(":", "_"),
-        label=f"{name}\n(no decision record)",
+        label=f"{_clip(name, MAX_LABEL_CHARS - len(tag) - 1)}\n{tag}",
         record_ids=[],
         external=True,
         group=EXTERNAL_GROUP if grouped else None,

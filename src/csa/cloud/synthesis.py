@@ -43,7 +43,7 @@ from csa.runtime.runner import MalformedModelOutput
 from csa.runtime.stage_cache import cached_run, payload_hash
 from csa.schemas.base import Frozen
 from csa.schemas.cloud import Cloud
-from csa.schemas.decision import COVERAGE_GROUPS, CoverageArea, DecisionRecord
+from csa.schemas.decision import COVERAGE_GROUPS, PRACTICE_AREAS, CoverageArea, DecisionRecord
 from csa.schemas.failure import FailureMode, NotApplicable
 from csa.schemas.profile import OrgProfile
 from csa.standards.guardrails import guardrails_for
@@ -141,6 +141,12 @@ def _named(defects: str) -> tuple[set[str], bool]:
     return names, artefacts
 
 
+def _artefact_paths(defects: str, files: Mapping[str, Any]) -> list[str]:
+    """The artefact files the defects name that exist, so a fix extends them."""
+    heads = (line.lstrip("- ").split(":", 1)[0].strip() for line in defects.splitlines())
+    return list(dict.fromkeys(h for h in heads if h.startswith("/") and h in files))
+
+
 def _unfinished(name: str, areas: Sequence[CoverageArea], error: str) -> dict[str, Any]:
     """A file the collector rejects, so the re-ask redoes the batch."""
     marker = {"id": f"{name}-unfinished", "layer": areas[0].value, "error": error}
@@ -229,8 +235,11 @@ class SynthesisDesigner:
     def _replace(
         files: dict[str, Any], areas: Sequence[CoverageArea], written: dict[str, Any]
     ) -> dict[str, Any]:
-        """The files with the batch's earlier records swapped for the ones just written."""
-        mine = {a.value for a in areas}
+        """The files with the batch's earlier records swapped for the ones just written: each area
+        the answer covers is replaced, and an area it leaves out keeps its earlier records, so a
+        re-ask answering only the records it fixed loses none of the rest."""
+        answered = {str(r.get("layer")) for r in _decisions(written).values()}
+        mine = {a.value for a in areas} & answered
         stale = {p for p, r in _decisions(files).items() if str(r.get("layer")) in mine}
         return {**{p: d for p, d in files.items() if p not in stale}, **written}
 
@@ -292,17 +301,18 @@ class SynthesisDesigner:
         """The evidence kinds the precheck demands of each area's records, so a batch meets
         them in one call instead of on a re-ask."""
         order = ("docs", "launch_stage", "price", "quota", "sla", "model", "region")
-        lines = [
-            f"- {a.value}: "
-            + ", ".join(
-                k for k in order if k in required_kinds_for(a, billed=False, profile=self.profile)
-            )
-            for a in areas
-        ]
+
+        def rule(area: CoverageArea) -> str:
+            kinds = required_kinds_for(area, billed=False, profile=self.profile)
+            billed = required_kinds_for(area, billed=True, profile=self.profile) - kinds
+            line = f"- {area.value}: " + ", ".join(k for k in order if k in kinds)
+            return line + (" (+ `price` when it has `catalog_ids`)" if billed else "")
+
+        lines = [rule(a) for a in areas]
         return (
             "## Evidence each record must carry\n"
-            "Each record carries the kinds listed for its area, and `price` as well when it has "
-            "`catalog_ids`. Cite the pack page that states it, or `UNVERIFIED` when none does.\n"
+            "Each record carries the kinds listed for its area. "
+            "Cite the pack page that states it, or `UNVERIFIED` when none does.\n"
             + "\n".join(lines)
         )
 
@@ -311,9 +321,25 @@ class SynthesisDesigner:
         ids = {str(r.get("id")) for r in records}
         existing = _decisions(files, f"{EXISTING}{DECISIONS}").values()
         records += _brief([r for r in existing if str(r.get("id")) not in ids])
+        practices = {a.value for a in PRACTICE_AREAS}
+        drawn = [
+            str(r.get("id"))
+            for r in records
+            if not r.get("not_needed") and str(r.get("layer")) not in practices
+        ]
         user = _sections(
             task,
             f"## Decision records\n{json.dumps(records, separators=(',', ':'))}",
+            (
+                "## Drawn components\nThe diagrams draw these records; each needs a component "
+                "failure mode targeting its id: " + ", ".join(drawn)
+            )
+            if drawn
+            else "",
+            *(
+                f"## Current {path}\n{file_text(files[path])}"
+                for path in _artefact_paths(fixes, files)
+            ),
             f"## Fix these defects\n{fixes}" if fixes else "",
         )
         try:

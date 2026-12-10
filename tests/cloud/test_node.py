@@ -471,3 +471,22 @@ async def test_a_first_pass_past_its_limit_with_nothing_saved_ends_the_stage(
     ctx = _salvage_after(make_ctx(design_agent_factory=Factory(SavesThenStallsAgent({}))), 0.1)
     with pytest.raises(StageDeadlineExceeded):
         await run(ctx)
+
+
+async def test_the_defects_a_pass_is_reasked_for_are_saved_for_diagnosis(
+    make_ctx: Callable[..., RunContext], tmp_path: Any
+) -> None:
+    import dataclasses
+    import json as _json
+
+    from csa.runtime.stage_cache import intermediate_dir
+
+    first = design_files([rec("D-db", "operational_db", requirement_ids=["R-404"])])
+    agent = SequencedDesignAgent(first, design_files([rec("D-db", "operational_db")]))
+    ctx = make_ctx(design_agent_factory=Factory(agent))
+    cache = ctx.settings.cache.model_copy(update={"save_intermediate": True})
+    own = ctx.settings.model_copy(update={"cache": cache, "output_dir": str(tmp_path)})
+    ctx = dataclasses.replace(ctx, settings=own)
+    await run(ctx)
+    saved = intermediate_dir(ctx.settings, PROJECT, 0) / "cloud_design_reask.json"
+    assert "D-db: unknown requirement id R-404" in _json.loads(saved.read_text())

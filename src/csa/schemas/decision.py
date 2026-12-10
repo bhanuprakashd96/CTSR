@@ -190,6 +190,35 @@ class Evidence(Frozen):
         return self
 
 
+# Areas whose decisions set a target, policy or practice rather than choose a running part.
+PRACTICE_AREAS = frozenset(
+    {
+        *COVERAGE_GROUPS["foundation"],
+        *COVERAGE_GROUPS["non_functional_targets"],
+        *COVERAGE_GROUPS["ai_governance"],
+        *COVERAGE_GROUPS["quality"],
+        CoverageArea.regions_residency,
+        CoverageArea.authorization,
+        CoverageArea.compliance_mapping,
+        CoverageArea.versioning,
+        CoverageArea.release_strategy,
+        CoverageArea.rollback,
+        CoverageArea.runbooks,
+        CoverageArea.incident_management,
+        CoverageArea.disaster_recovery,
+        CoverageArea.backup_retention,
+        CoverageArea.prompt_model_versioning,
+        CoverageArea.ai_evaluation,
+        CoverageArea.timeouts_retries,
+        CoverageArea.circuit_breaking,
+        CoverageArea.idempotency_dedup,
+        CoverageArea.graceful_degradation,
+        CoverageArea.quotas_limits,
+        CoverageArea.data_consistency,
+    }
+)
+
+
 # Fewest words a rejection reason needs to say which requirement, constraint or cost it fails.
 MIN_REJECTION_WORDS = 4
 

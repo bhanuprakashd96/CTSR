@@ -90,8 +90,8 @@ async def test_missing_required_kinds_follow_layer_catalog_and_profile(
     rec = record(layer="availability_slo", catalog_ids=["sku"], evidence=[evidence(RUN_PAGE)])
     got = await defects(rec, gcp_map, s, store, OrgProfile(approved_regions=["us-central1"]))
     assert sorted(got) == [
-        "r1: missing launch_stage evidence", "r1: missing price evidence",
-        "r1: missing quota evidence", "r1: missing region evidence", "r1: missing sla evidence",
+        "r1: missing launch_stage evidence", "r1: missing quota evidence",
+        "r1: missing region evidence", "r1: missing sla evidence",
     ]  # fmt: skip
 
 

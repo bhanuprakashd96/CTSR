@@ -15,7 +15,7 @@ from csa.context import RunContext
 from csa.graph.state import DesignState
 from csa.runtime.stage_cache import cached_run, payload_hash
 from csa.schemas.base import Frozen
-from csa.schemas.decision import COVERAGE_GROUPS, CoverageArea, DecisionRecord
+from csa.schemas.decision import COVERAGE_GROUPS, PRACTICE_AREAS, CoverageArea, DecisionRecord
 from csa.schemas.design import CloudDesign
 from csa.skills.registry import load_skill_tool, skills_prompt_section
 
@@ -87,35 +87,6 @@ class DiagramPlan(Frozen):
 
 def active_records(design: CloudDesign) -> list[DecisionRecord]:
     return [r for r in design.records if not r.not_needed]
-
-
-# Areas whose decisions set a target, policy or practice rather than choose a running part.
-PRACTICE_AREAS = frozenset(
-    {
-        *COVERAGE_GROUPS["foundation"],
-        *COVERAGE_GROUPS["non_functional_targets"],
-        *COVERAGE_GROUPS["ai_governance"],
-        *COVERAGE_GROUPS["quality"],
-        CoverageArea.regions_residency,
-        CoverageArea.authorization,
-        CoverageArea.compliance_mapping,
-        CoverageArea.versioning,
-        CoverageArea.release_strategy,
-        CoverageArea.rollback,
-        CoverageArea.runbooks,
-        CoverageArea.incident_management,
-        CoverageArea.disaster_recovery,
-        CoverageArea.backup_retention,
-        CoverageArea.prompt_model_versioning,
-        CoverageArea.ai_evaluation,
-        CoverageArea.timeouts_retries,
-        CoverageArea.circuit_breaking,
-        CoverageArea.idempotency_dedup,
-        CoverageArea.graceful_degradation,
-        CoverageArea.quotas_limits,
-        CoverageArea.data_consistency,
-    }
-)
 
 
 def component_records(design: CloudDesign) -> list[DecisionRecord]:

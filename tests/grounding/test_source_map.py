@@ -190,6 +190,15 @@ def test_required_kinds_model_and_not_needed(gcp_map: SourceMap) -> None:
     assert gcp_map.required_kinds(skipped, OrgProfile(approved_regions=["x"])) == set()
 
 
+def test_a_practice_record_naming_a_billed_service_needs_no_price_evidence(
+    gcp_map: SourceMap,
+) -> None:
+    latency = record(layer="latency", catalog_ids=["Cloud Run"])
+    assert "price" not in gcp_map.required_kinds(latency, OrgProfile())
+    compute = record(layer="compute_model", catalog_ids=["Cloud Run"])
+    assert "price" in gcp_map.required_kinds(compute, OrgProfile())
+
+
 def test_quota_groups_match_the_schema() -> None:
     assert CoverageArea.timeouts_retries in COVERAGE_GROUPS["resilience"]
 
