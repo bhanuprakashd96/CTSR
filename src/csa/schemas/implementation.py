@@ -75,6 +75,16 @@ class IamBinding(Frozen):
     record_ids: list[str] = []
 
 
+class ComponentLink(Frozen):
+    """A stated dependency between two components outside any API or event path: one record
+    uses, deploys to, logs to or reads keys from another."""
+
+    src: str
+    dst: str
+    purpose: str
+    protocol: str = "https"
+
+
 class SloTarget(Frozen):
     id: str
     service: str

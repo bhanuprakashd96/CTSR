@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING
 from urllib.parse import unquote
 from xml.etree import ElementTree as ET
 
-from csa.deliverables.layout import label_height
+from csa.deliverables.layout import Box, Point, clear_route, label_height, node_boxes
 from csa.schemas.diagram import DiagramEdge, DiagramNode, DiagramView, is_async
 
 if TYPE_CHECKING:
@@ -300,6 +300,8 @@ def _add_page(mxfile: ET.Element, view: DiagramView) -> None:
     else:
         _add_flat_nodes(root, view, layers)
     known = {n.id for n in view.nodes}
+    boxes = node_boxes(page) if view.kind != "sequence" else {}
+    routes = _connector_routes(view.edges, boxes)
     for index, edge in enumerate(view.edges):
         if edge.src not in known or edge.dst not in known:
             raise ValueError(f"view {view.id}: edge references an unknown node")
@@ -314,7 +316,40 @@ def _add_page(mxfile: ET.Element, view: DiagramView) -> None:
             "target": _cell_id(edge.dst),
         }
         cell = ET.SubElement(root, "mxCell", attrs)
-        ET.SubElement(cell, "mxGeometry", {"relative": "1", "as": "geometry"})
+        geometry = ET.SubElement(cell, "mxGeometry", {"relative": "1", "as": "geometry"})
+        if routes.get(index):
+            array = ET.SubElement(geometry, "Array", {"as": "points"})
+            for x, y in routes[index]:
+                ET.SubElement(array, "mxPoint", {"x": str(x), "y": str(y)})
+
+
+ROUTING_PASSES = 2  # the second pass lets early connectors avoid later ones
+
+
+def _connector_routes(
+    edges: Sequence[DiagramEdge], boxes: dict[str, Box]
+) -> dict[int, list[Point]]:
+    """Waypoints per edge index that keep each connector out of other boxes and crossing as
+    few other connectors as it can."""
+    ends = {
+        i: (_cell_id(e.src), _cell_id(e.dst))
+        for i, e in enumerate(edges)
+        if _cell_id(e.src) in boxes and _cell_id(e.dst) in boxes and e.src != e.dst
+    }
+    points: dict[int, list[Point]] = {}
+    for _ in range(ROUTING_PASSES):
+        for i, (s, t) in ends.items():
+            placed = [_polyline(boxes, *ends[j], points.get(j, [])) for j in points if j != i]
+            others = [box for cid, box in boxes.items() if cid not in (s, t)]
+            points[i] = clear_route(boxes[s], boxes[t], others, placed)
+    return points
+
+
+def _polyline(boxes: dict[str, Box], src: str, dst: str, via: Sequence[Point]) -> list[Point]:
+    def centre(box: Box) -> Point:
+        return box[0] + box[2] / 2, box[1] + box[3] / 2
+
+    return [centre(boxes[src]), *via, centre(boxes[dst])]
 
 
 def to_drawio(views: Sequence[DiagramView], *, plan: DiagramPlan | None = None) -> str:

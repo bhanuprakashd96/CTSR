@@ -22,6 +22,7 @@ from csa.schemas.failure import (
 )
 from csa.schemas.implementation import (
     ApiEndpoint,
+    ComponentLink,
     DataStoreSpec,
     EventContract,
     IamBinding,
@@ -42,6 +43,7 @@ EVENTS = "/contracts/events.json"
 STATE_MACHINE = "/contracts/state_machine.json"
 DATA_MODELS = "/contracts/data_models.json"
 IAM_MATRIX = "/contracts/iam_matrix.json"
+LINKS = "/contracts/links.json"
 SLOS = "/operations/slos.json"
 TEST_PLAN = "/quality/test_plan.json"
 EXISTING = "/existing"
@@ -350,6 +352,7 @@ class CollectResult:
     state_transitions: list[StateTransition] = field(default_factory=list)
     data_stores: list[DataStoreSpec] = field(default_factory=list)
     iam_bindings: list[IamBinding] = field(default_factory=list)
+    links: list[ComponentLink] = field(default_factory=list)
     slo_targets: list[SloTarget] = field(default_factory=list)
     verification_cases: list[VerificationCase] = field(default_factory=list)
     defects: list[str] = field(default_factory=list)
@@ -470,6 +473,7 @@ def collect(
         state_transitions=read.optional_listed(STATE_MACHINE, StateTransition, "state machine"),
         data_stores=read.optional_listed(DATA_MODELS, DataStoreSpec, "data stores"),
         iam_bindings=read.optional_listed(IAM_MATRIX, IamBinding, "IAM matrix"),
+        links=read.optional_listed(LINKS, ComponentLink, "component links"),
         slo_targets=read.optional_listed(SLOS, SloTarget, "SLO targets"),
         verification_cases=read.optional_listed(TEST_PLAN, VerificationCase, "test plan"),
         defects=read.defects,
@@ -500,6 +504,7 @@ def seed_files(design: CloudDesign) -> dict[str, str]:
         (STATE_MACHINE, design.state_transitions),
         (DATA_MODELS, design.data_stores),
         (IAM_MATRIX, design.iam_bindings),
+        (LINKS, design.links),
         (SLOS, design.slo_targets),
         (TEST_PLAN, design.verification_cases),
     ):

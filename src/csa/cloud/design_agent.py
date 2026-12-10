@@ -25,6 +25,7 @@ from csa.cloud.collector import (
     EVENTS,
     FMEA,
     IAM_MATRIX,
+    LINKS,
     RESILIENCE_TESTS,
     SLOS,
     STATE_MACHINE,
@@ -73,6 +74,7 @@ from csa.runtime.stage_cache import (
 from csa.schemas.cloud import Cloud
 from csa.schemas.decision import MIN_REJECTION_WORDS, CoverageArea, DecisionRecord
 from csa.schemas.design import CloudDesign, ExceptionApproval
+from csa.schemas.diagram import is_navigation
 from csa.schemas.profile import OrgProfile
 from csa.standards.guardrails import check_hard_guardrails
 from csa.standards.model import StandardsPack
@@ -236,17 +238,28 @@ async def precheck(
     return list(dict.fromkeys(defects))
 
 
-def drawn_fmea_defects(design: CloudDesign, max_views: int) -> list[str]:
-    """The failure modes the FMEA still needs for the views the package draws from this
-    design's data, each naming the exact target to write."""
+def drawn_view_defects(design: CloudDesign, max_views: int) -> list[str]:
+    """What the views the package draws from this design's data still lack: a stated
+    connection for each drawn component, and a failure mode for each component and
+    connection, each naming the record or exact target to write."""
     views, _ = fallback_views_from_plan(fallback_diagram_plan(design, max_views=max_views), design)
     drawn = design.model_copy(update={"views": views})
-    return list(
-        dict.fromkeys(
-            f"{FMEA}: add a {kind} failure mode with target `{target}`"
-            for _, kind, target in fmea_uncovered(drawn)
-        )
-    )
+    orphans = [
+        f"{LINKS}: drawn component `{rid}` has no stated connection; add a link saying what it "
+        "serves, uses or deploys to"
+        for v in views
+        for n in v.nodes
+        if len(v.nodes) > 1
+        and n.record_ids
+        and not (n.external or is_navigation(n))
+        and n.id not in {x for e in v.edges for x in (e.src, e.dst)}
+        for rid in n.record_ids[:1]
+    ]
+    fmea = [
+        f"{FMEA}: add a {kind} failure mode with target `{target}`"
+        for _, kind, target in fmea_uncovered(drawn)
+    ]
+    return list(dict.fromkeys([*orphans, *fmea]))
 
 
 def merge_records(
@@ -319,6 +332,11 @@ def _design(
             found.iam_bindings
             if (not keep or IAM_MATRIX in files)  # type: ignore[operator]
             else previous.iam_bindings  # type: ignore[union-attr]
+        ),
+        links=(
+            found.links
+            if (not keep or LINKS in files)  # type: ignore[operator]
+            else previous.links  # type: ignore[union-attr]
         ),
         slo_targets=(
             found.slo_targets
@@ -567,7 +585,7 @@ async def cloud_design_node(state: DesignState, *, ctx: RunContext) -> Command[s
             + [f"{a}: no decision record and no not_needed record" for a in uncovered if a]
             + mismatch_defects(found.records, outline)
             + (
-                drawn_fmea_defects(_design(cloud, found.records, found), max_views)
+                drawn_view_defects(_design(cloud, found.records, found), max_views)
                 if drawn and found.records
                 else []
             )

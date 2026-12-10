@@ -327,3 +327,9 @@ async def test_the_artefacts_call_is_told_which_records_are_drawn_and_sees_what_
     fix_prompt = runner.users[-1]
     assert f"## Current {FMEA}" in fix_prompt
     assert '"failure_modes"' in fix_prompt.split(f"## Current {FMEA}", 1)[1]
+
+
+def test_the_artefacts_call_is_given_the_enums_its_lists_must_use(s: Settings) -> None:
+    system = designer(s, Runner()).artefacts_system
+    for value in ("restricted", "adversarial", "purpose"):
+        assert value in system

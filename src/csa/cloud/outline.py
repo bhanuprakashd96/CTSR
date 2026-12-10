@@ -81,9 +81,38 @@ def _norm(text: str) -> str:
     return re.sub(r"[^a-z0-9]", "", text.lower())
 
 
+_BRAND_WORDS = frozenset({"azure", "microsoft", "amazon", "aws", "google", "gcp", "cloud"})
+_FILLER_WORDS = frozenset({"for", "the", "and", "with", "of", "on", "in", "a", "an"})
+MATCH_SHARE = 0.6  # share of an outline service's words a choice must name
+
+
+def _words(text: str) -> set[str]:
+    """Significant words of a service name: no brand words, fillers or plural endings."""
+    out = set()
+    for w in re.findall(r"[a-z0-9]+", text.lower()):
+        if w in _BRAND_WORDS or w in _FILLER_WORDS:
+            continue
+        if w.endswith("ies") and len(w) > 4:
+            w = w[:-3] + "y"
+        elif w.endswith("s") and len(w) > 3 and not w.endswith("ss"):
+            w = w[:-1]
+        out.add(w)
+    return out
+
+
 def _same(service: str, chosen: str) -> bool:
+    """Whether a choice names the outline's service: the same name, or most of the words of
+    one of the alternatives the outline lists, qualifiers in parentheses aside."""
     a, b = _norm(service), _norm(chosen)
-    return bool(a and b) and (a in b or b in a)
+    if a and b and (a in b or b in a):
+        return True
+    plain = re.sub(r"\([^)]*\)", " ", service)
+    named = _words(chosen)
+    for part in re.split(r"/|\bor\b|\band\b|,", plain):
+        words = _words(part)
+        if words and len(words & named) >= MATCH_SHARE * len(words):
+            return True
+    return False
 
 
 def mismatch_defects(

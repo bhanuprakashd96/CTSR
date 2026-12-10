@@ -377,13 +377,13 @@ def test_views_draw_one_box_per_service_and_keep_practices_on_the_platform() -> 
     assert all(len(n.label) <= MAX_LABEL_CHARS for v in views for n in v.nodes)
 
 
-def test_drawn_fmea_defects_name_the_targets_the_drawn_views_still_need() -> None:
+def test_drawn_view_defects_name_the_targets_the_drawn_views_still_need() -> None:
     from csa.cloud.collector import FMEA
-    from csa.cloud.design_agent import drawn_fmea_defects
+    from csa.cloud.design_agent import drawn_view_defects
     from csa.schemas.failure import FailureMode
 
     design = _service_design()
-    gaps = drawn_fmea_defects(design, max_views=6)
+    gaps = drawn_view_defects(design, max_views=6)
     assert f"{FMEA}: add a component failure mode with target `compute-1`" in gaps
     assert f"{FMEA}: add a connection failure mode with target `client->compute-1`" in gaps
     assert not any("runbook-1" in g or "tag-1" in g for g in gaps)  # practices are not drawn
@@ -407,4 +407,29 @@ def test_drawn_fmea_defects_name_the_targets_the_drawn_views_still_need() -> Non
             (g.split(" failure mode")[0].rsplit(" ", 1)[1], g.split("`")[1]) for g in gaps
         )
     ]
-    assert drawn_fmea_defects(design.model_copy(update={"failure_modes": covered}), 6) == []
+    assert drawn_view_defects(design.model_copy(update={"failure_modes": covered}), 6) == []
+
+
+def test_stated_links_connect_components_outside_any_api_path() -> None:
+    from csa.cloud.collector import LINKS
+    from csa.cloud.design_agent import drawn_view_defects
+    from csa.schemas.implementation import ComponentLink
+
+    design = _service_design()
+    cicd = rec(CoverageArea.ci_cd, id="cicd-1", chosen="GitHub Actions", provider="third_party",
+               vendor="GitHub", catalog_ids=[])  # fmt: skip
+    records = [cicd if r.id == "cicd-1" else r for r in design.records]
+    base = design.model_copy(update={"records": records})
+    orphan = f"{LINKS}: drawn component `cicd-1` has no stated connection"
+    assert any(g.startswith(orphan) for g in drawn_view_defects(base, max_views=6))
+    link = ComponentLink(src="cicd-1", dst="compute-1", purpose="deploys the app")
+    linked = base.model_copy(update={"links": [link]})
+    views, _ = fallback_views_from_plan(fallback_diagram_plan(linked), linked)
+    overview = next(v for v in views if v.kind == "overview")
+    ends = {(e.src, e.dst): e.label for e in overview.edges}
+    records = {n.id: n.record_ids for n in overview.nodes}
+    assert any(
+        "cicd-1" in records[s] and "compute-1" in records[d] and label == "deploys the app"
+        for (s, d), label in ends.items()
+    )
+    assert not any(g.startswith(orphan) for g in drawn_view_defects(linked, max_views=6))

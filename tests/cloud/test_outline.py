@@ -4,6 +4,8 @@ import dataclasses
 from collections.abc import Callable
 from typing import Any
 
+import pytest
+
 from csa.cloud.outline import draft_outline, mismatch_defects, outline_defects
 from csa.context import RunContext
 from csa.schemas.outline import ArchitectureOutline, OutlineComponent
@@ -107,3 +109,31 @@ async def test_an_unreadable_outline_still_designs(
     out = await run(with_outline_first(make_ctx(design_agent_factory=factory, runner=runner)))
     assert out["outline"] is None and [r.id for r in out["design"].records] == ["D-db"]
     assert any("designed without one" in n for n in out["stage_notes"])
+
+
+@pytest.mark.parametrize(
+    ("planned", "chosen"),
+    [
+        ("Azure SQL Database (serverless, free offer or lowest tier)",
+         "Azure SQL Database (serverless, lowest vCore tier, auto-pause, Entra-only auth)"),
+        ("Microsoft Entra ID managed identity",
+         "System-assigned managed identity of the container app, Entra-only auth"),
+        ("Azure Monitor Workbooks / Application Insights availability",
+         "Azure Monitor workbook with availability test and one availability alert"),
+        ("Managed identities for Azure resources",
+         "System-assigned managed identity on the web app with contained-user roles"),
+        ("Azure Monitor availability test and App Service Health check",
+         "/healthz endpoint surfaced by App Service Health check"),
+    ],
+)  # fmt: skip
+def test_a_choice_that_qualifies_the_outline_service_is_not_a_mismatch(
+    planned: str, chosen: str
+) -> None:
+    assert (
+        mismatch_defects([record("D-1", "operational_db", chosen=chosen)], outline(planned)) == []
+    )
+
+
+def test_a_different_service_sharing_a_word_is_still_a_mismatch() -> None:
+    other = record("D-2", "operational_db", chosen="Azure Database for PostgreSQL")
+    assert mismatch_defects([other], outline("Azure SQL Database"))

@@ -202,3 +202,21 @@ def test_an_external_label_from_a_long_participant_name_stays_within_the_limit()
     node = dv._external_node("ext:monitor", name)
     assert len(node.label) <= MAX_LABEL_CHARS
     assert node.label.endswith("\n(no decision record)")
+
+
+def test_a_connector_that_skips_a_box_is_routed_around_it() -> None:
+    from csa.deliverables.layout import clear_route
+
+    a, b, c = (0.0, 0.0, 190.0, 74.0), (270.0, 0.0, 190.0, 74.0), (540.0, 0.0, 190.0, 74.0)
+    assert clear_route(a, b, [c]) == []
+    points = clear_route(a, c, [b])
+    assert points
+    nodes = [dv.DiagramNode(id=i, label=i, record_ids=[]) for i in "abc"]
+    view = DiagramView(
+        id="v", title="v", kind="flow", nodes=nodes,
+        edges=[DiagramEdge(src="a", dst="b", label="1"), DiagramEdge(src="b", dst="c", label="2"),
+               DiagramEdge(src="a", dst="c", label="3")],
+    )  # fmt: skip
+    page = ET.fromstring(to_drawio([view])).find("diagram")
+    assert page is not None
+    assert not [d for d in page_defects("v", page, False) if "runs through" in d]

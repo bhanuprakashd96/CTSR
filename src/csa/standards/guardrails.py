@@ -175,8 +175,10 @@ def guardrails_for(
     lines = [
         f"## Standards guardrails ({stage})",
         "Design within these rules. List each control a decision satisfies in "
-        "`controls_satisfied`; record a deliberate departure in `controls_deviated` with the "
-        "reason and a compensating measure.",
+        "`controls_satisfied`. A MUST control is met, never in `controls_deviated`: departing "
+        "from one is a hard violation that blocks the design, so choose an option that meets "
+        "it at the smallest sufficient scale. Record a deliberate departure from a SHOULD "
+        "control in `controls_deviated` with the reason and a compensating measure.",
     ]
     for pack, c in rows:
         tags = f"[{pack.scope.upper()}][{c.severity.upper()}]" + ("[CHECKED]" if c.check else "")

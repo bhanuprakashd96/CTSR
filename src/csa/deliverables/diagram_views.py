@@ -213,7 +213,8 @@ def _event_hops(
 
 
 def interactions(design: CloudDesign) -> Interactions:
-    """Every interaction step the design states, in order: API request paths, then events."""
+    """Every interaction step the design states, in order: API request paths, events, then
+    stated links between components."""
     records = component_records(design)
     practices = [r for r in active_records(design) if r not in records]
     live = {r.id for r in active_records(design)}
@@ -228,6 +229,13 @@ def interactions(design: CloudDesign) -> Interactions:
         h, g = _event_hops(ev, records, externals, practices)
         hops += h
         gaps += g
+    drawn = {r.id for r in records}
+    for link in design.links:
+        source = f"link:{link.src}->{link.dst}"
+        if {link.src, link.dst} <= drawn:
+            hops.append(Hop(link.src, link.dst, link.purpose, link.protocol, source))
+        else:
+            gaps.append(f"{source}: names a record that is not a drawn component")
     return Interactions(tuple(hops), externals, tuple(gaps))
 
 

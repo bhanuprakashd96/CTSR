@@ -128,6 +128,7 @@ def test_guardrails_for_orders_enterprise_then_must_and_filters_by_stage_and_are
     order = [text.index(i) for i in ("e:must", "e:should", "g:must", "g:should")]
     assert order == sorted(order)
     assert "o:1" not in text
+    assert "never in `controls_deviated`" in text  # a must departure is a hard violation
     no_area = guardrails_for([glob, ent], stage="cloud_design", areas=[])
     assert "g:must" not in no_area and "g:should" in no_area
 
@@ -167,8 +168,7 @@ def test_aws_and_azure_regions_matched_by_region_check_and_profile_regions() -> 
     # Without an applicable must region_in control, profile.approved_regions enforces region.
     profile = OrgProfile(approved_regions=["eu-west-1", "westeurope"])
     assert (
-        check_hard_guardrails(record(chosen="Lambda", how="Deploy in eu-west-1"), [], profile)
-        == []
+        check_hard_guardrails(record(chosen="Lambda", how="Deploy in eu-west-1"), [], profile) == []
     )
     assert [
         violation_rule(v)

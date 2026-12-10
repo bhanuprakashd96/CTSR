@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from evals.checks import (
@@ -28,6 +29,7 @@ from langchain_core.messages import AIMessage
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END, START, StateGraph
 
+from csa.deliverables.drawio import to_drawio
 from csa.grounding.gcp_models import PublisherModel
 from csa.grounding.source_map import SourceMap
 from csa.schemas.decision import Alternative, CoverageArea, DecisionRecord
@@ -541,5 +543,8 @@ def test_readability_flags_tangled_edges() -> None:
     edges = [DiagramEdge(src=f"l{i}", dst=f"r{3 - i}", label="x") for i in range(4)] + [
         DiagramEdge(src=f"l{i}", dst=f"r{(i + 2) % 4}", label="y") for i in range(4)
     ]
-    found = check_diagram_readability(design_of(views=[_view(left + right, edges)]))
+    views = [_view(left + right, edges)]
+    straight = re.sub(r'<Array as="points">.*?</Array>', "", to_drawio(views), flags=re.S)
+    found = check_diagram_readability(design_of(views=views, drawio_xml=straight))
     assert any("edge crossings" in d for d in found)
+    assert not any("edge crossings" in d for d in check_diagram_readability(design_of(views=views)))

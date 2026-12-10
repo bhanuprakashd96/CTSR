@@ -68,6 +68,12 @@ def _boxes(page: ET.Element) -> tuple[dict[str, Box], dict[str, str]]:
     return {cid: absolute(cid) for cid in local}, labels
 
 
+def node_boxes(page: ET.Element) -> dict[str, Box]:
+    """Absolute boxes of a page's diagram nodes (`n:` cells), zones excluded."""
+    boxes, labels = _boxes(page)
+    return {cid: boxes[cid] for cid in labels}
+
+
 def _centre(box: Box) -> Point:
     return box[0] + box[2] / 2, box[1] + box[3] / 2
 
@@ -156,6 +162,42 @@ def _crossings(routes: Sequence[Route]) -> int:
         for a in path
         for b in other
     )
+
+
+ROUTE_GAP = 16.0  # how far a rerouted connector runs outside the boxes it passes
+
+
+def clear_route(
+    src: Box, dst: Box, obstacles: Sequence[Box], placed: Sequence[Sequence[Point]] = ()
+) -> list[Point]:
+    """Waypoints for a connector from `src` to `dst` that runs through none of `obstacles`:
+    the straight line or a one- or two-bend route along a free channel beside the boxes,
+    whichever crosses the fewest `placed` connectors, shortest first.
+    Empty when no such route exists."""
+    a, b = _centre(src), _centre(dst)
+    inner = [_shrunk(o) for o in obstacles]
+
+    def clear(points: Sequence[Point]) -> bool:
+        return not any(_through(seg, o) for seg in _segments([a, *points, b]) for o in inner)
+
+    every = (*obstacles, src, dst)
+    xs = {v for o in every for v in (o[0] - ROUTE_GAP, o[0] + o[2] + ROUTE_GAP)}
+    ys = {v for o in every for v in (o[1] - ROUTE_GAP, o[1] + o[3] + ROUTE_GAP)}
+    candidates: list[list[Point]] = [[], [(a[0], b[1])], [(b[0], a[1])]]
+    candidates += [[(x, a[1]), (x, b[1])] for x in sorted(xs)]
+    candidates += [[(a[0], y), (b[0], y)] for y in sorted(ys)]
+    others = [seg for route in placed for seg in _segments(route)]
+
+    def cost(points: Sequence[Point]) -> tuple[int, float]:
+        path = _segments([a, *points, b])
+        return sum(_crosses(s, o) for s in path for o in others), _length([a, *points, b])
+
+    routes = [c for c in candidates if clear(c)]
+    return min(routes, key=cost) if routes else []
+
+
+def _length(points: Sequence[Point]) -> float:
+    return sum(math.dist(p, q) for p, q in _segments(points))
 
 
 def page_defects(view_id: str, page: ET.Element, sequence: bool) -> list[str]:

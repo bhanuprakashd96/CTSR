@@ -19,6 +19,7 @@ from csa.schemas.failure import (
 )
 from csa.schemas.implementation import (
     ApiEndpoint,
+    ComponentLink,
     DataStoreSpec,
     EventContract,
     IamBinding,
@@ -68,6 +69,7 @@ class CloudDesign(Frozen):
     state_transitions: list[StateTransition] = []
     data_stores: list[DataStoreSpec] = []
     iam_bindings: list[IamBinding] = []
+    links: list[ComponentLink] = []
     slo_targets: list[SloTarget] = []
     verification_cases: list[VerificationCase] = []
     drawio_xml: str | None = None

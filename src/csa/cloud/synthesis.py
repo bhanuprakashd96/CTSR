@@ -25,6 +25,7 @@ from csa.cloud.collector import (
     EXISTING,
     FMEA,
     IAM_MATRIX,
+    LINKS,
     RESILIENCE_TESTS,
     SLOS,
     STATE_MACHINE,
@@ -44,7 +45,8 @@ from csa.runtime.stage_cache import cached_run, payload_hash
 from csa.schemas.base import Frozen
 from csa.schemas.cloud import Cloud
 from csa.schemas.decision import COVERAGE_GROUPS, PRACTICE_AREAS, CoverageArea, DecisionRecord
-from csa.schemas.failure import FailureMode, NotApplicable
+from csa.schemas.failure import DataClass, EdgeCase, FailureMode, NotApplicable
+from csa.schemas.implementation import ComponentLink
 from csa.schemas.profile import OrgProfile
 from csa.standards.guardrails import guardrails_for
 from csa.standards.model import StandardsPack
@@ -58,7 +60,7 @@ REQUIRED = {"threats": THREATS, "data_classes": DATA_CLASSES, "edge_cases": EDGE
             "resilience_tests": RESILIENCE_TESTS}  # fmt: skip
 OPTIONAL = {"api_endpoints": APIS, "event_contracts": EVENTS, "state_transitions": STATE_MACHINE,
             "data_stores": DATA_MODELS, "iam_bindings": IAM_MATRIX, "slo_targets": SLOS,
-            "verification_cases": TEST_PLAN}  # fmt: skip
+            "verification_cases": TEST_PLAN, "links": LINKS}  # fmt: skip
 RECORD_BRIEF = ("id", "layer", "chosen", "provider", "how", "requirement_ids", "not_needed")
 
 
@@ -78,6 +80,7 @@ class ArtefactsOutput(Frozen):
     state_transitions: list[dict[str, Any]] = []
     data_stores: list[dict[str, Any]] = []
     iam_bindings: list[dict[str, Any]] = []
+    links: list[dict[str, Any]] = []
     slo_targets: list[dict[str, Any]] = []
     verification_cases: list[dict[str, Any]] = []
 
@@ -202,6 +205,9 @@ class SynthesisDesigner:
             ctx.prompts.get(ARTEFACTS_PROMPT).text,
             *common,
             f"## `fmea` JSON schema\n{_schema(_Fmea)}",
+            f"## `data_classes` item JSON schema\n{_schema(DataClass)}",
+            f"## `edge_cases` item JSON schema\n{_schema(EdgeCase)}",
+            f"## `links` item JSON schema\n{_schema(ComponentLink)}",
         )
 
     async def ainvoke(self, request: Mapping[str, Any], **_: Any) -> dict[str, Any]:
