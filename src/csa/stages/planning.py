@@ -10,6 +10,7 @@ from typing import Any
 from pydantic import Field
 
 from csa.context import RunContext
+from csa.deliverables.governance import uses_ai
 from csa.graph.state import DesignState
 from csa.schemas.base import Frozen
 from csa.schemas.design import AcceptedRisk, CloudDesign, CostEstimate
@@ -22,6 +23,13 @@ TCO_ROLE = "finops"
 STAGE = "planning"
 FMEA_OWNER = "sre"
 MONTHS_PER_YEAR = 12
+GOVERNANCE_MILESTONES = (
+    "impact assessment",
+    "model cards",
+    "red-teaming",
+    "post-deployment monitoring",
+)
+HIGH_RISK_MILESTONES = ("conformity assessment",)
 
 
 class TeamRole(Frozen):
@@ -149,7 +157,23 @@ def merge_risks(
     return list(unique.values())
 
 
-def _plan_defects(out: PlanOutput, design: CloudDesign) -> list[str]:
+def _letters(text: str) -> str:
+    """Lower-case letters only, so "Red teaming" matches "red-teaming"."""
+    return "".join(ch for ch in text.lower() if ch.isalpha())
+
+
+def governance_milestones(state: DesignState) -> tuple[str, ...]:
+    """The AI governance workstream the plan must carry; empty for a design without AI."""
+    if not uses_ai(state["design"].records):
+        return ()
+    brief = state.get("brief")
+    high = getattr(brief, "ai_risk_tier", "none") == "high"
+    return GOVERNANCE_MILESTONES + (HIGH_RISK_MILESTONES if high else ())
+
+
+def _plan_defects(
+    out: PlanOutput, design: CloudDesign, governance: Sequence[str] = ()
+) -> list[str]:
     known = {r.id for r in design.records}
     found = [
         f"{p.name}: not a design record: {i}"
@@ -161,6 +185,12 @@ def _plan_defects(out: PlanOutput, design: CloudDesign) -> list[str]:
         f"milestone {m.name!r} is in week {m.week}, after the {out.schedule_weeks}-week schedule"
         for m in out.milestones
         if m.week > out.schedule_weeks
+    ]
+    names = _letters(" ".join(m.name for m in out.milestones))
+    found += [
+        f"AI governance milestone missing: {g}"
+        for g in governance
+        if _letters(g).rstrip("s") not in names
     ]
     return found
 
@@ -185,6 +215,13 @@ def _plan_prompt(state: DesignState, cost: CostEstimate) -> str:
     open_risks = [
         {"id": r.id, "source": r.source, "text": r.text} for r in state.get("accepted_risks", [])
     ]
+    governance = governance_milestones(state)
+    workstream = (
+        "\n\nThe design uses AI: add an AI governance workstream with an owner and a milestone "
+        f"named for each of: {', '.join(governance)}."
+        if governance
+        else ""
+    )
     return (
         f"## Requirements\n{requirement_lines(state)}\n\n"
         f"## Design records\n{json.dumps(records, separators=(',', ':'))}\n\n"
@@ -192,7 +229,7 @@ def _plan_prompt(state: DesignState, cost: CostEstimate) -> str:
         "## Risks already on the register (do not repeat them)\n"
         f"{json.dumps(open_risks, separators=(',', ':'))}"
         "\n\nPlan the delivery of this design: effort, team, schedule, milestones, rollout phases, "
-        "assumptions and the delivery risks of your own."
+        "assumptions and the delivery risks of your own." + workstream
     )
 
 
@@ -214,9 +251,10 @@ def _build_prompt(plan: PlanOutput, years: int) -> str:
 async def planning_node(state: DesignState, *, ctx: RunContext) -> dict[str, Any]:
     design, cost = state["design"], state["cost"]
     years = ctx.settings.planning.tco_years
+    governance = governance_milestones(state)
     planned, plan_left = await run_grounded(
         ctx, state, role=PLAN_ROLE, user=_plan_prompt(state, cost), schema=PlanOutput,
-        records_of=lambda _: [], extra_defects=lambda o: _plan_defects(o, design),
+        records_of=lambda _: [], extra_defects=lambda o: _plan_defects(o, design, governance),
     )  # fmt: skip
     priced, build_left = await run_grounded(
         ctx, state, role=TCO_ROLE, user=_build_prompt(planned, years), schema=BuildCost,

@@ -1,0 +1,44 @@
+id: mitre-atlas
+name: MITRE ATLAS mitigations
+version: current
+pack_build: seed
+scope: global
+owner_role: ciso
+stages:
+- cloud_design
+- review_board
+controls:
+- id: atlas:AML.M0015
+  title: Adversarial Input Detection
+  summary: Detect and block adversarial or malformed inputs before they reach the model.
+  applies_to:
+  - guardrails
+  source_url: https://atlas.mitre.org/mitigations/AML.M0015
+  severity: should
+- id: atlas:AML.M0004
+  title: Restrict Number of AI Model Queries
+  summary: Limit query volume per caller to slow model extraction and inversion.
+  applies_to:
+  - rate_limiting
+  - quotas_limits
+  source_url: https://atlas.mitre.org/mitigations/AML.M0004
+  severity: should
+- id: atlas:AML.M0005
+  title: Control Access to AI Models and Data at Rest
+  summary: Restrict access to model artifacts, weights and training data.
+  applies_to:
+  - access_control
+  - models
+  source_url: https://atlas.mitre.org/mitigations/AML.M0005
+  severity: should
+- id: atlas:AML.M0007
+  title: Sanitize Training Data
+  summary: Detect and remove poisoned or anomalous training and retrieval data.
+  applies_to:
+  - etl_elt
+  - models
+  source_url: https://atlas.mitre.org/mitigations/AML.M0007
+  severity: should
+sources: []
+overrides: []
+regime: null

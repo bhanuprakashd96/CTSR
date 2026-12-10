@@ -273,6 +273,23 @@ packs:
     hosts: [eur-lex.europa.eu, digital-strategy.ec.europa.eu]
     sources:
       - {url: "https://digital-strategy.ec.europa.eu/en/policies/regulatory-framework-ai", media_type: text/html}
+  - id: eu-ai-act-high-risk
+    name: EU AI Act high-risk obligations
+    version: "2024/1689"
+    owner_role: responsible_ai
+    stages: [framing, cloud_design, review_board]
+    regime: EU-AI-Act-high-risk
+    hosts: [eur-lex.europa.eu]
+    sources:
+      - {url: "https://eur-lex.europa.eu/eli/reg/2024/1689/oj", media_type: text/html}
+  - id: mitre-atlas
+    name: MITRE ATLAS mitigations
+    version: "current"
+    owner_role: ciso
+    stages: [cloud_design, review_board]
+    hosts: [atlas.mitre.org]
+    sources:
+      - {url: "https://atlas.mitre.org/mitigations", media_type: text/html}
   - id: dama-dmbok
     name: DAMA-DMBOK
     version: "2"

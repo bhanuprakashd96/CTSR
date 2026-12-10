@@ -1,0 +1,85 @@
+id: eu-ai-act-high-risk
+name: EU AI Act high-risk obligations
+version: 2024/1689
+pack_build: seed
+scope: global
+owner_role: responsible_ai
+stages:
+- framing
+- cloud_design
+- review_board
+controls:
+- id: eu-ai-act-hr:art9
+  title: Risk management system
+  summary: Run a documented risk management process across the AI system's life cycle, with residual risks
+    evaluated and accepted.
+  applies_to:
+  - ai_risk_management
+  source_url: https://eur-lex.europa.eu/eli/reg/2024/1689/oj
+  severity: must
+- id: eu-ai-act-hr:art10
+  title: Data and data governance
+  summary: Use training, validation and test data that are relevant, representative and examined for bias,
+    with documented provenance.
+  applies_to:
+  - fairness_bias
+  - data_catalog_lineage
+  source_url: https://eur-lex.europa.eu/eli/reg/2024/1689/oj
+  severity: must
+- id: eu-ai-act-hr:art11
+  title: Technical documentation
+  summary: Keep Annex IV technical documentation for the system and each model before it is placed in
+    service.
+  applies_to:
+  - model_inventory
+  source_url: https://eur-lex.europa.eu/eli/reg/2024/1689/oj
+  severity: must
+- id: eu-ai-act-hr:art12
+  title: Record-keeping
+  summary: Log events automatically over the system's lifetime so its operation can be traced.
+  applies_to:
+  - ai_monitoring
+  - audit_logging
+  source_url: https://eur-lex.europa.eu/eli/reg/2024/1689/oj
+  severity: must
+- id: eu-ai-act-hr:art13
+  title: Transparency to deployers
+  summary: Give deployers instructions covering capabilities, limits, accuracy and how to interpret outputs.
+  applies_to:
+  - explainability
+  source_url: https://eur-lex.europa.eu/eli/reg/2024/1689/oj
+  severity: must
+- id: eu-ai-act-hr:art14
+  title: Human oversight
+  summary: 'Design for effective human oversight: people can understand, override, stop and decide not
+    to use the output.'
+  applies_to:
+  - human_oversight
+  source_url: https://eur-lex.europa.eu/eli/reg/2024/1689/oj
+  severity: must
+- id: eu-ai-act-hr:art15
+  title: Accuracy, robustness and cybersecurity
+  summary: Declare accuracy metrics, stay resilient to errors and adversarial attacks such as poisoning
+    and prompt manipulation.
+  applies_to:
+  - ai_evaluation
+  - guardrails
+  source_url: https://eur-lex.europa.eu/eli/reg/2024/1689/oj
+  severity: must
+- id: eu-ai-act-hr:art72
+  title: Post-market monitoring
+  summary: Collect and analyse performance data after deployment against a post-market monitoring plan.
+  applies_to:
+  - ai_monitoring
+  source_url: https://eur-lex.europa.eu/eli/reg/2024/1689/oj
+  severity: must
+- id: eu-ai-act-hr:art73
+  title: Serious incident reporting
+  summary: Report serious incidents to the market surveillance authority within the legal deadlines.
+  applies_to:
+  - ai_incident_response
+  source_url: https://eur-lex.europa.eu/eli/reg/2024/1689/oj
+  severity: must
+sources: []
+overrides: []
+regime: EU-AI-Act-high-risk

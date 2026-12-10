@@ -15,6 +15,7 @@ from PIL import Image
 from csa.deliverables.diagram_planner import DiagramPlan, PlannedDiagram
 from csa.deliverables.diagram_views import fallback_views_from_plan
 from csa.deliverables.drawio import drawio_mismatches, to_drawio
+from csa.deliverables.governance import decision_trace_md, responsible_ai_md
 from csa.deliverables.markdown import NONE, anchor, fields, link, lit
 from csa.deliverables.markdown import bullets as _bullets
 from csa.deliverables.markdown import section as _section
@@ -336,6 +337,7 @@ def _security_section(doc: _Doc) -> str:
         _sub("Edge-case catalog", edge_cases_spec(d)),
         _sub("Resilience test plan", resilience_spec(d)),
         _sub("Verification and testing strategy", verification_spec(d)),
+        responsible_ai_md(doc.state, doc.records),
     )
 
 
@@ -870,6 +872,7 @@ def write_package(state: DesignState, out_dir: str | Path) -> Path:
     files = {
         "design.md": _design_md(doc, notes),
         "traceability.md": _traceability_md(state, design),
+        "decision_trace.md": decision_trace_md(state, doc.records),
         "conformance.md": _conformance_md(state, manifest),
         "fact_check.md": fact_check_md(state),
         "project_plan.md": _project_plan_md(state),

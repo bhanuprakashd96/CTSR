@@ -39,6 +39,7 @@ _GROUP_ZONE_TITLES: dict[str, tuple[str, str]] = {
         "Stateless services, containers, serverless & scaling",
     ),
     "ai_platform": ("AI & Model Serving", "LLM endpoints, embeddings, prompt & safety guardrails"),
+    "ai_governance": ("AI Governance", "Model registry, oversight, fairness & AI monitoring"),
     "data": ("Data & Persistence", "Operational DB, cache, object store, vector & analytical DB"),
     "integration": ("Messaging & Integration", "Queues, event buses, webhooks & workflows"),
     "delivery": ("CI/CD & Platform", "Pipelines, containers, IaC & release promotion"),

@@ -33,11 +33,12 @@ from tests.stages.conftest import BRIEF
 ROSTER = [
     "business_sponsor", "enterprise_architect", "solution_architect", "arbiter", "ciso",
     "compliance_dpo", "finops", "sre", "platform_devops", "data_architect", "ai_ml_lead",
-    "engineering_lead", "qa_lead", "procurement", "ux_advocate", "project_manager",
+    "responsible_ai", "engineering_lead", "qa_lead", "procurement", "ux_advocate",
+    "project_manager",
 ]  # fmt: skip
 
 
-def test_roster_is_sixteen_agents_plus_the_runtime_human_seat() -> None:
+def test_roster_is_seventeen_agents_plus_the_runtime_human_seat() -> None:
     assert [s.key for s in AGENT_STAKEHOLDERS] == ROSTER
     assert not any(s.is_human for s in AGENT_STAKEHOLDERS)
     human = human_stakeholder(OrgProfile(external_stakeholder_title="Client CTO"))

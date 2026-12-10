@@ -1,0 +1,57 @@
+id: iso-42001
+name: ISO/IEC 42001 AI management system
+version: '2023'
+pack_build: seed
+scope: global
+owner_role: ai_ml_lead
+stages:
+- cloud_design
+- review_board
+controls:
+- id: iso-42001:A.5
+  title: Assessing impacts of AI systems
+  summary: Assess and document the impact of the AI system on individuals, groups and society.
+  applies_to:
+  - ai_risk_management
+  source_url: https://www.iso.org/standard/81230.html
+  severity: should
+- id: iso-42001:A.6
+  title: AI system life cycle
+  summary: Define and record design, verification, deployment and retirement of each AI system and model.
+  applies_to:
+  - model_inventory
+  - prompt_model_versioning
+  source_url: https://www.iso.org/standard/81230.html
+  severity: should
+- id: iso-42001:A.7
+  title: Data for AI systems
+  summary: Manage data quality, provenance and preparation for AI systems.
+  applies_to:
+  - fairness_bias
+  - data_catalog_lineage
+  source_url: https://www.iso.org/standard/81230.html
+  severity: should
+- id: iso-42001:A.8
+  title: Information for interested parties
+  summary: Give users and affected parties the information they need about the AI system.
+  applies_to:
+  - explainability
+  source_url: https://www.iso.org/standard/81230.html
+  severity: should
+- id: iso-42001:A.9
+  title: Use of AI systems
+  summary: Define the responsible, intended use of the AI system, including human oversight.
+  applies_to:
+  - human_oversight
+  source_url: https://www.iso.org/standard/81230.html
+  severity: should
+- id: iso-42001:A.10
+  title: Third-party and customer relationships
+  summary: Allocate responsibilities with model and data suppliers and customers.
+  applies_to:
+  - models
+  source_url: https://www.iso.org/standard/81230.html
+  severity: should
+sources: []
+overrides: []
+regime: null

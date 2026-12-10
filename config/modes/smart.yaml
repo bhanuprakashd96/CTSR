@@ -40,6 +40,7 @@ design:
   specialist_merges:   # the small groups share one specialist each
     delivery: [quality, output]
     compute_infra: [edge]
+    ai_platform: [ai_governance]
   compact_sources: true   # prompts list only the pages; source_map_lookup gives the rest
 
 cache:   # keep model requests small: old results become a note naming the call that re-reads them

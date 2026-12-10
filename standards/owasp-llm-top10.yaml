@@ -1,0 +1,94 @@
+id: owasp-llm-top10
+name: OWASP Top 10 for LLM Applications
+version: '2025'
+pack_build: seed
+scope: global
+owner_role: ai_ml_lead
+stages:
+- cloud_design
+- review_board
+controls:
+- id: owasp-llm:LLM01
+  title: Prompt Injection
+  summary: Treat all model input, including retrieved content and tool output, as untrusted and constrain
+    what it can make the model do.
+  applies_to:
+  - guardrails
+  - tool_mcp_layer
+  source_url: https://genai.owasp.org/llm-top-10/
+  severity: must
+- id: owasp-llm:LLM02
+  title: Sensitive Information Disclosure
+  summary: Keep secrets and personal data out of prompts and outputs; filter and redact.
+  applies_to:
+  - guardrails
+  - dlp
+  source_url: https://genai.owasp.org/llm-top-10/
+  severity: must
+- id: owasp-llm:LLM03
+  title: Supply Chain
+  summary: Vet and inventory models, datasets and plugins from third parties.
+  applies_to:
+  - models
+  - model_inventory
+  source_url: https://genai.owasp.org/llm-top-10/
+  severity: should
+- id: owasp-llm:LLM04
+  title: Data and Model Poisoning
+  summary: Verify the provenance of training, fine-tuning and retrieval data.
+  applies_to:
+  - models
+  - vector_db
+  source_url: https://genai.owasp.org/llm-top-10/
+  severity: should
+- id: owasp-llm:LLM05
+  title: Improper Output Handling
+  summary: Validate and encode model output before passing it to other systems or users.
+  applies_to:
+  - guardrails
+  - output_delivery
+  source_url: https://genai.owasp.org/llm-top-10/
+  severity: must
+- id: owasp-llm:LLM06
+  title: Excessive Agency
+  summary: Give agents least-privilege tools and require human approval for high-impact actions.
+  applies_to:
+  - tool_mcp_layer
+  - agent_framework
+  - human_oversight
+  source_url: https://genai.owasp.org/llm-top-10/
+  severity: must
+- id: owasp-llm:LLM07
+  title: System Prompt Leakage
+  summary: Keep secrets and authorisation logic out of system prompts.
+  applies_to:
+  - prompt_model_versioning
+  - guardrails
+  source_url: https://genai.owasp.org/llm-top-10/
+  severity: should
+- id: owasp-llm:LLM08
+  title: Vector and Embedding Weaknesses
+  summary: Enforce access control and tenant isolation in vector stores and retrieval.
+  applies_to:
+  - vector_db
+  source_url: https://genai.owasp.org/llm-top-10/
+  severity: should
+- id: owasp-llm:LLM09
+  title: Misinformation
+  summary: Ground answers, cite sources and evaluate factuality; show uncertainty to users.
+  applies_to:
+  - ai_evaluation
+  - explainability
+  source_url: https://genai.owasp.org/llm-top-10/
+  severity: should
+- id: owasp-llm:LLM10
+  title: Unbounded Consumption
+  summary: Limit request rates, token budgets and query volumes per caller.
+  applies_to:
+  - quotas_limits
+  - rate_limiting
+  source_url: https://genai.owasp.org/llm-top-10/
+  severity: should
+sources: []
+overrides: []
+regime: null

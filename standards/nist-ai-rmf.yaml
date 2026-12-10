@@ -1,0 +1,78 @@
+id: nist-ai-rmf
+name: NIST AI Risk Management Framework
+version: '1.0'
+pack_build: seed
+scope: global
+owner_role: ai_ml_lead
+stages:
+- ideation
+- feasibility
+- cloud_design
+- review_board
+controls:
+- id: nist-ai-rmf:GOVERN
+  title: Govern
+  summary: Set AI risk policies, accountable owners and an inventory of AI systems and models.
+  applies_to:
+  - ai_risk_management
+  - model_inventory
+  source_url: https://nvlpubs.nist.gov/nistpubs/ai/NIST.AI.100-1.pdf
+  severity: must
+- id: nist-ai-rmf:MAP
+  title: Map
+  summary: Establish the context, intended use, affected people and potential impacts of the system.
+  applies_to:
+  - ai_risk_management
+  source_url: https://nvlpubs.nist.gov/nistpubs/ai/NIST.AI.100-1.pdf
+  severity: should
+- id: nist-ai-rmf:MEASURE
+  title: Measure
+  summary: 'Evaluate trustworthiness: validity, safety, bias, explainability and privacy, with tracked
+    metrics.'
+  applies_to:
+  - ai_evaluation
+  - fairness_bias
+  - explainability
+  source_url: https://nvlpubs.nist.gov/nistpubs/ai/NIST.AI.100-1.pdf
+  severity: should
+- id: nist-ai-rmf:MANAGE
+  title: Manage
+  summary: Prioritise and treat AI risks, monitor deployed systems and respond to and recover from incidents.
+  applies_to:
+  - ai_monitoring
+  - ai_incident_response
+  source_url: https://nvlpubs.nist.gov/nistpubs/ai/NIST.AI.100-1.pdf
+  severity: should
+- id: nist-ai-rmf:GAI-confabulation
+  title: 'Generative AI: confabulation'
+  summary: Measure and limit confidently stated false output, for example with grounding and evaluation
+    sets (NIST AI 600-1).
+  applies_to:
+  - ai_evaluation
+  - guardrails
+  source_url: https://nvlpubs.nist.gov/nistpubs/ai/NIST.AI.600-1.pdf
+  severity: should
+- id: nist-ai-rmf:GAI-infosec
+  title: 'Generative AI: information security'
+  summary: Defend against prompt injection, data poisoning and model extraction (NIST AI 600-1).
+  applies_to:
+  - guardrails
+  source_url: https://nvlpubs.nist.gov/nistpubs/ai/NIST.AI.600-1.pdf
+  severity: should
+- id: nist-ai-rmf:GAI-bias
+  title: 'Generative AI: harmful bias'
+  summary: Test for harmful bias and homogenised output across affected groups (NIST AI 600-1).
+  applies_to:
+  - fairness_bias
+  source_url: https://nvlpubs.nist.gov/nistpubs/ai/NIST.AI.600-1.pdf
+  severity: should
+- id: nist-ai-rmf:GAI-provenance
+  title: 'Generative AI: information integrity'
+  summary: Track content provenance and disclose AI-generated content (NIST AI 600-1).
+  applies_to:
+  - explainability
+  source_url: https://nvlpubs.nist.gov/nistpubs/ai/NIST.AI.600-1.pdf
+  severity: should
+sources: []
+overrides: []
+regime: null

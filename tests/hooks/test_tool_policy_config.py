@@ -9,8 +9,8 @@ BUILTINS = {"write_todos", "ls", "read_file", "write_file", "edit_file", "glob",
 WRITE_TOOLS = {"write_file", "edit_file", "task"}
 GROUPS = {
     "non_functional_targets", "identity_access", "edge", "foundation", "compute_infra",
-    "ai_platform", "data", "integration", "security_compliance", "delivery", "operations",
-    "quality", "output", "resilience",
+    "ai_platform", "ai_governance", "data", "integration", "security_compliance", "delivery",
+    "operations", "quality", "output", "resilience",
 }  # fmt: skip
 PROCESS_ROLES = {
     "framing", "ideation", "feasibility", "gcp_lead", "aws_lead", "azure_lead", "devils_advocate",
@@ -20,7 +20,8 @@ PROCESS_ROLES = {
 STAKEHOLDERS = {
     "business_sponsor", "enterprise_architect", "solution_architect", "arbiter", "ciso",
     "compliance_dpo", "finops", "sre", "platform_devops", "data_architect", "ai_ml_lead",
-    "engineering_lead", "qa_lead", "procurement", "ux_advocate", "project_manager",
+    "responsible_ai", "engineering_lead", "qa_lead", "procurement", "ux_advocate",
+    "project_manager",
 }  # fmt: skip
 
 

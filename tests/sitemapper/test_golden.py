@@ -45,10 +45,11 @@ def test_golden_files_are_well_formed(cloud: str) -> None:
 @pytest.mark.parametrize("cloud", CLOUDS)
 def test_golden_questions_cover_every_documented_area_group(cloud: str) -> None:
     asked = {e["area"] for e in load_golden(cloud)}
-    # output_delivery describes our own deliverables, so no vendor page answers it
+    # output_delivery describes our own deliverables, so no vendor page answers it; AI governance
+    # is answered mainly by the standards packs, and its vendor pages sit under the AI platform's
     uncovered = [
         group
         for group, areas in COVERAGE_GROUPS.items()
-        if group != "output" and not asked & {a.value for a in areas}
+        if group not in ("output", "ai_governance") and not asked & {a.value for a in areas}
     ]
     assert uncovered == []

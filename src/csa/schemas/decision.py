@@ -54,6 +54,13 @@ class CoverageArea(StrEnum):
     prompt_model_versioning = "prompt_model_versioning"
     ai_evaluation = "ai_evaluation"
     guardrails = "guardrails"
+    ai_risk_management = "ai_risk_management"
+    model_inventory = "model_inventory"
+    explainability = "explainability"
+    fairness_bias = "fairness_bias"
+    human_oversight = "human_oversight"
+    ai_monitoring = "ai_monitoring"
+    ai_incident_response = "ai_incident_response"
     operational_db = "operational_db"
     analytical_db = "analytical_db"
     vector_db = "vector_db"
@@ -112,6 +119,15 @@ COVERAGE_GROUPS: dict[str, tuple[CoverageArea, ...]] = {
         "prompt_model_versioning",
         "ai_evaluation",
         "guardrails",
+    ),
+    "ai_governance": _areas(
+        "ai_risk_management",
+        "model_inventory",
+        "explainability",
+        "fairness_bias",
+        "human_oversight",
+        "ai_monitoring",
+        "ai_incident_response",
     ),
     "data": _areas(
         "operational_db",

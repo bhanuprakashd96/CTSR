@@ -37,6 +37,9 @@ compute_infra: [write_todos, ls, read_file, write_file, edit_file, glob, grep, s
 ai_platform: [write_todos, ls, read_file, write_file, edit_file, glob, grep, search_gcp_docs, search_aws_docs, search_azure_docs,
   browse_docs, fetch_official_page, source_map_lookup, oss_project_info, web_search, fetch_community_page, verify_claim,
   search_documents, search_standards, gcp_price_lookup, aws_price_lookup, azure_price_lookup, gcp_model_catalog, aws_model_catalog, azure_model_catalog]
+ai_governance: [write_todos, ls, read_file, write_file, edit_file, glob, grep, search_gcp_docs, search_aws_docs, search_azure_docs,
+  browse_docs, fetch_official_page, source_map_lookup, oss_project_info, web_search, fetch_community_page, verify_claim,
+  search_documents, search_standards, gcp_price_lookup, aws_price_lookup, azure_price_lookup, gcp_model_catalog, aws_model_catalog, azure_model_catalog]
 data: [write_todos, ls, read_file, write_file, edit_file, glob, grep, search_gcp_docs, search_aws_docs, search_azure_docs,
   browse_docs, fetch_official_page, source_map_lookup, oss_project_info, web_search, fetch_community_page, verify_claim,
   search_documents, search_standards, gcp_price_lookup, aws_price_lookup, azure_price_lookup]
@@ -88,6 +91,8 @@ ux_advocate: [load_skill, search_documents, search_standards, source_map_lookup,
 project_manager: [load_skill, search_documents, search_standards, source_map_lookup, search_gcp_docs, search_aws_docs, search_azure_docs,
   browse_docs, fetch_official_page]
 ai_ml_lead: [load_skill, search_documents, search_standards, source_map_lookup, search_gcp_docs, search_aws_docs, search_azure_docs,
+  browse_docs, fetch_official_page, gcp_model_catalog, aws_model_catalog, azure_model_catalog]
+responsible_ai: [load_skill, search_documents, search_standards, source_map_lookup, search_gcp_docs, search_aws_docs, search_azure_docs,
   browse_docs, fetch_official_page, gcp_model_catalog, aws_model_catalog, azure_model_catalog]
 procurement: [load_skill, search_documents, search_standards, source_map_lookup, search_gcp_docs, search_aws_docs, search_azure_docs,
   browse_docs, fetch_official_page, oss_project_info]

@@ -34,6 +34,7 @@ _GROUP_TIER: dict[str, tuple[int, str]] = {
     "security_compliance": (2, "Security & KMS"),
     "compute_infra": (3, "Application Compute"),
     "ai_platform": (4, "AI & Model Serving"),
+    "ai_governance": (6, "AI Governance"),
     "integration": (4, "Messaging & Events"),
     "data": (5, "Data & Storage"),
     "output": (5, "Output & Channels"),

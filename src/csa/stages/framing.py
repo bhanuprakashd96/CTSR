@@ -36,6 +36,8 @@ PREVIOUS_BRIEF_HEADER = (
     "## Previous brief\nUpdate this brief with the clarification above; research is done."
 )
 REQUIREMENT_SOURCE = "chat"
+PROHIBITED_RULE = "eu-ai-act:art5"
+HIGH_RISK_REGIME = "EU AI Act high-risk"  # switches the eu-ai-act-high-risk pack on
 PAST_DESIGNS_HEADER = "## Past designs (context only: learn from them, never a template to copy)"
 
 
@@ -80,11 +82,35 @@ def _banned_products(brief: RequirementBrief, profile: OrgProfile) -> list[str]:
     ]
 
 
+def _prohibited_use(brief: RequirementBrief) -> list[str]:
+    if brief.ai_risk_tier != "prohibited":
+        return []
+    return [f"{PROHIBITED_RULE}: prohibited AI practice: {brief.ai_risk_reason or 'unstated'}"]
+
+
+def _risk_tier_overrides(brief: RequirementBrief, state: DesignState) -> dict[str, Any] | None:
+    """A high-risk use case adds the EU AI Act high-risk regime, so its controls become `must`;
+    a re-frame to a lower tier takes it out again unless the organisation profile lists it."""
+    overrides = state.get("profile_overrides") or {}
+    current = list(overrides.get("compliance", state["profile"].compliance))
+    if brief.ai_risk_tier == "high":
+        wanted = current if HIGH_RISK_REGIME in current else [*current, HIGH_RISK_REGIME]
+    elif HIGH_RISK_REGIME in state["profile"].compliance:
+        wanted = current
+    else:
+        wanted = [c for c in current if c != HIGH_RISK_REGIME]
+    return None if wanted == current else {**overrides, "compliance": wanted}
+
+
 def _compliance_block(
     out: FramingOutput, profile: OrgProfile, state: DesignState
 ) -> dict[str, Any] | None:
     approved = {e.rule for e in state.get("exceptions", [])}
-    found = [*out.compliance_conflicts, *_banned_products(out.brief, profile)]
+    found = [
+        *out.compliance_conflicts,
+        *_banned_products(out.brief, profile),
+        *_prohibited_use(out.brief),
+    ]
     violations = [v for v in dict.fromkeys(found) if violation_rule(v) not in approved]
     return {"origin": "framing", "violations": violations} if violations else None
 
@@ -145,6 +171,8 @@ async def framing_node(state: DesignState, *, ctx: RunContext) -> Command[Any]:
         "cloud": select_cloud(brief.named_clouds),
         "clarified": False,
     }
+    if overrides := _risk_tier_overrides(brief, state):
+        update["profile_overrides"] = overrides
     note = cloud_note(brief.named_clouds)
     if note and note not in state.get("stage_notes", []):
         update["stage_notes"] = [note]
@@ -162,6 +190,7 @@ _NFR_METHODS: dict[str, VerificationMethod] = {
     "budget": "inspection",
     "residency": "inspection",
     "team_skills": "inspection",
+    "ai_risk_tier": "inspection",
 }
 
 
@@ -189,6 +218,9 @@ async def register_requirements_node(state: DesignState, *, ctx: RunContext) -> 
             for name, target in brief.non_functional.items()
         ),
     ]
+    if brief.ai_risk_tier != "none":
+        tier = f"ai_risk_tier: {brief.ai_risk_tier}: {brief.ai_risk_reason}".rstrip(": ")
+        items.append((tier, "non_functional", "ai_risk_tier"))
     registry = RequirementRegistry(state["org_id"])
     store = get_store()
     registered = []

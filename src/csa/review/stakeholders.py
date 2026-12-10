@@ -1,4 +1,4 @@
-"""The review board's stakeholders (spec §10c): the 16 agent seats, the human seat built at run
+"""The review board's stakeholders (spec §10c): the 17 agent seats, the human seat built at run
 time, the RACI, who is in scope for a design, and one stakeholder's review."""
 
 from __future__ import annotations
@@ -80,6 +80,11 @@ AGENT_STAKEHOLDERS: tuple[Stakeholder, ...] = (
     _s("ai_ml_lead", "AI/ML lead",
        "Model choice, evaluation, guardrails, AI cost and latency.", ("ai_platform_layer",),
        ("ai_platform",)),
+    _s("responsible_ai", "Responsible AI / AI governance officer",
+       "AI risk tier and prohibited uses, human oversight, fairness and bias, transparency and "
+       "explainability, model inventory and cards, AI monitoring and incident response.",
+       ("ai_governance_layer",), ("ai_governance",),
+       ("eu-ai-act", "eu-ai-act-high-risk", "nist-ai-rmf", "iso-42001")),
     _s("engineering_lead", "Engineering / dev lead",
        "Buildability, team skills, delivery effort, open-source vs managed realism.",
        ("feasibility",)),

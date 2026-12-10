@@ -1,0 +1,47 @@
+id: eu-ai-act
+name: EU AI Act risk classes
+version: 2024/1689
+pack_build: seed
+scope: global
+owner_role: compliance_dpo
+stages:
+- framing
+- cloud_design
+- review_board
+controls:
+- id: eu-ai-act:art5
+  title: Prohibited AI practices
+  summary: Do not build social scoring, manipulative or exploitative systems, untargeted facial scraping,
+    workplace or school emotion recognition, or real-time remote biometric identification for law enforcement.
+  applies_to:
+  - ai_risk_management
+  source_url: https://eur-lex.europa.eu/eli/reg/2024/1689/oj
+  severity: must
+- id: eu-ai-act:art6
+  title: Risk classification
+  summary: Classify the AI system against Article 6 and Annex III and record the tier and the reason before
+    design.
+  applies_to:
+  - ai_risk_management
+  source_url: https://eur-lex.europa.eu/eli/reg/2024/1689/oj
+  severity: must
+- id: eu-ai-act:art4
+  title: AI literacy
+  summary: Ensure the people operating and overseeing the system have sufficient AI literacy for their
+    role.
+  applies_to:
+  - human_oversight
+  source_url: https://eur-lex.europa.eu/eli/reg/2024/1689/oj
+  severity: should
+- id: eu-ai-act:art50
+  title: Transparency to people
+  summary: Tell people when they interact with an AI system and mark AI-generated or manipulated content
+    in a machine-readable way.
+  applies_to:
+  - explainability
+  - output_delivery
+  source_url: https://eur-lex.europa.eu/eli/reg/2024/1689/oj
+  severity: should
+sources: []
+overrides: []
+regime: null

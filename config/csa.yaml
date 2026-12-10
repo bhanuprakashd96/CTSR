@@ -112,10 +112,10 @@ diagramming:
 
 org_id: default
 
-# Every agent role. Group specialists use the coverage-group key; the 16 board stakeholders are
+# Every agent role. Group specialists use the coverage-group key; the 17 board stakeholders are
 # business_sponsor, enterprise_architect, solution_architect, arbiter (ARB chair), ciso,
-# compliance_dpo, finops, sre, platform_devops, data_architect, ai_ml_lead, engineering_lead,
-# qa_lead, procurement, ux_advocate, project_manager.
+# compliance_dpo, finops, sre, platform_devops, data_architect, ai_ml_lead, responsible_ai,
+# engineering_lead, qa_lead, procurement, ux_advocate, project_manager.
 roles:
   - framing
   - ideation
@@ -129,6 +129,7 @@ roles:
   - foundation
   - compute_infra
   - ai_platform
+  - ai_governance
   - data
   - integration
   - security_compliance
@@ -151,6 +152,7 @@ roles:
   - ux_advocate
   - project_manager
   - ai_ml_lead
+  - responsible_ai
   - procurement
   - arbiter
   - devils_advocate
@@ -180,8 +182,10 @@ skills:
 
 standards:
   packs_dir: standards/
-  enabled: [google-well-architected, aws-well-architected, azure-well-architected, twelve-factor, owasp-top10, nist-csf-2]  # compliance packs
-  # (gdpr, hipaa, pci-dss, soc2) switch on from the org profile's `compliance` list instead
+  enabled: [google-well-architected, aws-well-architected, azure-well-architected, twelve-factor, owasp-top10, nist-csf-2,
+            eu-ai-act, nist-ai-rmf, iso-42001, owasp-llm-top10, mitre-atlas]  # compliance packs
+  # (gdpr, hipaa, pci-dss, soc2, eu-ai-act-high-risk) switch on from the `compliance` list instead;
+  # framing adds the EU AI Act high-risk regime itself for a high-risk use case
   enterprise_packs_dir: standards/enterprise/
 
 memory:

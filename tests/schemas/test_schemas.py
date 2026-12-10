@@ -86,9 +86,9 @@ def test_models_record_needs_surface() -> None:
 
 
 def test_coverage_counts() -> None:
-    assert len(COVERAGE_GROUPS) == 14
+    assert len(COVERAGE_GROUPS) == 15
     areas = [a for group in COVERAGE_GROUPS.values() for a in group]
-    assert len(areas) == 62 == len(set(areas)) == len(CoverageArea)
+    assert len(areas) == 69 == len(set(areas)) == len(CoverageArea)
 
 
 def test_failure_category_count() -> None:

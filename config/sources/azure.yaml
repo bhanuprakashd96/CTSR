@@ -262,6 +262,13 @@ areas:
   prompt_model_versioning: [*docs, *quotas, *pricing]
   ai_evaluation: [*docs, *pricing, *oss_pypi]
   guardrails: [*docs, *pricing, *quotas, *launch]
+  ai_risk_management: [*docs]
+  model_inventory: [*docs]
+  explainability: [*docs]
+  fairness_bias: [*docs]
+  human_oversight: [*docs]
+  ai_monitoring: [*docs]
+  ai_incident_response: [*docs]
   operational_db: [*docs, *quotas, *pricing, *sla, *loc_product, *launch]
   analytical_db: [*docs, *quotas, *pricing, *sla, *loc_product, *launch]
   vector_db: [*docs, *quotas, *pricing, *launch, *oss_pypi, *oss_github]
@@ -401,7 +408,9 @@ docs_map:
       name: Microsoft Foundry
       aliases: ai foundry openai models agents
       areas: [models, agent_framework, tool_mcp_layer, skill_registry, prompt_model_versioning,
-              ai_evaluation, guardrails]
+              ai_evaluation, guardrails,
+              ai_risk_management, model_inventory, explainability, fairness_bias,
+              human_oversight, ai_monitoring, ai_incident_response]
     - root: https://learn.microsoft.com/en-us/azure/search/
       name: Azure AI Search
       aliases: ai search vector index

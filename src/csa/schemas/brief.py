@@ -11,6 +11,10 @@ from csa.schemas.cloud import Cloud
 ComplexityClass = Literal["simple", "moderate", "complex", "extreme"]
 
 
+# EU AI Act risk classes; "none" when the system uses no AI.
+AiRiskTier = Literal["none", "minimal", "limited", "high", "prohibited"]
+
+
 class RequirementSpec(Frozen):
     text: str
     kind: RequirementKind = "functional"
@@ -34,6 +38,8 @@ class RequirementBrief(Frozen):
     named_products: list[str]
     usage_volumes: dict[str, str]
     requirement_specs: list[RequirementSpec] = []
+    ai_risk_tier: AiRiskTier = "none"
+    ai_risk_reason: str = ""
 
 
 class Approach(Frozen):
