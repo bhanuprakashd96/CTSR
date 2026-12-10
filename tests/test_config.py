@@ -64,14 +64,14 @@ def test_smart_mode_keeps_model_requests_small(
     assert smart.cache.summarize_trigger_tokens == 24000
     assert smart.design.outline_first is True
     assert smart.design.pipeline == "synthesis"
-    assert smart.resilience.run_model_call_ceiling == 20
+    assert smart.resilience.run_model_call_ceiling == 30
 
 
 def test_shipped_defaults(s: Settings) -> None:
     assert (s.review.max_debate_rounds, s.review.max_external_rounds) == (1, 1)  # smart mode
     assert s.review.max_clarification_rounds == 1  # smart mode
     assert s.grounding.max_evidence_age_days["price"] == 7
-    assert s.resilience.run_model_call_ceiling == 20  # smart mode
+    assert s.resilience.run_model_call_ceiling == 30  # smart mode
     assert s.resilience.max_tool_turns == 12
     assert s.resilience.run_spend_limit_usd is None
     assert s.org_id == "default"

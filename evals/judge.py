@@ -19,6 +19,7 @@ from csa.review.stakeholders import records_json
 from csa.schemas.design import CloudDesign
 from evals.build_golden import GoldenCase
 
+JUDGE_ERROR_CHARS = 300
 ROLE = "design_judge"
 DIMENSIONS = ("tradeoffs", "simplicity", "nfr_fit", "cost", "operability")
 MIN_SCORE, MAX_SCORE = 1, 5
@@ -65,7 +66,7 @@ async def judge_design(
             schema=Judgement,
         )
     except Exception as e:
-        return {}, [f"judge failed: {type(e).__name__}"]
+        return {}, [f"judge failed: {type(e).__name__}: {e}"[:JUDGE_ERROR_CHARS]]
     given = {s.dimension: (s.score - MIN_SCORE) / (MAX_SCORE - MIN_SCORE) for s in out.scores}
     scores = {f"judge_{d}": given[d] for d in DIMENSIONS if d in given}
     notes = [f"judge gave no score for {d}" for d in DIMENSIONS if d not in given]

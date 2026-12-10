@@ -400,7 +400,8 @@ async def run_case_live(
     state = (await graph.aget_state(config)).values
     design: CloudDesign | None = state.get("design")
     if design is None:
-        error = state.get("error") or "no design was produced"
+        package = state.get("package_path") or "none"
+        error = state.get("error") or f"no design was produced (package: {package})"
         return CaseOutcome(
             design=None, source_map=source_map_for(ctx, case.cloud), error=str(error)
         )

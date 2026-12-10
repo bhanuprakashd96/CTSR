@@ -59,4 +59,4 @@ async def test_judge_reports_a_missing_dimension_and_scores_the_rest(s: Settings
 async def test_judge_failure_is_a_note_not_a_crash(s: Settings) -> None:
     runner = FakeAgentRunner({ROLE: [RuntimeError("model unavailable")]})
     scores, notes = await judge_design(_ctx(s, runner), CASE, design_of(record()), None)
-    assert scores == {} and notes == ["judge failed: RuntimeError"]
+    assert scores == {} and notes == ["judge failed: RuntimeError: model unavailable"]

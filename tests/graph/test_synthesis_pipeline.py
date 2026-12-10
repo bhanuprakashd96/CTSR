@@ -85,7 +85,13 @@ def _records(user: str) -> SynthesisOutput:
     areas = user.split("## Your areas\n", 1)[1].split("\n", 1)[0]
     ids = re.findall(r"^- (\S+): ", user.split("## Requirement ids\n", 1)[1], re.M)[:1]
     run = rec(RUN_ID, "compute_model", chosen="Cloud Run", requirement_ids=ids)
-    return SynthesisOutput(records=[run] if "compute_model" in areas else [])
+    skipped = [
+        {"id": f"skip-{a}", "layer": a, "not_needed": True, "why": "not in scope",
+         "question": f"which {a}?", "chosen": "none", "provider": "gcp", "requirement_ids": ids,
+         "alternatives": [], "flips_when": "scope grows", "how": "-", "who": "-", "evidence": []}
+        for a in areas.split(", ") if a != "compute_model"
+    ]  # fmt: skip
+    return SynthesisOutput(records=([run] if "compute_model" in areas else []) + skipped)
 
 
 class PageTool:
@@ -167,9 +173,9 @@ async def test_a_clean_synthesis_run_fits_the_call_target(
     done, runner = await _run(make_ctx, smart, store, {})
 
     assert done.get("error") is None, done.get("error")
-    assert [r.id for r in done["design"].records] == [RUN_ID]
+    assert [r.id for r in done["design"].records if not r.not_needed] == [RUN_ID]
     names = [n for _, n in runner.calls]
-    assert len(names) <= TARGET, names
+    assert len(names) <= TARGET, " ".join(names)
     assert not [n for n in done["stage_notes"] if "unresolved check" in n]
     assert names.count("SynthesisOutput") == 3
     assert names.count("BoardOutput") == 1

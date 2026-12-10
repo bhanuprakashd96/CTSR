@@ -530,8 +530,10 @@ async def cloud_design_node(state: DesignState, *, ctx: RunContext) -> Command[s
     )
 
     async def check(found: CollectResult) -> list[str]:
+        uncovered = _uncovered(found.records, areas).split(", ") if synth else []
         return (
             found.defects
+            + [f"{a}: no decision record and no not_needed record" for a in uncovered if a]
             + mismatch_defects(found.records, outline)
             + await precheck(
                 found.records,

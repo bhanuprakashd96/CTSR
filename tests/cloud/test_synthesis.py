@@ -112,10 +112,11 @@ def test_a_prompt_gets_shared_pages_and_only_its_own_areas_pages() -> None:
 class Runner:
     """Records each call's areas; a batch answers with one record per area."""
 
-    def __init__(self, fail: Collection[str] = ()) -> None:
+    def __init__(self, fail: Collection[str] = (), empty: Collection[str] = ()) -> None:
         self.calls: list[str] = []
         self.users: list[str] = []
         self.fail = set(fail)
+        self.empty = set(empty)
 
     async def run(self, role: str, *, schema: type[Any], user: str, **_: Any) -> Any:
         self.users.append(user)
@@ -127,6 +128,8 @@ class Runner:
         self.calls.append(",".join(areas))
         if self.fail & set(areas):
             raise MalformedModelOutput(role, "bad json")
+        if self.empty & set(areas):
+            return SynthesisOutput()
         return SynthesisOutput(records=[rec(f"rec-{a}", a) for a in areas])
 
 
@@ -248,3 +251,24 @@ async def test_lessons_skip_dead_pages_and_name_readable_products(
     hints = await product_hints(store, "o", "gcp")
     assert "- compute_model: run" in hints
     assert await product_hints(store, "o", "aws") == ""
+
+
+async def test_an_empty_batch_is_redone_and_an_area_named_in_a_defect_redoes_its_batch(
+    s: Settings,
+) -> None:
+    runner = Runner(empty={"operational_db"})
+    d = designer(s, runner, areas=["compute_model", "operational_db"])
+    first = await d.ainvoke({**task(), "files": {}})
+    found = collect(first["files"], cloud="gcp", require_diagrams=False)
+    [defect] = [x for x in found.defects if "unfinished" in x]
+    runner.empty.clear()
+    runner.calls.clear()
+    out = await d.ainvoke({**task(f"fix:\n- {defect}"), "files": first["files"]})
+    assert runner.calls == ["operational_db"]
+    assert {r.id for r in collect(out["files"], cloud="gcp", require_diagrams=False).records} == {
+        "rec-compute_model", "rec-operational_db"}  # fmt: skip
+
+    runner.calls.clear()
+    gap = "- operational_db: no decision record and no not_needed record"
+    await d.ainvoke({**task(f"fix:\n{gap}"), "files": out["files"]})
+    assert runner.calls == ["operational_db"]

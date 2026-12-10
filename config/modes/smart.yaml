@@ -29,7 +29,7 @@ resilience:
   design_revision_timeout_s: 300   # soft cap: a revision past it keeps the earlier design
   design_salvage_s: 1000   # first pass: past it the finished records form the design
   fail_fast_on_quota: true   # a spent plan quota ends the run instead of being retried
-  run_model_call_ceiling: 20   # per case; a clean run makes about 13 calls, a board revision ~5 more
+  run_model_call_ceiling: 30   # a runaway stop: a clean run makes about 15 calls, a revision round ~6 more
 
 review:
   max_debate_rounds: 1   # one board revision of the design

@@ -140,6 +140,12 @@ def _named(defects: str) -> tuple[set[str], bool]:
     return names, artefacts
 
 
+def _unfinished(name: str, areas: Sequence[CoverageArea], error: str) -> dict[str, Any]:
+    """A file the collector rejects, so the re-ask redoes the batch."""
+    marker = {"id": f"{name}-unfinished", "layer": areas[0].value, "error": error}
+    return {f"{DECISIONS}{name}-unfinished.json": _json(marker)}
+
+
 def _file_id(record_id: str) -> str:
     return re.sub(r"[^A-Za-z0-9_.-]", "-", record_id) or "record"
 
@@ -215,6 +221,7 @@ class SynthesisDesigner:
             for path, r in _decisions(files).items()
             if str(r.get("id")) in names or path.removeprefix(DECISIONS)[: -len(".json")] in names
         }
+        layers |= names  # a defect may name an area itself, e.g. an area left without a record
         return {n: a for n, a in self.batches.items() if layers & {x.value for x in a}}
 
     @staticmethod
@@ -268,10 +275,11 @@ class SynthesisDesigner:
         try:
             out: SynthesisOutput = await self._run(name, self.records_system, user, SynthesisOutput)
         except MalformedModelOutput as err:
-            # a file the collector rejects, so the re-ask redoes this batch
             log.warning("synthesis batch %s: unreadable output: %s", name, err)
-            marker = {"id": f"{name}-unfinished", "layer": areas[0].value, "error": str(err)}
-            return {f"{DECISIONS}{name}-unfinished.json": _json(marker)}
+            return _unfinished(name, areas, str(err))
+        if not out.records:
+            log.warning("synthesis batch %s: no records", name)
+            return _unfinished(name, areas, "the answer had no records")
         written = {}
         for i, r in enumerate(out.records):
             rid = str(r.get("id") or f"{name}-{i}")
