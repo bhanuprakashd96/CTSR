@@ -24,6 +24,9 @@ cp .env.example .env         # secrets and the required model ids; see below
    `LANGFUSE_SECRET_KEY`, `LANGFUSE_HOST`. The model ids ship empty and are required at startup:
    set `CSA__MODELS__REASONING`, `CSA__MODELS__FAST`, `CSA__MODELS__EMBEDDING_MODEL` and
    `CSA__MODELS__EMBEDDING_DIMS` (or the matching keys under `models:` in `config/csa.yaml`).
+   **Claude Code instead of an API key**: set `CSA__MODELS__REASONING=claude-code` (Sonnet 5.5)
+   and e.g. `CSA__MODELS__FAST=claude-code:claude-haiku-5-5`. Each model turn runs the signed-in
+   `claude` CLI (`claude -p`) with its own tools, settings, hooks and MCP servers switched off.
    **AWS designs** read live prices and the Bedrock model catalog through boto3's default
    credential chain: set `AWS_PROFILE` (or `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY`) and
    optionally `AWS_REGION` or `AWS_DEFAULT_REGION` (the Bedrock region; `AWS_REGION` wins, default `us-east-1`). The identity needs

@@ -25,6 +25,8 @@ from langgraph.config import get_config, get_stream_writer
 from pydantic import SecretStr
 
 from csa.config import ConfigError, Settings
+from csa.runtime.claude_code import ClaudeCodeChatModel, is_claude_code
+from csa.runtime.claude_code import model_name as claude_code_model
 
 MAX_RETRY_BACKOFF_S = 60.0
 UNKNOWN_ROLE = "unknown"
@@ -141,6 +143,8 @@ def build_model(
             timeout=timeout,
             **relay_extra,
         )
+    if is_claude_code(model_id):
+        return ClaudeCodeChatModel(model=claude_code_model(model_id), timeout=timeout)
     return init_chat_model(model_id, timeout=timeout, max_retries=0)
 
 
