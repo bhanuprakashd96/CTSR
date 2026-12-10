@@ -171,8 +171,9 @@ def clear_route(
     src: Box, dst: Box, obstacles: Sequence[Box], placed: Sequence[Sequence[Point]] = ()
 ) -> list[Point]:
     """Waypoints for a connector from `src` to `dst` that runs through none of `obstacles`:
-    the straight line or a one- or two-bend route along a free channel beside the boxes,
-    whichever crosses the fewest `placed` connectors, shortest first.
+    the straight line or a one- or two-bend route along a free channel beside the boxes
+    (three bends when nothing simpler is clear), whichever crosses the fewest `placed`
+    connectors, shortest first.
     Empty when no such route exists."""
     a, b = _centre(src), _centre(dst)
     inner = [_shrunk(o) for o in obstacles]
@@ -193,6 +194,14 @@ def clear_route(
         return sum(_crosses(s, o) for s in path for o in others), _length([a, *points, b])
 
     routes = [c for c in candidates if clear(c)]
+    if not routes:  # boxed in on both axes: out along one channel, across, in along another
+        routes = [
+            c
+            for x in sorted(xs)
+            for y in sorted(ys)
+            for c in ([(x, a[1]), (x, y), (b[0], y)], [(a[0], y), (x, y), (x, b[1])])
+            if clear(c)
+        ]
     return min(routes, key=cost) if routes else []
 
 

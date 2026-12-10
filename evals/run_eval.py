@@ -452,7 +452,7 @@ async def _collect(
     requirements = await RequirementRegistry(ctx.settings.org_id).list(
         store, project_id=state["project_id"]
     )
-    monthly = None if cost is None else expected_monthly_usd(cost)
+    monthly = None if cost is None or not cost.by_record else expected_monthly_usd(cost)
     consistency = None
     judgement: dict[str, float] = {}
     notes: list[str] = []

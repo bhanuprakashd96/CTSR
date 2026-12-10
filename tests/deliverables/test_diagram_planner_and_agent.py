@@ -483,3 +483,13 @@ def test_drawn_view_defects_name_failure_categories_left_uncovered() -> None:
 
     gaps = drawn_view_defects(_service_design(), max_views=6)
     assert f"{FMEA}: category credential_leak is neither covered nor marked not applicable" in gaps
+
+
+def test_drawn_view_defects_name_interactions_that_cite_unknown_records() -> None:
+    from csa.cloud.collector import APIS
+    from csa.cloud.design_agent import drawn_view_defects
+
+    design = _service_design()
+    stale = design.api_endpoints[0].model_copy(update={"record_ids": ["compute-1", "db-old"]})
+    gaps = drawn_view_defects(design.model_copy(update={"api_endpoints": [stale]}), max_views=6)
+    assert f"{APIS}: API-01 names unknown record db-old" in gaps

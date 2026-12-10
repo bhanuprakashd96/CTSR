@@ -333,3 +333,49 @@ def test_the_artefacts_call_is_given_the_enums_its_lists_must_use(s: Settings) -
     system = designer(s, Runner()).artefacts_system
     for value in ("restricted", "adversarial", "purpose"):
         assert value in system
+
+
+class RenamingRunner(Runner):
+    """Answers a re-ask with the same areas under new record ids."""
+
+    async def run(self, role: str, *, schema: type[Any], user: str, **kw: Any) -> Any:
+        out = await super().run(role, schema=schema, user=user, **kw)
+        if "## Fix these defects" in user and schema is SynthesisOutput:
+            return SynthesisOutput(records=[{**r, "id": f"new-{r['id']}"} for r in out.records])
+        return out
+
+
+async def test_a_redone_batch_keeps_each_areas_record_id_so_artefacts_stay_valid(
+    s: Settings,
+) -> None:
+    runner = RenamingRunner()
+    d = designer(s, runner)
+    first = await d.ainvoke({**task(), "files": {}})
+    out = await d.ainvoke(
+        {**task("fix:\n- rec-compute_model: missing quota evidence"), "files": first["files"]}
+    )
+    ids = {r.id for r in collect(out["files"], cloud="gcp", require_diagrams=False).records}
+    assert "rec-compute_model" in ids and not any(i.startswith("new-") for i in ids)
+
+
+class SplittingRunner(Runner):
+    """Answers a re-ask with two records for each area under new ids."""
+
+    async def run(self, role: str, *, schema: type[Any], user: str, **kw: Any) -> Any:
+        out = await super().run(role, schema=schema, user=user, **kw)
+        if "## Fix these defects" in user and schema is SynthesisOutput:
+            return SynthesisOutput(
+                records=[{**r, "id": f"{r['id']}-{n}"} for r in out.records for n in (1, 2)]
+            )
+        return out
+
+
+async def test_artefacts_are_redone_when_a_record_they_may_cite_disappears(s: Settings) -> None:
+    runner = SplittingRunner()
+    d = designer(s, runner, areas=["compute_model", "operational_db"])
+    first = await d.ainvoke({**task(), "files": {}})
+    runner.calls.clear()
+    await d.ainvoke(
+        {**task("fix:\n- rec-compute_model: missing quota evidence"), "files": first["files"]}
+    )
+    assert runner.calls[-1] == "artefacts"

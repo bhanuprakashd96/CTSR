@@ -8,6 +8,7 @@ from evals.judge import DIMENSIONS, ROLE, DimensionScore, Judgement, judge_desig
 from csa.config import Settings
 from csa.context import build_context
 from csa.prompts import PromptRegistry
+from csa.schemas.decision import CoverageArea
 from tests.evals.test_checks import design_of
 from tests.fakes import FakeAgentRunner
 from tests.grounding.conftest import record
@@ -61,3 +62,17 @@ async def test_judge_failure_is_a_note_not_a_crash(s: Settings) -> None:
     runner = FakeAgentRunner({ROLE: [RuntimeError("model unavailable")]})
     scores, notes = await judge_design(_ctx(s, runner), CASE, design_of(record()), None)
     assert scores == {} and notes == ["judge failed: RuntimeError: model unavailable"]
+
+
+async def test_judge_sees_ruled_out_areas_as_one_line_each_not_as_components(
+    s: Settings,
+) -> None:
+    runner = FakeAgentRunner({ROLE: [_judgement(4)]})
+    ruled_out = record(
+        id="r2", layer=CoverageArea.compute_model, not_needed=True, why="no compute in scope"
+    )
+    await judge_design(_ctx(s, runner), CASE, design_of(record(id="r1"), ruled_out), 950.0)
+    user = runner.calls[0][2]
+    assert '"id":"r1"' in user and '"id":"r2"' not in user
+    assert "## Areas ruled out" in user
+    assert "- compute_model: no compute in scope" in user

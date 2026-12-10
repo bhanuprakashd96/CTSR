@@ -4,7 +4,7 @@ import json
 
 from deepagents.backends.utils import create_file_data
 
-from csa.cloud.collector import collect, seed_files
+from csa.cloud.collector import FMEA, collect, seed_files
 from csa.schemas.design import CloudDesign
 from tests.cloud.conftest import design_files, rec
 
@@ -337,3 +337,15 @@ def test_evidence_verification_is_never_made_more_confident() -> None:
     for status, kept in (("Verified", "verified"), ("conflict", "conflicts_official")):
         [got] = collect(design_files([_with_verification(status)])).records
         assert got.evidence[0].verification == kept
+
+
+def test_a_not_applicable_entry_with_an_unknown_category_is_dropped_not_fatal() -> None:
+    files = design_files([rec("r", "compute_model")])
+    fmea = json.loads(files[FMEA])
+    fmea["not_applicable"] = [
+        {"category": "made_up_category", "reason": "n/a"},
+        {"category": "poison_messages", "reason": "no queues in this design"},
+    ]
+    found = collect({**files, FMEA: json.dumps(fmea)}, cloud="gcp", require_diagrams=False)
+    assert not [d for d in found.defects if d.startswith(FMEA)]
+    assert [n.category.value for n in found.not_applicable] == ["poison_messages"]

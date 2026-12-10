@@ -3,7 +3,9 @@ the expected cost exceeds the budget, the budget conflict the budget gate pauses
 
 from __future__ import annotations
 
+import asyncio
 import json
+import re
 from collections import defaultdict
 from collections.abc import Mapping
 from datetime import UTC, datetime
@@ -11,8 +13,10 @@ from typing import Any, get_args
 
 from pydantic import Field
 
+from csa.cloud.pack import synthesis
+from csa.cloud.profiles import profile_for, tools_for
 from csa.context import RunContext
-from csa.graph.state import DesignState, effective_profile
+from csa.graph.state import DesignState, design_cloud, effective_profile
 from csa.schemas.base import Frozen
 from csa.schemas.decision import UNVERIFIED, CoverageArea, Evidence
 from csa.schemas.design import CloudDesign, CostEstimate, PillarFinding
@@ -25,6 +29,15 @@ EXPECTED = "expected"
 WILDCARD = "*"
 DRIVER_SHARE = 0.8
 PILLARS: tuple[str, ...] = get_args(PillarFinding.model_fields["pillar"].annotation)
+SKU_HINT = re.compile(r"\b[A-Z]{1,3}\d{1,3}[a-z0-9]*\b")
+MAX_PRICED_SERVICES = 8
+MAX_SKU_HINTS = 2
+PRICE_FACT_ITEMS = 8
+PRICE_FACTS_HEADER = (
+    "## Price facts: the price tool's public list prices, read for you. Cite a fact's "
+    "`source_url` with a quote copied exactly from its JSON; a price not listed here is "
+    "`UNVERIFIED`."
+)
 
 
 class CostLine(Frozen):
@@ -186,6 +199,45 @@ def _records_json(design: CloudDesign) -> list[dict[str, Any]]:
     return [r.model_dump(mode="json", include=set(keys)) for r in design.records]
 
 
+def _billed_services(design: CloudDesign) -> dict[str, list[str]]:
+    """Each billed catalog id with the SKU-like names (B1, S0, P1v3) its records choose."""
+    hints: dict[str, set[str]] = defaultdict(set)
+    for rec in design.records:
+        if not rec.not_needed:
+            for service in rec.catalog_ids:
+                hints[service].update(SKU_HINT.findall(rec.chosen))
+    return {k: sorted(v)[:MAX_SKU_HINTS] for k, v in list(hints.items())[:MAX_PRICED_SERVICES]}
+
+
+def _has_items(text: str) -> bool:
+    try:
+        return bool(json.loads(text).get("items"))
+    except (ValueError, AttributeError):
+        return False
+
+
+async def _service_prices(lookup: Any, service: str, region: str | None, hints: list[str]) -> str:
+    """The prices of the SKUs the records name, else the service's first listed prices."""
+    ask = {"service": service, "region": region, "limit": PRICE_FACT_ITEMS}
+    found = [await lookup.ainvoke({**ask, "query": q}) for q in hints]
+    found = [t for t in found if _has_items(t)] or [await lookup.ainvoke({**ask, "query": None})]
+    return "\n".join(f"### {service}\n{t}" for t in found)
+
+
+async def price_facts(ctx: RunContext, state: DesignState) -> str:
+    """Public prices for the design's billed services, for a FinOps run without tools."""
+    services, cloud = _billed_services(state["design"]), design_cloud(state)
+    if not services or cloud not in ctx.tools:
+        return ""
+    lookup = tools_for(ctx, cloud)[profile_for(cloud).price_tool]
+    regions = effective_profile(state).approved_regions
+    region = regions[0] if regions else None
+    blocks = await asyncio.gather(
+        *(_service_prices(lookup, svc, region, hints) for svc, hints in services.items())
+    )
+    return "\n\n".join([PRICE_FACTS_HEADER, *blocks])
+
+
 def _cost_prompt(state: DesignState, tiers: tuple[str, ...]) -> str:
     profile = effective_profile(state)
     request = {
@@ -238,8 +290,11 @@ async def cost_review_node(state: DesignState, *, ctx: RunContext) -> dict[str, 
     profile = effective_profile(state)
     budget = profile.budget_monthly_usd
 
+    user = _cost_prompt(state, tiers)
+    if synthesis(ctx) and (facts := await price_facts(ctx, state)):
+        user = f"{user}\n\n{facts}"
     priced, cost_left = await run_grounded(
-        ctx, state, role=COST_ROLE, user=_cost_prompt(state, tiers), schema=CostOutput,
+        ctx, state, role=COST_ROLE, user=user, schema=CostOutput,
         records_of=lambda _: [], extra_defects=lambda o: _line_defects(o, design, tiers),
     )  # fmt: skip
     cost = build_estimate(priced.lines, tiers, profile.discounts, budget)

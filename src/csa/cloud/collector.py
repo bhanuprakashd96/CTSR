@@ -15,6 +15,7 @@ from csa.schemas.diagram import DiagramView
 from csa.schemas.failure import (
     DataClass,
     EdgeCase,
+    FailureCategory,
     FailureMode,
     NotApplicable,
     ResilienceTest,
@@ -290,6 +291,12 @@ def _norm_fmea(raw: Any) -> Any:
                 item["evidence"] = _norm_evidence(item["evidence"])
             fixed.append(item)
         d["failure_modes"] = fixed
+    marked = d.get("not_applicable")
+    if isinstance(marked, list):  # an unknown category marks nothing; the gap check flags it
+        known = {c.value for c in FailureCategory}
+        d["not_applicable"] = [
+            n for n in marked if not isinstance(n, dict) or n.get("category") in known
+        ]
     return d
 
 

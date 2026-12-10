@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
 from functools import partial
 from typing import Any
@@ -555,3 +556,68 @@ async def test_finops_prices_with_the_run_cloud_tool(
     assert f"{other}_price_lookup" not in tools and "gcp_price_lookup" not in tools
     assert f"{cloud}-cost-estimation" in system and "gcp-cost-estimation" not in system
     assert f'provider="{cloud}"' in system
+
+
+class PriceRecorder(AzureBackend):
+    """An Azure backend whose price list is canned: one SKU per (service, query) it knows."""
+
+    def __init__(self, http: httpx.AsyncClient, known: dict[tuple[str, str | None], str]) -> None:
+        super().__init__(http)
+        self.known = known
+        self.asked: list[tuple[str, str | None, str | None]] = []
+
+    async def price_lookup(
+        self, service: str, region: str | None, query: str | None, limit: int
+    ) -> str:
+        self.asked.append((service, region, query))
+        sku = self.known.get((service, query))
+        items = [{"skuName": sku, "retailPrice": 0.075, "unitOfMeasure": "1 Hour"}] if sku else []
+        url = f"https://prices.azure.com/api/retail/prices?service={service}"
+        return json.dumps({"service": service, "source_url": url, "items": items})
+
+
+async def test_smart_finops_gets_price_facts_for_each_billed_service_without_tools(
+    s: Settings,
+    http: httpx.AsyncClient,
+    run_node: Callable[..., Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def no_pages(*_: Any) -> list[Any]:
+        return []
+
+    monkeypatch.setattr("csa.stages.grounded.stage_pack", no_pages)
+    backend = PriceRecorder(http, {("Azure App Service", "B1"): "B1", ("SQL Database", None): "S0"})
+    cloud_map = SourceMap.load(REPO_ROOT / "config" / "sources" / "azure.yaml")
+    box = GroundingTools(
+        s, cloud="azure", backend=backend, source_maps={"azure": cloud_map}, vendors=VENDORS,
+        client=http,
+    )  # fmt: skip
+    synth = s.model_copy(update={"design": s.design.model_copy(update={"pipeline": "synthesis"})})
+    runner = FakeAgentRunner({"finops": [cost_out()], "solution_architect": [pillars()]})
+    ctx = build_context(
+        synth, runner=runner, tools={"azure": box}, skills=SkillRegistry(synth),
+        prompts=PromptRegistry(), source_maps={"azure": cloud_map}, library_for=lambda *_: [],
+    )  # fmt: skip
+    billed = CloudDesign(
+        cloud="azure",
+        records=[
+            stage_record("cloud_design", id=RUN, layer=CoverageArea.compute_model,
+                         chosen="App Service Basic B1 Linux", catalog_ids=["Azure App Service"]),
+            stage_record("cloud_design", id=SQL, layer=CoverageArea.operational_db,
+                         chosen="Azure SQL serverless", catalog_ids=["SQL Database"]),
+            stage_record("cloud_design", id=BQ, layer=CoverageArea.analytical_db,
+                         chosen="none", catalog_ids=["Azure Synapse"], not_needed=True),
+        ],
+    )  # fmt: skip
+    await run_node(
+        cost_review_node, ctx, design=billed, cloud="azure",
+        profile=OrgProfile(approved_regions=["eastus"]),
+    )  # fmt: skip
+    role, _, user, _, tools = runner.calls[0]
+    assert role == "finops" and tools == []
+    assert "## Price facts" in user
+    assert '"skuName": "B1"' in user and '"skuName": "S0"' in user
+    assert "?service=SQL Database" in user
+    asked = {(svc, q) for svc, region, q in backend.asked if region == "eastus"}
+    assert ("Azure App Service", "B1") in asked and ("SQL Database", None) in asked
+    assert all(svc != "Azure Synapse" for svc, _, _ in backend.asked)

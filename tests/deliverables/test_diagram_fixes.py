@@ -233,3 +233,17 @@ def test_the_drawn_page_is_never_more_tangled_than_the_stated_order() -> None:
     page = ET.fromstring(to_drawio([view])).find("diagram")
     assert page is not None
     assert tangle(page) <= tangle(_page(view, 0))
+
+
+def test_a_connector_boxed_in_on_both_axes_takes_three_bends_through_free_channels() -> None:
+    from csa.deliverables.layout import _segments, _shrunk, _through, clear_route
+
+    def box(col: int, row: int) -> tuple[float, float, float, float]:
+        return col * 270.0, row * 126.0, 190.0, 74.0
+
+    grid = [(c, r) for c in range(3) for r in range(3)]
+    others = [box(*c) for c in grid if c not in ((0, 0), (2, 2))]
+    points = clear_route(box(0, 0), box(2, 2), others)
+    assert len(points) == 3
+    path = _segments([(95.0, 37.0), *points, (635.0, 289.0)])
+    assert not any(_through(seg, _shrunk(o)) for seg in path for o in others)

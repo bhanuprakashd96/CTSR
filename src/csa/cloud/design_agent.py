@@ -263,7 +263,23 @@ def drawn_view_defects(design: CloudDesign, max_views: int) -> list[str]:
         for _, kind, target in fmea_uncovered(drawn)
     ]
     categories = [f"{FMEA}: {gap}" for gap in fmea_category_gaps(design)]
-    return list(dict.fromkeys([*orphans, *fmea, *categories]))
+    return list(dict.fromkeys([*_unknown_records(design), *orphans, *fmea, *categories]))
+
+
+def _unknown_records(design: CloudDesign) -> list[str]:
+    """Interactions that cite a record the design does not hold, so they draw nothing."""
+    live = {r.id for r in design.records if not r.not_needed}
+    stated = [
+        *((APIS, e.id, e.record_ids) for e in design.api_endpoints),
+        *((EVENTS, e.id, e.record_ids) for e in design.event_contracts),
+        *((LINKS, f"link {k.src}->{k.dst}", [k.src, k.dst]) for k in design.links),
+    ]
+    return [
+        f"{path}: {name} names unknown record {rid}"
+        for path, name, rids in stated
+        for rid in rids
+        if rid not in live
+    ]
 
 
 def merge_records(

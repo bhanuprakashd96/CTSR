@@ -20,6 +20,7 @@ from csa.schemas.design import CloudDesign
 from evals.build_golden import GoldenCase
 
 JUDGE_ERROR_CHARS = 300
+RULED_OUT_CHARS = 160
 ROLE = "design_judge"
 DIMENSIONS = ("tradeoffs", "simplicity", "nfr_fit", "cost", "operability")
 MIN_SCORE, MAX_SCORE = 1, 5
@@ -37,18 +38,29 @@ class Judgement(BaseModel):
     scores: list[DimensionScore]
 
 
+def _ruled_out(design: CloudDesign) -> str:
+    lines = [
+        f"- {r.layer.value if r.layer else r.id}: {r.why[:RULED_OUT_CHARS]}"
+        for r in design.records
+        if r.not_needed
+    ]
+    return "\n".join(lines) or "- (none)"
+
+
 def _user(case: GoldenCase, design: CloudDesign, monthly_usd: float | None) -> str:
     reference = {
         "services": case.reference_services,
         "failure_modes": case.reference_failure_modes,
     }
     cost = "unknown" if monthly_usd is None else f"{monthly_usd:,.0f}"
+    built = design.model_copy(update={"records": [r for r in design.records if not r.not_needed]})
     return (
         f"## Requirement\n{case.requirement}\n\n"
         f"## Reference architecture (published)\n{json.dumps(reference, separators=(',', ':'))}"
-        f"\n\n## Candidate design\nDecision records:\n{records_json(design)}\n"
+        f"\n\n## Candidate design\nDecision records:\n{records_json(built)}\n"
         f"Failure modes designed for: {len(design.failure_modes)}\n"
         f"Expected monthly cost (USD): {cost}\n\n"
+        f"## Areas ruled out (no component; reviewed and not needed)\n{_ruled_out(design)}\n\n"
         "Score the candidate on every dimension."
     )
 

@@ -150,6 +150,39 @@ def _artefact_paths(defects: str, files: Mapping[str, Any]) -> list[str]:
     return list(dict.fromkeys(h for h in heads if h.startswith("/") and h in files))
 
 
+def _record_ids(files: Mapping[str, Any]) -> set[str]:
+    """The ids of the real records (not `_unfinished` markers) the artefacts may cite."""
+    return {str(r.get("id")) for r in _decisions(files).values() if "error" not in r}
+
+
+def _keep_ids(earlier: Mapping[str, dict[str, Any]], written: dict[str, Any]) -> dict[str, Any]:
+    """`written` with each area's record renamed to the area's earlier id when the area had
+    one record before and has one now, so the artefacts that cite it stay valid."""
+
+    def by_layer(found: Mapping[str, dict[str, Any]]) -> dict[str, list[str]]:
+        out: dict[str, list[str]] = {}
+        for r in found.values():
+            out.setdefault(str(r.get("layer")), []).append(str(r.get("id")))
+        return out
+
+    real = {p: r for p, r in earlier.items() if "error" not in r}  # not an `_unfinished` marker
+    old, new = by_layer(real), by_layer(_decisions(written))
+    renames = {
+        ids[0]: old[layer][0]
+        for layer, ids in new.items()
+        if len(ids) == 1 and len(old.get(layer, [])) == 1 and ids[0] != old[layer][0]
+    }
+    out = {}
+    for path, data in written.items():
+        record = _decisions({path: data}).get(path)
+        if record is None or str(record.get("id")) not in renames:
+            out[path] = data
+            continue
+        rid = renames[str(record["id"])]
+        out[f"{DECISIONS}{_file_id(rid)}.json"] = _json({**record, "id": rid})
+    return out
+
+
 def _unfinished(name: str, areas: Sequence[CoverageArea], error: str) -> dict[str, Any]:
     """A file the collector rejects, so the re-ask redoes the batch."""
     marker = {"id": f"{name}-unfinished", "layer": areas[0].value, "error": error}
@@ -221,9 +254,10 @@ class SynthesisDesigner:
         done = await asyncio.gather(
             *(self._batch(name, areas, task, fixes, files) for name, areas in batches.items())
         )
+        before = _record_ids(files)
         for areas, written in zip(batches.values(), done, strict=True):
             files = self._replace(files, areas, written)
-        if not fixes or _named(fixes)[1]:
+        if not fixes or _named(fixes)[1] or before - _record_ids(files):
             files |= await self._artefacts(task, fixes, files)
         return {"files": files}
 
@@ -247,7 +281,8 @@ class SynthesisDesigner:
         answered = {str(r.get("layer")) for r in _decisions(written).values()}
         mine = {a.value for a in areas} & answered
         stale = {p for p, r in _decisions(files).items() if str(r.get("layer")) in mine}
-        return {**{p: d for p, d in files.items() if p not in stale}, **written}
+        kept = _keep_ids(_decisions(files), written)
+        return {**{p: d for p, d in files.items() if p not in stale}, **kept}
 
     def _earlier(self, files: Mapping[str, Any], areas: Sequence[CoverageArea]) -> str:
         mine = {a.value for a in areas}
