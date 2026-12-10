@@ -99,6 +99,8 @@ async def test_realistic_complex_fake_run_stays_under_call_ceiling(
         "arbiter": [ArbiterOutput(rulings=[revise])],
     }
     designer = Designer()
+    review = ceiling_settings.review.model_copy(update={"max_debate_rounds": 1})
+    ceiling_settings = ceiling_settings.model_copy(update={"review": review})
     budget = CallBudget(ceiling_settings)
     runner = ChargingRunner(budget, script)
     ctx = make_ctx(runner, own=ceiling_settings, budget=budget, design_agent_factory=designer)

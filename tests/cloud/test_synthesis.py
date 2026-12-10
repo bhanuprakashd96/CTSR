@@ -272,3 +272,15 @@ async def test_an_empty_batch_is_redone_and_an_area_named_in_a_defect_redoes_its
     gap = "- operational_db: no decision record and no not_needed record"
     await d.ainvoke({**task(f"fix:\n{gap}"), "files": out["files"]})
     assert runner.calls == ["operational_db"]
+
+
+async def test_each_batch_is_told_the_evidence_kinds_its_records_must_carry(s: Settings) -> None:
+    runner = Runner()
+    await designer(s, runner, areas=["compute_model", "availability_slo"]).ainvoke(
+        {**task(), "files": {}}
+    )
+    prompts = "\n".join(runner.users)
+    assert "## Evidence each record must carry" in prompts
+    assert "- compute_model: docs, launch_stage" in prompts
+    assert "- availability_slo: docs, launch_stage, quota, sla" in prompts
+    assert "`price` as well when it has `catalog_ids`" in prompts

@@ -63,7 +63,7 @@ from csa.runtime.attempts import run_identity
 from csa.runtime.runner import LangChainAgentRunner, MalformedModelOutput
 from csa.runtime.stage_cache import load_design_files_checkpoint, payload_hash, save_checkpoint
 from csa.schemas.cloud import Cloud
-from csa.schemas.decision import CoverageArea, DecisionRecord
+from csa.schemas.decision import MIN_REJECTION_WORDS, CoverageArea, DecisionRecord
 from csa.schemas.design import CloudDesign, ExceptionApproval
 from csa.schemas.profile import OrgProfile
 from csa.standards.guardrails import check_hard_guardrails
@@ -172,6 +172,12 @@ def _record_defects(record: DecisionRecord, known: Collection[str]) -> list[str]
         f"{rid}: {e.kind} claim {e.claim!r} is community_unverified; run verify_claim on it"
         for e in record.evidence
         if e.verification == "community_unverified" and e.kind in DECISION_CRITICAL
+    ]
+    out += [
+        f"{rid}: why_rejected for {a.name!r} is too thin; name the requirement, constraint or "
+        "cost it fails"
+        for a in record.alternatives
+        if len(a.why_rejected.split()) < MIN_REJECTION_WORDS
     ]
     if record.launch_stage == PREVIEW and PREVIEW not in record.why.lower():
         out.append(f"{rid}: preview-stage pick {record.chosen!r} needs an explicit defence in why")

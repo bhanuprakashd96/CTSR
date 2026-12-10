@@ -16,6 +16,7 @@ from csa.review import critics
 from csa.schemas.decision import CoverageArea
 from csa.schemas.design import CloudDesign
 from csa.schemas.diagram import NAVIGATION_GROUP, DiagramEdge, DiagramNode, DiagramView, is_async
+from csa.schemas.implementation import ApiEndpoint, EventContract
 from tests.deliverables.conftest import rec
 
 
@@ -153,3 +154,42 @@ def test_a_navigation_node_is_neither_an_orphan_nor_a_component_needing_a_failur
     design = CloudDesign(cloud="gcp", records=records, views=[overview, flow])
     assert not [d for d in critics.diagram_defects(design) if "view_flow" in d]
     assert not [d for d in critics.fmea_defects(design) if d.startswith("view_flow")]
+
+
+def test_an_endpoint_fans_out_from_its_handler_to_each_backing_service() -> None:
+    records = [
+        rec(CoverageArea.waf_ddos, id="waf"),
+        rec(CoverageArea.compute_model, id="app"),
+        rec(CoverageArea.operational_db, id="db"),
+        rec(CoverageArea.storage, id="blob"),
+        rec(CoverageArea.idempotency_dedup, id="idem"),
+    ]
+    endpoint = ApiEndpoint(
+        id="api-1", method="POST", path="/orders", auth="Entra ID", request_schema="order",
+        response_schema="id", error_codes=["409"], idempotency="key", rate_limit="n/a",
+        record_ids=["waf", "app", "idem", "db", "blob"], requirement_ids=["R-1"],
+    )  # fmt: skip
+    design = CloudDesign(cloud="azure", records=records, api_endpoints=[endpoint])
+    acts = dv.interactions(design)
+    assert {(h.src, h.dst) for h in acts.hops} == {
+        (dv.CLIENT_ID, "waf"),
+        ("waf", "app"),
+        ("app", "db"),
+        ("app", "blob"),
+        ("waf", dv.CLIENT_ID),
+    }
+    assert acts.gaps == ()
+
+
+def test_an_event_between_practice_records_draws_no_invented_actor() -> None:
+    records = [
+        rec(CoverageArea.alerting, id="alerts"),
+        rec(CoverageArea.rollback, id="rollback"),
+    ]
+    event = EventContract(
+        id="ev-1", channel="topics/rollback", producer="alerts", consumer="rollback",
+        payload_schema="alert", ordering_key="none", retry_policy="3x", dlq="none",
+        record_ids=["alerts", "rollback"], requirement_ids=["R-1"],
+    )  # fmt: skip
+    acts = dv.interactions(CloudDesign(cloud="azure", records=records, event_contracts=[event]))
+    assert acts.externals == {} and acts.hops == ()

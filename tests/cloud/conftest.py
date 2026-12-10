@@ -58,8 +58,8 @@ def rec(rid: str, layer: str, **kw: Any) -> dict[str, Any]:
         "provider": "gcp",
         "why": "fits",
         "alternatives": [
-            {"name": "AlloyDB", "why_rejected": "cost"},
-            {"name": "Spanner", "why_rejected": "scale not needed"},
+            {"name": "AlloyDB", "why_rejected": "costs more than the budget allows"},
+            {"name": "Spanner", "why_rejected": "global scale is not a requirement here"},
         ],
         "flips_when": "write volume x10",
         "how": "regional instance",

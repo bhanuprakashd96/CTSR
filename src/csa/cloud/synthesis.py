@@ -37,6 +37,7 @@ from csa.cloud.profiles import cloud_section, profile_for
 from csa.cloud.specialists import STAGE, profile_section, shared_section
 from csa.config import Settings
 from csa.context import RunContext
+from csa.grounding.source_map import required_kinds_for
 from csa.runtime.attempts import run_identity
 from csa.runtime.runner import MalformedModelOutput
 from csa.runtime.stage_cache import cached_run, payload_hash
@@ -172,7 +173,7 @@ class SynthesisDesigner:
         shared: Sequence[Any],
         pages: Sequence[PackPage],
     ) -> None:
-        self.ctx, self.library, self.pages = ctx, library, pages
+        self.ctx, self.library, self.pages, self.profile = ctx, library, pages, profile
         self.role = profile_for(cloud).lead_role
         scope = None if areas is None else set(areas)
         self.batches = {
@@ -267,6 +268,7 @@ class SynthesisDesigner:
         user = _sections(
             task,
             f"## Your areas\n{', '.join(a.value for a in areas)}",
+            self._evidence_rules(areas),
             guardrails_for(self.library, stage=STAGE, areas=areas),
             self._earlier(files, areas),
             pack_section(self.pages, {a.value for a in areas}, page_chars=chars),
@@ -285,6 +287,24 @@ class SynthesisDesigner:
             rid = str(r.get("id") or f"{name}-{i}")
             written[f"{DECISIONS}{_file_id(rid)}.json"] = _json({**r, "id": rid, "stage": STAGE})
         return written
+
+    def _evidence_rules(self, areas: Sequence[CoverageArea]) -> str:
+        """The evidence kinds the precheck demands of each area's records, so a batch meets
+        them in one call instead of on a re-ask."""
+        order = ("docs", "launch_stage", "price", "quota", "sla", "model", "region")
+        lines = [
+            f"- {a.value}: "
+            + ", ".join(
+                k for k in order if k in required_kinds_for(a, billed=False, profile=self.profile)
+            )
+            for a in areas
+        ]
+        return (
+            "## Evidence each record must carry\n"
+            "Each record carries the kinds listed for its area, and `price` as well when it has "
+            "`catalog_ids`. Cite the pack page that states it, or `UNVERIFIED` when none does.\n"
+            + "\n".join(lines)
+        )
 
     async def _artefacts(self, task: str, fixes: str, files: Mapping[str, Any]) -> dict[str, Any]:
         records = _brief(list(_decisions(files).values()))

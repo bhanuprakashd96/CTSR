@@ -9,7 +9,7 @@ from langgraph.store.memory import InMemoryStore
 from csa.cloud.collector import collect
 from csa.cloud.design_agent import precheck
 from csa.context import RunContext
-from csa.schemas.decision import DecisionRecord
+from csa.schemas.decision import Alternative, DecisionRecord
 from csa.schemas.profile import OrgProfile
 from tests.cloud.conftest import (
     DOC,
@@ -147,3 +147,16 @@ async def test_precheck_flags_unknown_requirement_and_hard_guardrail(
         d.startswith("D-f: hard guardrail violated: banned_service:Cloud Functions")
         for d in defects
     )
+
+
+async def test_precheck_flags_a_rejection_reason_too_thin_to_explain_the_choice(
+    make_ctx: Callable[..., RunContext],
+) -> None:
+    thin = Alternative(name="Wiki pages only", why_rejected="Drift without review.")
+    full = Alternative(name="GKE", why_rejected="needs a platform team nobody here has")
+    r = record("D-r", "runbooks", alternatives=[thin, full])
+    defects = await check(make_ctx(), [r])
+    assert [d for d in defects if "too thin" in d] == [
+        "D-r: why_rejected for 'Wiki pages only' is too thin; name the requirement, "
+        "constraint or cost it fails"
+    ]

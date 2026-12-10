@@ -297,6 +297,17 @@ def test_fmea_recall_is_full_for_an_empty_reference_and_zero_for_a_miss() -> Non
     assert fmea_recall(_recall_design(), ["Certificate expiry breaks TLS"]) == 0.0
 
 
+def test_fmea_recall_reads_a_record_id_target_as_the_service_it_names() -> None:
+    db = record(id="db-1", chosen="Azure SQL Database", catalog_ids=["SQL Database"])
+    mode = (
+        _fmea_design()
+        .failure_modes[0]
+        .model_copy(update={"target": "db-1", "trigger": "crashes", "blast_radius": "writes stop"})
+    )
+    reference = ["SQL Database fails"]
+    assert fmea_recall(design_of(db, failure_modes=[mode]), reference) == 1.0
+
+
 # --- diagrams -------------------------------------------------------------------------------
 
 

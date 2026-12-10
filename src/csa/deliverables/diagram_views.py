@@ -16,6 +16,7 @@ from csa.deliverables.diagram_planner import (
     component_records,
 )
 from csa.deliverables.layout import MAX_LABEL_CHARS
+from csa.grounding.backend import service_key
 from csa.schemas.decision import COVERAGE_GROUPS, CoverageArea, DecisionRecord
 from csa.schemas.design import CloudDesign
 from csa.schemas.diagram import NAVIGATION_GROUP, DiagramEdge, DiagramNode, DiagramView
@@ -94,7 +95,7 @@ def record_label(record: DecisionRecord) -> str:
 
 def _service_key(record: DecisionRecord) -> str:
     """Records choosing the same billed service share one box; any other record is its own."""
-    return record.catalog_ids[0].strip().lower() if record.catalog_ids else f"record:{record.id}"
+    return service_key(record.catalog_ids[0]) if record.catalog_ids else f"record:{record.id}"
 
 
 def _box_label(members: Sequence[DecisionRecord]) -> str:
@@ -149,24 +150,47 @@ def match_record(name: str, records: Sequence[DecisionRecord]) -> str | None:
     return within[0] if len(within) == 1 else None
 
 
-def _api_hops(e: ApiEndpoint, live: set[str], drawn: set[str]) -> tuple[list[Hop], list[str]]:
+def _api_hops(
+    e: ApiEndpoint, live: set[str], layers: dict[str, CoverageArea | None]
+) -> tuple[list[Hop], list[str]]:
+    """The client's request to the endpoint's entry point, on to its handler and from there to
+    each backing service the endpoint names, then the response back to the client."""
+    drawn = set(layers)
     gaps = [f"{e.id}: names unknown record {rid}" for rid in e.record_ids if rid not in live]
     path = [rid for rid in e.record_ids if rid in drawn]
     if not path:
         return [], [*gaps, f"{e.id}: {e.method} {e.path} names no serving record"]
     protocol = _PROTOCOL_OF_METHOD.get(e.method, "https")
     label = f"{e.method} {e.path}"
-    chain = [CLIENT_ID, *path]
-    hops = [Hop(a, b, label, protocol, e.id) for a, b in zip(chain, chain[1:], strict=False)]
-    hops.append(Hop(path[0], CLIENT_ID, f"returns {e.response_schema}", protocol, e.id))
+    entry, handler = path[0], _handler(path, layers)
+    hops = [Hop(CLIENT_ID, entry, label, protocol, e.id)]
+    if handler != entry:
+        hops.append(Hop(entry, handler, label, protocol, e.id))
+    hops += [Hop(handler, rid, label, protocol, e.id) for rid in path[1:] if rid != handler]
+    hops.append(Hop(entry, CLIENT_ID, f"returns {e.response_schema}", protocol, e.id))
     return hops, gaps
 
 
+def _handler(path: Sequence[str], layers: dict[str, CoverageArea | None]) -> str:
+    """The record that handles an endpoint: its first compute record, else the one after the
+    entry point. The rest of the path are the services it calls."""
+    computed = next((rid for rid in path if layers.get(rid) == CoverageArea.compute_model), None)
+    return computed or (path[1] if len(path) > 1 else path[0])
+
+
 def _event_hops(
-    ev: EventContract, records: Sequence[DecisionRecord], externals: dict[str, str]
+    ev: EventContract,
+    records: Sequence[DecisionRecord],
+    externals: dict[str, str],
+    practices: Sequence[DecisionRecord] = (),
 ) -> tuple[list[Hop], list[str]]:
+    """The publish and deliver steps of an event between components. An event a practice record
+    takes part in (an alert that triggers a rollback) is a procedure, not a drawn connection."""
     live = {r.id for r in records}
-    gaps = [f"{ev.id}: names unknown record {rid}" for rid in ev.record_ids if rid not in live]
+    known = live | {r.id for r in practices}
+    gaps = [f"{ev.id}: names unknown record {rid}" for rid in ev.record_ids if rid not in known]
+    if any(match_record(name, practices) for name in (ev.producer, ev.consumer)):
+        return [], gaps
     ends: list[str] = []
     for role, name in (("producer", ev.producer), ("consumer", ev.consumer)):
         rid = match_record(name, records)
@@ -179,7 +203,7 @@ def _event_hops(
             ends.append(rid)
     producer, consumer = ends
     topic = ev.channel.rstrip("/").rsplit("/", 1)[-1] or ev.channel
-    channel = next((rid for rid in ev.record_ids if rid in live), None)
+    channel = next((rid for rid in ev.record_ids if rid in live and rid not in ends), None)
     if channel is None:
         return [Hop(producer, consumer, f"event {topic}", ASYNC, ev.id)], gaps
     return [
@@ -191,16 +215,17 @@ def _event_hops(
 def interactions(design: CloudDesign) -> Interactions:
     """Every interaction step the design states, in order: API request paths, then events."""
     records = component_records(design)
+    practices = [r for r in active_records(design) if r not in records]
     live = {r.id for r in active_records(design)}
     hops: list[Hop] = []
     gaps: list[str] = []
     externals: dict[str, str] = {}
     for e in design.api_endpoints:
-        h, g = _api_hops(e, live, {r.id for r in records})
+        h, g = _api_hops(e, live, {r.id: r.layer for r in records})
         hops += h
         gaps += g
     for ev in design.event_contracts:
-        h, g = _event_hops(ev, records, externals)
+        h, g = _event_hops(ev, records, externals, practices)
         hops += h
         gaps += g
     return Interactions(tuple(hops), externals, tuple(gaps))

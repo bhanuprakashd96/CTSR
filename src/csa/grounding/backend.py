@@ -21,6 +21,16 @@ def catalog_key(name: str) -> str:
     return re.sub(r"[^a-z0-9]", "", name.lower())
 
 
+_BRAND = re.compile(r"^(?:microsoft|amazon|google|azure|aws|gcp)+")
+
+
+def service_key(name: str) -> str:
+    """One service however it is named: `Azure SQL Database` and `SQL Database`, `Amazon S3`
+    and `S3` compare equal."""
+    key = catalog_key(name)
+    return _BRAND.sub("", key) or key
+
+
 def model_matches(model_id: str, chosen: str) -> bool:
     """True when `model_id` appears in `chosen` as a complete model identifier."""
     return bool(

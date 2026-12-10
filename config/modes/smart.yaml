@@ -36,7 +36,7 @@ resilience:
   run_model_call_ceiling: 30   # a runaway stop: a clean run makes about 15 calls, a revision round ~6 more
 
 review:
-  max_debate_rounds: 1   # one board revision of the design
+  max_debate_rounds: 0   # the board rules once; its revise rulings stand as open findings
   max_external_rounds: 1
   max_clarification_rounds: 1
   rerun_all_for_unmapped: false   # an objection naming no record is fixed by the lead alone

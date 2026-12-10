@@ -15,6 +15,7 @@ from csa.review.critics import (
     catalog_notes,
     consistency_critic,
     coverage_critic,
+    design_services,
     diagram_critic,
     failure_mode_critic,
     grounding_critic,
@@ -531,6 +532,16 @@ def test_right_sizing_counts_billed_and_third_party_services_not_decisions() -> 
     assert got == ["design: 3 services exceed 2 for a simple design"]
 
 
+def test_one_service_named_with_and_without_its_brand_counts_once() -> None:
+    named = [
+        rec("a", catalog_ids=["Azure SQL Database"]),
+        rec("b", catalog_ids=["SQL Database"]),
+        rec("c", catalog_ids=["Amazon S3"]),
+        rec("d", catalog_ids=["S3"]),
+    ]
+    assert len(design_services(design(*named))) == 2
+
+
 def test_default_critic_panel_lists_every_process_critic() -> None:
     assert [c.__name__ for c in CRITICS] == [
         "coverage_critic", "grounding_critic", "catalog_critic", "research_completeness_critic",
@@ -577,34 +588,47 @@ async def test_implementation_critic_flags_missing_views_contracts_and_tests(
             ],
             "api_endpoints": [
                 ApiEndpoint(
-                    id="ep-1", method="POST", path="/jobs", auth="IAP",
-                    request_schema="{}", response_schema="{}",
+                    id="ep-1",
+                    method="POST",
+                    path="/jobs",
+                    auth="IAP",
+                    request_schema="{}",
+                    response_schema="{}",
                 )
             ],
             "event_contracts": [
                 EventContract(
-                    id="ev-1", channel="jobs", producer="api", consumer="worker",
+                    id="ev-1",
+                    channel="jobs",
+                    producer="api",
+                    consumer="worker",
                     payload_schema="{}",
                 )
             ],
             "data_stores": [
                 DataStoreSpec(
-                    id="ds-1", store="Firestore", entity_or_prefix="jobs",
-                    keys_and_indexes="id", encryption="CMEK", retention_and_deletion="90d",
+                    id="ds-1",
+                    store="Firestore",
+                    entity_or_prefix="jobs",
+                    keys_and_indexes="id",
+                    encryption="CMEK",
+                    retention_and_deletion="90d",
                 )
             ],
             "iam_bindings": [
                 IamBinding(principal="sa-api", resource="jobs", roles=["roles/pubsub.publisher"])
             ],
             "slo_targets": [
-                SloTarget(
-                    id="slo-1", service="api", sli="p95", slo="<5m", alert_threshold=">4m"
-                )
+                SloTarget(id="slo-1", service="api", sli="p95", slo="<5m", alert_threshold=">4m")
             ],
             "verification_cases": [
                 VerificationCase(
-                    id="vc-1", kind="load", target="api", scenario="500/day",
-                    expected_result="p95<5m", requirement_ids=["REQ-1"],
+                    id="vc-1",
+                    kind="load",
+                    target="api",
+                    scenario="500/day",
+                    expected_result="p95<5m",
+                    requirement_ids=["REQ-1"],
                 )
             ],
         }

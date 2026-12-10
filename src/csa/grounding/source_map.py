@@ -94,6 +94,27 @@ class DocsMapConfig(Frozen):
         ]
 
 
+def required_kinds_for(
+    layer: CoverageArea | None, *, billed: bool, profile: OrgProfile
+) -> set[EvidenceKind]:
+    """Evidence kinds a decision record of `layer` must carry: docs and launch stage always,
+    price for a billed pick, quota, SLA or model evidence where the area needs it, and region
+    evidence when the organisation approves regions."""
+    kinds: set[EvidenceKind] = {"docs", "launch_stage"}
+    if billed:
+        kinds.add("price")
+    if layer is not None:
+        if any(layer in COVERAGE_GROUPS[g] for g in QUOTA_GROUPS):
+            kinds.add("quota")
+        if layer in SLA_AREAS:
+            kinds.add("sla")
+        if layer == CoverageArea.models:
+            kinds.add("model")
+    if profile.approved_regions:
+        kinds.add("region")
+    return kinds
+
+
 class SourceMap(Frozen):
     cloud: str
     map_version: str
@@ -160,19 +181,7 @@ class SourceMap(Frozen):
         about a service, so it requires none."""
         if record.not_needed:
             return set()
-        kinds: set[EvidenceKind] = {"docs", "launch_stage"}
-        if record.catalog_ids:
-            kinds.add("price")
-        if record.layer is not None:
-            if any(record.layer in COVERAGE_GROUPS[g] for g in QUOTA_GROUPS):
-                kinds.add("quota")
-            if record.layer in SLA_AREAS:
-                kinds.add("sla")
-            if record.layer == CoverageArea.models:
-                kinds.add("model")
-        if profile.approved_regions:
-            kinds.add("region")
-        return kinds
+        return required_kinds_for(record.layer, billed=bool(record.catalog_ids), profile=profile)
 
     def link_targets(self) -> list[str]:
         """Every URL the link checker must resolve: roots, entry points and each entry pattern

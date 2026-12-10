@@ -69,7 +69,8 @@ def test_smart_mode_keeps_model_requests_small(
 
 
 def test_shipped_defaults(s: Settings) -> None:
-    assert (s.review.max_debate_rounds, s.review.max_external_rounds) == (1, 1)  # smart mode
+    # smart mode: the board rules once, with no revision round
+    assert (s.review.max_debate_rounds, s.review.max_external_rounds) == (0, 1)
     assert s.review.max_clarification_rounds == 1  # smart mode
     assert s.grounding.max_evidence_age_days["price"] == 7
     assert s.resilience.run_model_call_ceiling == 30  # smart mode

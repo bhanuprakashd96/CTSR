@@ -32,14 +32,14 @@ from csa.review.critics import (
     right_sizing_defects,
 )
 from csa.review.fact_check import quote_defects
-from csa.schemas.decision import UNVERIFIED, CoverageArea, DecisionRecord
+from csa.schemas.decision import MIN_REJECTION_WORDS, UNVERIFIED, CoverageArea, DecisionRecord
 from csa.schemas.design import AcceptedRisk, CloudDesign, ExceptionApproval
 from csa.schemas.profile import OrgProfile
 from csa.standards.conformance import ControlAssessment
 from csa.standards.guardrails import check_hard_guardrails, violation_rule
 from csa.standards.model import StandardsPack
 
-MIN_REASON_WORDS = 4
+MIN_REASON_WORDS = MIN_REJECTION_WORDS
 STEM_LENGTH = 5
 RECALL_OVERLAP = 0.5
 REASON_OVERLAP = 0.5
@@ -198,12 +198,18 @@ def fmea_recall(design: CloudDesign, reference_failure_modes: Sequence[str]) -> 
     holds at least `RECALL_OVERLAP` of the reference's significant word stems."""
     if not reference_failure_modes:
         return 1.0
+    names = {r.id: " ".join((r.chosen, *r.catalog_ids)) for r in design.records}
+
+    def target(text: str) -> str:
+        """A record-id target (or `a->b` pair of them) read as the services it names."""
+        return " ".join(names.get(end.strip(), end) for end in text.split("->"))
+
     entry_stems = [
         _stems(
             " ".join(
                 (
                     f.category.value.replace("_", " "),
-                    f.target,
+                    target(f.target),
                     f.trigger,
                     f.blast_radius,
                     f.detection,

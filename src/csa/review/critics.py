@@ -15,7 +15,7 @@ from csa.cloud.profiles import library_for_cloud, profile_for, source_map_for
 from csa.config import load_thresholds
 from csa.context import RunContext
 from csa.graph.state import DesignState, design_cloud, effective_profile
-from csa.grounding.backend import catalog_key, model_matches
+from csa.grounding.backend import catalog_key, model_matches, service_key
 from csa.grounding.checks import evidence_defects, model_surface_defects
 from csa.program.model import Interface, Program, SharedDecision
 from csa.requirements.registry import RequirementRegistry
@@ -477,9 +477,9 @@ def design_services(design: CloudDesign) -> set[str]:
     third-party or open-source choice. A record that only configures them (environments,
     tagging, policy) adds none."""
     active = _active(design)
-    billed = {cid.strip().lower() for r in active for cid in r.catalog_ids}
+    billed = {service_key(cid) for r in active for cid in r.catalog_ids}
     external = {
-        (r.vendor or r.chosen).strip().lower()
+        service_key(r.vendor or r.chosen)
         for r in active
         if not r.catalog_ids and r.provider in ("third_party", "oss")
     }

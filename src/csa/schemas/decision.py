@@ -190,6 +190,10 @@ class Evidence(Frozen):
         return self
 
 
+# Fewest words a rejection reason needs to say which requirement, constraint or cost it fails.
+MIN_REJECTION_WORDS = 4
+
+
 class Alternative(Frozen):
     name: str
     why_rejected: str

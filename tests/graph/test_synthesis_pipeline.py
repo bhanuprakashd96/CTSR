@@ -189,12 +189,15 @@ async def test_a_board_revision_stays_under_the_ceiling(
         record_id=RUN_ID, text="Cold starts break the SLO", ruling="revise", reasoning="right"
     )
     revise = BoardOutput(seats=[SeatReview(seat="devils_advocate", objections=[objection])])
-    done, runner = await _run(make_ctx, smart, store, {BoardOutput: [revise]})
+    one_round = smart.model_copy(
+        update={"review": smart.review.model_copy(update={"max_debate_rounds": 1})}
+    )
+    done, runner = await _run(make_ctx, one_round, store, {BoardOutput: [revise]})
 
     assert done.get("error") is None, done.get("error")
     names = [n for _, n in runner.calls]
     assert names.count("BoardOutput") == 2  # the first review and the review of the revision
     assert names.count("SynthesisOutput") == 4  # three batches, then the platform batch again
     assert len(names) <= CEILING, runner.calls
-    spend = await CallBudget(smart).summary(store, "default", "t1", done["run_seq"])
+    spend = await CallBudget(one_round).summary(store, "default", "t1", done["run_seq"])
     assert spend["calls"] == len(names)
