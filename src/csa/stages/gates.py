@@ -17,6 +17,7 @@ from pydantic import ValidationError, field_validator, model_validator
 
 from csa.cloud.profiles import tools_for
 from csa.context import RunContext
+from csa.graph.routing import outputs_after
 from csa.graph.state import DesignState, Reset, effective_profile, refine_reset
 from csa.grounding.freshness import revalidate
 from csa.program.service import projects_from_proposal
@@ -236,7 +237,12 @@ async def compliance_gate_node(state: DesignState, *, ctx: RunContext) -> Comman
         update = {**cleared, "error": "stopped at compliance gate", "status": "incomplete"}
         return Command(update=update, goto="composer")
     if reply.decision == "change_requirement":
-        update = {**cleared, "requirement": reply.requirement, "approved_decomposition": None}
+        update = {
+            **cleared,
+            **outputs_after("framing"),
+            "requirement": reply.requirement,
+            "approved_decomposition": None,
+        }
         return Command(update=update, goto="framing")
     exceptions, risks = _exception_updates(reply, state)
     update = {**cleared, "exceptions": exceptions, "accepted_risks": risks}
@@ -315,6 +321,7 @@ async def budget_gate_node(state: DesignState, *, ctx: RunContext) -> Command[An
                     **state.get("profile_overrides", {}),
                     "budget_monthly_usd": reply.monthly_usd,
                 },
+                **outputs_after("cloud_design"),
                 "rerun_areas": [a.value for a in areas] or None,
                 "start_stage": "cloud_design",
             },
@@ -522,6 +529,7 @@ def _rerun(state: DesignState, final: IntakeResult, changed: list[str]) -> dict[
     elif final.withdraws:
         label = "Withdrawn requirement"
     return {
+        **outputs_after("framing"),
         "requirement": f"{state.get('requirement', '')}\n\n{label}: {final.requirement_text}",
         "rerun_areas": _rerun_areas(state, changed),
         "start_stage": "framing",

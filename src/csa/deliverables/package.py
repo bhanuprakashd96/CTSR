@@ -553,7 +553,7 @@ def _plan_lines(plan: Any) -> str:
             _sub("Team", team),
             _sub("Milestones", milestones),
             _sub("Rollout phases", phases),
-            _sub("Total cost of ownership (USD)", _table(["Item", "Value"], plan.tco.items())),
+            _sub("Total cost of ownership", _tco_md(plan.tco)),
             _sub("Assumptions", _bullets(plan.assumptions)),
         ]
     )
@@ -703,6 +703,13 @@ def _traceability_md(state: DesignState, design: CloudDesign) -> str:
         )
         + "\n"
     )
+
+
+def _tco_md(tco: Mapping[str, float]) -> str:
+    """The planning horizon in years, then the money rows in USD."""
+    money = [(k, v) for k, v in tco.items() if k != "years"]
+    horizon = f"Planning horizon: {tco['years']:g} years.\n\n" if "years" in tco else ""
+    return horizon + _table(["Item", "USD"], money)
 
 
 def _conformance_md(state: DesignState, manifest: RunManifest | None) -> str:

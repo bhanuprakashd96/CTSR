@@ -107,6 +107,8 @@ class Resilience(_Frozen):
     stage_timeouts_s: dict[str, PositiveSeconds] = {}
     # Soft limit on a design revision: past it the earlier design is kept and the run goes on.
     design_revision_timeout_s: PositiveSeconds | None = None
+    # first design pass: past this, the finished records form the design and gaps are noted
+    design_salvage_s: PositiveSeconds | None = None
     # A provider's spent usage quota ends the run at once instead of being retried as a 429.
     fail_fast_on_quota: bool = False
     retry_backoff_s: float = Field(default=0.25, ge=0)

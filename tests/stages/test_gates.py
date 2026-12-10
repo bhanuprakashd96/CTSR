@@ -163,6 +163,7 @@ async def test_compliance_change_requirement_goes_back_to_framing(
     assert "Process EU data in the EU" in runner.calls[1][2]
     assert done["compliance_block"] is None
     assert done["stage_notes"][-1] == "reached:ideation"
+    assert done["cost"] is None and done["plan"] is None and done["feasibility_records"] == []
 
 
 async def test_design_origin_exception_continues_at_cost_review(

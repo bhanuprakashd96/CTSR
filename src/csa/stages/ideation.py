@@ -7,6 +7,7 @@ from typing import Any
 from pydantic import Field
 
 from csa.context import RunContext
+from csa.graph.routing import outputs_after
 from csa.graph.state import DesignState
 from csa.schemas.base import Frozen
 from csa.schemas.brief import Approach
@@ -79,6 +80,7 @@ async def ideation_node(state: DesignState, *, ctx: RunContext) -> dict[str, Any
             "Ask to continue if you still want a build design."
         )
     update: dict[str, Any] = {
+        **(outputs_after(ROLE, keep_design=False) if stop else {}),
         "approaches": out.approaches,
         "approach_record": with_stage(out.approach_record, ROLE),
         "stop_after_ideation": stop,

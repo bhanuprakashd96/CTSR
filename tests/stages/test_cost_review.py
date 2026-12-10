@@ -426,6 +426,8 @@ async def test_new_budget_reruns_design_for_the_cost_driving_areas(
     assert done["start_stage"] == "cloud_design"
     assert done["rerun_areas"] == ["compute_model", "operational_db"]
     assert done["stage_notes"][-1] == "reached:cloud_design"
+    assert done["cost"] is None and done["pillar_review"] == []  # the old estimate is stale
+    assert done["design"] is not None  # kept: the design stage revises it
 
 
 async def test_reduce_scope_is_placed_by_intake_then_goes_to_framing(

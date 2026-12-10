@@ -100,6 +100,27 @@ async def test_replaying_composer_with_the_same_run_key_creates_no_new_version(
     assert not (Path(ctx.settings.output_dir) / PROJECT / "v2").exists()
 
 
+async def test_a_replay_after_a_settings_change_keeps_disk_and_version_manifests_equal(
+    make_composer_ctx: Callable[..., RunContext], run_composer: Run
+) -> None:
+    import dataclasses
+
+    ctx = make_composer_ctx()
+    first = await run_composer(ctx, make_state())
+    resilience = ctx.settings.resilience.model_copy(
+        update={"max_tool_turns": ctx.settings.resilience.max_tool_turns + 1}
+    )
+    changed = dataclasses.replace(
+        ctx, settings=ctx.settings.model_copy(update={"resilience": resilience})
+    )
+
+    again = await run_composer(changed, make_state())
+
+    on_disk = (Path(again["package_path"]) / "manifest.json").read_text()
+    assert json.loads(on_disk) == json.loads(again["manifest"].model_dump_json())
+    assert again["manifest"] == first["manifest"]
+
+
 async def test_a_refine_produces_a_new_draft_and_the_diff_lists_changed_ids(
     make_composer_ctx: Callable[..., RunContext], run_composer: Run, store: InMemoryStore
 ) -> None:
@@ -221,6 +242,23 @@ async def test_export_failure_is_a_note_not_a_crash(
 
     assert "composer: document export failed: pandoc missing" in result["stage_notes"]
     assert result["version"].version == 1
+
+
+async def test_a_missing_docx_template_is_reported(
+    make_composer_ctx: Callable[..., RunContext],
+    run_composer: Run,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import dataclasses
+
+    monkeypatch.setattr("csa.stages.composer.export_package", lambda *_a, **_k: [])
+    ctx = make_composer_ctx()
+    export = ctx.settings.export.model_copy(update={"reference_docx": "nowhere/brand.docx"})
+    ctx = dataclasses.replace(ctx, settings=ctx.settings.model_copy(update={"export": export}))
+
+    result = await run_composer(ctx, make_state())
+
+    assert any("nowhere/brand.docx not found" in n for n in result["stage_notes"])
 
 
 def test_final_only_after_a_signed_external_signoff() -> None:

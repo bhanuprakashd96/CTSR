@@ -4,6 +4,7 @@ deterministic precheck, one re-ask, and the merge into the run's design."""
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import inspect
 from collections.abc import Collection, Iterable, Sequence
 from typing import Any
@@ -386,6 +387,41 @@ def _routed(
     return Command(goto=next_stage(STAGE, state), update=update)
 
 
+def _uncovered(records: Sequence[DecisionRecord], areas: Sequence[CoverageArea] | None) -> str:
+    """The areas in scope that no record decides, comma separated."""
+    done = {r.layer for r in records}
+    return ", ".join(a.value for a in (areas or list(CoverageArea)) if a not in done)
+
+
+async def _salvaged_files(
+    state: DesignState, ctx: RunContext, store: BaseStore, seed: dict[str, str], seconds: float
+) -> dict[str, Any]:
+    """The files a first design pass saved before its time ran out, as agent files; with no
+    saved decision record the stage ends like any stage past its deadline."""
+    from csa.graph.build import StageDeadlineExceeded
+
+    ident = run_identity()
+    saved = (
+        await load_design_files_checkpoint(
+            store,
+            org_id=state["org_id"],
+            thread_id=ident.thread_id,
+            run_seq=state.get("run_seq", ident.run_seq),
+        )
+        if ctx.settings.cache.save_intermediate
+        else {}
+    )
+    if not any(p.startswith("/decisions/") for p in saved):
+        raise StageDeadlineExceeded(STAGE, seconds)
+    return {p: create_file_data(t) for p, t in {**seed, **saved}.items()}
+
+
+def _without_diagram_agent(ctx: RunContext) -> RunContext:
+    diagramming = ctx.settings.diagramming.model_copy(update={"use_agent": False})
+    settings = ctx.settings.model_copy(update={"diagramming": diagramming})
+    return dataclasses.replace(ctx, settings=settings)
+
+
 def _revision_kept(
     state: DesignState, seconds: float, hard: Sequence[tuple[str, str]]
 ) -> Command[str]:
@@ -463,9 +499,11 @@ async def cloud_design_node(state: DesignState, *, ctx: RunContext) -> Command[s
 
     callbacks = tracing_callbacks(ctx.settings)
     invoke_kwargs: dict[str, Any] = {"config": {"callbacks": callbacks}} if callbacks else {}
-    limit = ctx.settings.resilience.design_revision_timeout_s if revising else None
+    resilience = ctx.settings.resilience
+    limit = resilience.design_revision_timeout_s if revising else resilience.design_salvage_s
     deadline = _Deadline(limit)
     first = {"messages": [task], "files": {p: create_file_data(t) for p, t in seed.items()}}
+    salvaged = False
 
     def kept() -> Command[str]:
         earlier = previous.records if previous is not None else []
@@ -477,23 +515,34 @@ async def cloud_design_node(state: DesignState, *, ctx: RunContext) -> Command[s
     except TimeoutError:
         if limit is None or not deadline.passed():
             raise
-        return kept()
+        if revising:
+            return kept()
+        out = {"files": await _salvaged_files(state, ctx, store, seed, limit)}
+        salvaged = True
     found = collect(out["files"], cloud=cloud, require_diagrams=require_diagrams)
     defects = await check(found)
-    if defects:
-        if deadline.passed():
-            return kept()
+    if defects and not salvaged and not deadline.passed():
         reask = HumanMessage(REASK + "\n".join(f"- {d}" for d in defects))
         try:
             out = await deadline.run(
                 agent.ainvoke({"messages": [task, reask], "files": out["files"]}, **invoke_kwargs)
             )
+            found = collect(out["files"], cloud=cloud, require_diagrams=require_diagrams)
+            defects = await check(found)
         except TimeoutError:
             if not deadline.passed():
                 raise
-            return kept()
-        found = collect(out["files"], cloud=cloud, require_diagrams=require_diagrams)
-        defects = await check(found)
+            if revising:
+                return kept()
+    elif defects and revising:
+        return kept()
+    if salvaged:
+        missing = _uncovered(found.records, areas)
+        defects = [
+            f"design stopped at its {limit:g} s limit; kept the finished records"
+            + (f"; no decision yet for: {missing}" if missing else ""),
+            *defects,
+        ]
 
     merged_records = merge_records(previous, areas, found.records)
     design = _design(
@@ -506,7 +555,9 @@ async def cloud_design_node(state: DesignState, *, ctx: RunContext) -> Command[s
     if ctx.settings.diagramming.enabled and (
         not design.views or (previous is not None and previous.drawio_xml is not None)
     ):
-        diagram_result = await generate_design_diagrams(ctx, design, state=state)
+        # a salvaged design has used its time: draw from its data, without the diagram agent
+        drawing = _without_diagram_agent(ctx) if salvaged else ctx
+        diagram_result = await generate_design_diagrams(drawing, design, state=state)
         design = design.model_copy(
             update={
                 "views": diagram_result.views,

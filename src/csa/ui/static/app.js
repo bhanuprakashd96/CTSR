@@ -121,6 +121,16 @@
     return html;
   }
 
+  // Cells split on unescaped pipes only; the package escapes pipes inside cell values as \|.
+  function splitTableRow(row) {
+    return row
+      .trim()
+      .replace(/^\|/, "")
+      .replace(/(?<!\\)\|$/, "")
+      .split(/(?<!\\)\|/)
+      .map((cell) => cell.trim().replace(/\\\|/g, "|"));
+  }
+
   function renderMarkdown(source) {
     const raw = String(source ?? "");
     if (!raw.trim()) return "";
@@ -161,8 +171,7 @@
       }
 
       if (trimmed.includes("|") && i + 1 < lines.length && /^\|?[\s:-]+\|/.test(lines[i + 1].trim())) {
-        const splitRow = (r) =>
-          r.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((c) => renderInlineMarkdown(c.trim()));
+        const splitRow = (r) => splitTableRow(r).map((c) => renderInlineMarkdown(c));
         const headers = splitRow(line);
         i += 2;
         const rows = [];
@@ -801,6 +810,8 @@
   }
 
   async function loadArtifacts(packagePath) {
+    // A newer call (another session, or a new package) supersedes this one's response.
+    const request = (appState.artifactsRequest = (appState.artifactsRequest || 0) + 1);
     appState.packagePath = packagePath || null;
     if (!packagePath) {
       appState.artifacts = [];
@@ -809,6 +820,7 @@
     }
     try {
       const data = await apiJson(`/api/artifacts/list?package_path=${encodeURIComponent(packagePath)}`);
+      if (request !== appState.artifactsRequest) return;
       appState.packagePath = data.package_path || packagePath;
       appState.artifacts = data.files || [];
       if (appState.artifacts.length === 0) {
@@ -843,6 +855,7 @@
         })
         .join("");
     } catch (err) {
+      if (request !== appState.artifactsRequest) return;
       el.tabPackage.innerHTML = `<div class="empty-muted">${escapeHtml(err.message)}</div>`;
     }
   }

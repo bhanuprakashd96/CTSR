@@ -196,3 +196,29 @@ def test_cli_ui_subcommand_parses() -> None:
     assert args.host == "0.0.0.0"
     assert args.port == 3100
     assert args.langgraph_url == "http://127.0.0.1:2024"
+
+
+def _js_function(name: str) -> str:
+    import re
+
+    source = (Path(__file__).parents[2] / "src/csa/ui/static/app.js").read_text()
+    found = re.search(rf"  function {name}\(.*?\n  }}\n", source, re.S)
+    assert found, name
+    return found.group(0)
+
+
+def test_table_rows_split_only_on_unescaped_pipes() -> None:
+    import shutil
+    import subprocess
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not installed")
+    rows = ["| Field | Media types |", r"| accept | application/json \| application/xml |"]
+    call = f"console.log(JSON.stringify({json.dumps(rows)}.map(splitTableRow)));"
+    script = _js_function("splitTableRow") + call
+    out = subprocess.run([node, "-e", script], capture_output=True, text=True, check=True)
+    assert json.loads(out.stdout) == [
+        ["Field", "Media types"],
+        ["accept", "application/json | application/xml"],
+    ]

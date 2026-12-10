@@ -415,3 +415,59 @@ async def test_a_kept_earlier_design_still_meets_the_current_hard_guardrails(
     )
     assert "visited compliance_gate" in out["stage_notes"]
     assert out["compliance_block"]["record_ids"] == ["D-run"]
+
+
+class SavesThenStallsAgent(FakeDesignAgent):
+    """Saves its finished files the way the checkpoint middleware does, then never finishes."""
+
+    def __init__(self, saved: dict[str, str]) -> None:
+        super().__init__(saved)
+        self.saved = saved
+
+    async def ainvoke(self, input: Any, config: Any = None, **_: Any) -> dict[str, Any]:
+        import asyncio
+
+        from langgraph.config import get_store
+
+        from csa.runtime.attempts import run_identity
+        from csa.runtime.stage_cache import DESIGN_FILES_NS
+
+        ident = run_identity()
+        ns = (DESIGN_FILES_NS, ident.org_id, ident.thread_id, str(ident.run_seq))
+        for path, text in self.saved.items():
+            await get_store().aput(ns, path, {"content": text})
+        await asyncio.sleep(5)
+        return await super().ainvoke(input, config)
+
+
+def _salvage_after(ctx: RunContext, seconds: float) -> RunContext:
+    import dataclasses
+
+    resilience = ctx.settings.resilience.model_copy(update={"design_salvage_s": seconds})
+    cache = ctx.settings.cache.model_copy(update={"save_intermediate": True})
+    settings = ctx.settings.model_copy(update={"resilience": resilience, "cache": cache})
+    return dataclasses.replace(ctx, settings=settings)
+
+
+async def test_a_first_pass_past_its_limit_keeps_the_finished_records(
+    make_ctx: Callable[..., RunContext],
+) -> None:
+    saved = design_files([rec("D-db", "operational_db")])
+    ctx = _salvage_after(make_ctx(design_agent_factory=Factory(SavesThenStallsAgent(saved))), 0.2)
+    out = await run(ctx)
+    assert [r.id for r in out["design"].records] == ["D-db"]
+    note = next(n for n in out["stage_notes"] if "kept the finished records" in n)
+    assert "no decision yet for:" in note and "operational_db" not in note.split("for:")[1]
+    assert "visited cost_review" in out["stage_notes"]
+
+
+async def test_a_first_pass_past_its_limit_with_nothing_saved_ends_the_stage(
+    make_ctx: Callable[..., RunContext],
+) -> None:
+    import pytest
+
+    from csa.graph.build import StageDeadlineExceeded
+
+    ctx = _salvage_after(make_ctx(design_agent_factory=Factory(SavesThenStallsAgent({}))), 0.1)
+    with pytest.raises(StageDeadlineExceeded):
+        await run(ctx)

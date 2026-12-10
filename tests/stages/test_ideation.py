@@ -49,6 +49,7 @@ async def test_build_path_clears_the_stop_flag(
     assert result["approach_record"].stage == "ideation"
     assert result.get("stage_notes", []) == []
     assert refine_reset(result)["stop_after_ideation"] is False
+    assert "design" not in result and "cost" not in result
 
 
 @pytest.mark.parametrize(("approach", "kind"), [(BUY, "buy"), (SKIP, "dont_build")])
@@ -60,6 +61,9 @@ async def test_buy_and_dont_build_stop_the_run_with_a_note(
     assert result["stop_after_ideation"] is True
     [note] = result["stage_notes"]
     assert kind in note and approach.name in note
+    # an earlier build design, its cost and plan must not reach the package beside a buy pick
+    assert (result["design"], result["cost"], result["plan"]) == (None, None, None)
+    assert result["feasibility_records"] == []
 
 
 async def test_missing_evidence_is_revised_once(

@@ -13,6 +13,12 @@ DESIGN_FILE = "design.md"
 EXPORT_STEM = "design"
 
 
+def missing_template(settings: Settings) -> str | None:
+    """The configured DOCX template when its file does not exist, else None."""
+    ref = settings.export.reference_docx
+    return ref if ref and not Path(ref).is_file() else None
+
+
 def export_package(path: str | Path, settings: Settings) -> list[Path]:
     """Convert the package's `design.md` to DOCX and HTML (PDF only when
     `export.pdf_engine` is set). Images resolve relative to the package directory."""
@@ -20,7 +26,7 @@ def export_package(path: str | Path, settings: Settings) -> list[Path]:
     source = package / DESIGN_FILE
     resources = ["--resource-path", str(package)]
     docx_args = list(resources)
-    if (ref := settings.export.reference_docx) and Path(ref).is_file():
+    if (ref := settings.export.reference_docx) and not missing_template(settings):
         docx_args.append(f"--reference-doc={ref}")
     jobs: list[tuple[str, list[str]]] = [
         ("docx", docx_args),

@@ -18,7 +18,7 @@ from langgraph.store.base import BaseStore
 from csa.cloud.profiles import library_for_cloud, role_skill_paths
 from csa.config import config_hash
 from csa.context import RunContext
-from csa.deliverables.export import export_package
+from csa.deliverables.export import export_package, missing_template
 from csa.deliverables.package import all_records, write_package
 from csa.graph.state import DesignState, design_cloud, effective_profile
 from csa.memory.store import NS
@@ -252,7 +252,8 @@ async def composer_node(state: DesignState, *, ctx: RunContext) -> dict[str, Any
         changed_record_ids=changed,
         package_path=str(out),
         status=status,
-        manifest=await build_manifest(ctx, state),
+        # a replay rewrites the files of a version already saved: keep its committed manifest
+        manifest=replayed.manifest if replayed else await build_manifest(ctx, state),
         conformance=list(state.get("assessments") or []),
     )
     program, flags = await _update_program(ctx, state, number, status, changed)
@@ -289,6 +290,8 @@ async def composer_node(state: DesignState, *, ctx: RunContext) -> dict[str, Any
             ),
             encoding="utf-8",
         )
+    if template := missing_template(ctx.settings):
+        notes.append(f"composer: DOCX template {template} not found; Word uses default styling")
     try:
         export_package(out, ctx.settings)
     except (OSError, RuntimeError) as e:

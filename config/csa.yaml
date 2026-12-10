@@ -81,6 +81,7 @@ resilience:
   max_concurrent_model_calls: 24   # model requests in flight per process, shared by every agent
   max_schema_revisions: 2   # repair turns for output that fails its schema; each shows the rejected answer
   tool_timeout_s: 30
+  design_salvage_s: 1600   # first design pass: past this, keep the finished records (stage cap 1800)
   lead_extra_tool_turns: 40   # design lead's tool-turn cap is 2 per coverage group plus this
   max_tool_turns: 12   # per agent: research tools hidden after this many research turns; all tools after 2x tool turns
   run_model_call_ceiling: 20000   # runaway guard only, not a per-run cap

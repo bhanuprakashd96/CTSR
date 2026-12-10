@@ -4,7 +4,14 @@ from typing import Any
 import pytest
 from langgraph.graph import END, START, StateGraph
 
-from csa.graph.routing import STAGES, cloud_note, next_stage, start_stage_for
+from csa.graph.routing import (
+    STAGE_OUTPUTS,
+    STAGES,
+    cloud_note,
+    next_stage,
+    outputs_after,
+    start_stage_for,
+)
 from csa.graph.state import (
     ConstraintDelta,
     DesignState,
@@ -219,3 +226,37 @@ def test_refine_keeps_the_design_cloud() -> None:
     assert start_stage_for("constraint_change", delta("budget")) == "cloud_design"
     assert start_stage_for("component_override") == "cloud_design"
     assert "cloud" not in refine_reset({"cloud": "aws"})  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("stage", STAGES)
+def test_reentry_clears_every_later_stage_output_and_nothing_earlier(stage: str) -> None:
+    cleared = outputs_after(stage, keep_design=False)
+    later = STAGES[STAGES.index(stage) + 1 :]
+    for s, outputs in STAGE_OUTPUTS.items():
+        assert set(outputs) <= set(cleared) if s in later else not set(outputs) & set(cleared)
+
+
+def test_reentry_keeps_the_design_for_revision_unless_asked() -> None:
+    assert "design" not in outputs_after("framing")
+    assert outputs_after("framing", keep_design=False)["design"] is None
+    assert outputs_after("cloud_design") == {
+        "cost": None, "pillar_review": [], "plan": None, "package_path": None, "manifest": None,
+    }  # fmt: skip
+    with pytest.raises(ValueError, match="unknown stage"):
+        outputs_after("intake")
+
+
+def test_every_stage_output_is_a_state_key() -> None:
+    keys = set(DesignState.__annotations__)
+    assert {k for outputs in STAGE_OUTPUTS.values() for k in outputs} <= keys
+    assert set(STAGE_OUTPUTS) <= set(STAGES)
+
+
+def test_reentry_at_framing_never_marks_ideation_build_only() -> None:
+    from csa.stages.ideation import _is_build_only
+
+    after = {"approaches": [], "approach_record": None} | outputs_after("framing")
+    assert "approaches" not in outputs_after("framing")
+    assert _is_build_only(after)  # the shape continue_after_buy sets, untouched by the reset
+    rerun = {"approaches": ["earlier"], "approach_record": "rec"} | outputs_after("framing")
+    assert not _is_build_only(rerun)  # type: ignore[arg-type]

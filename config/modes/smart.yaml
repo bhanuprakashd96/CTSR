@@ -27,6 +27,7 @@ resilience:
   stage_timeouts_s:
     cloud_design: 1200   # hard cap: past it the run ends at the composer, so it backstops the first pass
   design_revision_timeout_s: 300   # soft cap: a revision past it keeps the earlier design
+  design_salvage_s: 1000   # first pass: past it the finished records form the design
   fail_fast_on_quota: true   # a spent plan quota ends the run instead of being retried
 
 review:

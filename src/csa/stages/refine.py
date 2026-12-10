@@ -22,7 +22,7 @@ from pydantic import ValidationError
 from csa.config import Settings, model_for
 from csa.context import RunContext
 from csa.deliverables.package import all_records
-from csa.graph.routing import STAGES, start_stage_for
+from csa.graph.routing import STAGES, outputs_after, start_stage_for
 from csa.graph.state import (
     ConstraintDelta,
     DesignState,
@@ -358,6 +358,7 @@ async def _apply_insights(
     update = {**await reopen(state, ctx), **recorded}
     if work.get("profile_overrides") != state.get("profile_overrides"):
         update["profile_overrides"] = work["profile_overrides"]
+    update |= outputs_after(_earliest(stages))
     update |= {
         "rerun_areas": _merged_areas(areas) if stages else None,
         "start_stage": _earliest(stages) if stages else None,
@@ -433,7 +434,8 @@ async def refine_node(state: DesignState, *, ctx: RunContext) -> Command[Any]:
         return _reply(plan)
     if "intake_result" in plan:
         return Command(update={**plan, "reopen_notes": impacted}, goto=PLACEMENT)
-    update = {**await reopen(state, ctx), **plan}
+    start = plan["start_stage"]
+    update = {**await reopen(state, ctx), **(outputs_after(start) if start else {}), **plan}
     if impacted:
         update["stage_notes"] = Reset([*update["stage_notes"].items, *impacted])
     return Command(update=update, goto=plan["start_stage"])

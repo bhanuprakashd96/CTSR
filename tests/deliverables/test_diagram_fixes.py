@@ -126,3 +126,11 @@ async def test_missing_connection_fmea_cannot_be_overruled(monkeypatch: Any) -> 
     monkeypatch.setattr(critics, "fmea_defects", lambda _: [gap])
     [objection] = await critics.failure_mode_critic({"design": None}, None)  # type: ignore[arg-type]
     assert objection.severity == "must"
+
+
+def test_tco_shows_the_horizon_in_years_not_under_usd() -> None:
+    from csa.deliverables.package import _tco_md
+
+    text = _tco_md({"build": 1000.0, "years": 3.0, "monthly_list": 10.0, "total_list": 1360.0})
+    assert text.startswith("Planning horizon: 3 years.")
+    assert "| Item | USD |" in text and "years" not in text.split("\n\n", 1)[1]
