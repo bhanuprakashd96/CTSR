@@ -276,3 +276,41 @@ async def test_the_board_runs_the_fact_checker_and_its_findings_withhold_the_ea_
     assert found.severity == "must" and "contradicted" in found.text
     withheld = [s for s in values["signoffs"] if s.stakeholder == "enterprise_architect"]
     assert withheld and all(found.id in s.objection_ids for s in withheld)
+
+
+async def test_synthesis_board_rules_seats_and_claims_in_one_call(
+    make_ctx: MakeCtx, store: InMemoryStore
+) -> None:
+    from dataclasses import replace
+
+    from csa.review.board import BoardOutput, RuledObjection, SeatReview
+    from csa.review.fact_check import ClaimVerdict
+    from csa.standards.conformance import ControlAssessment
+    from tests.grounding.conftest import evidence
+
+    quoted = evidence("https://cloud.google.com/run/quotas", "quota", claim="max 1000",
+                      quote="Maximum 1,000")  # fmt: skip
+    seat = RuledObjection(text="GKE Autopilot is the stronger pick", record_id="r1",
+                          ruling="overruled", reasoning="cost")  # fmt: skip
+    out = BoardOutput(
+        seats=[
+            SeatReview(seat="devils_advocate", objections=[seat], assessments=[
+                ControlAssessment(pack_id="not-owned", control_id="C1", status="met")]),
+            SeatReview(seat="no_such_seat", objections=[seat]),
+        ],
+        verdicts=[ClaimVerdict(id="r1#0", verdict="contradicted", reason="")],
+    )  # fmt: skip
+    runner = ReviewRunner({"arbiter": [out]})
+    base = make_ctx(runner, critics=[])
+    synth = base.settings.design.model_copy(update={"pipeline": "synthesis"})
+    ctx = replace(base, settings=base.settings.model_copy(update={"design": synth}))
+    values, _ = await settle(
+        ctx, store, debate_round=3, design=design(rec("r1", evidence=[quoted]))
+    )
+    assert runner.roles() == ["arbiter"]
+    by = {o.raised_by: o for o in values["objections"]}
+    assert set(by) == {"devils_advocate", "fact_checker"}
+    assert by["fact_checker"].severity == "must"
+    outcomes = {r.objection_id: r.outcome for r in values["rulings"]}
+    assert outcomes == {by["devils_advocate"].id: "overruled", by["fact_checker"].id: "revise"}
+    assert values["assessments"] == []

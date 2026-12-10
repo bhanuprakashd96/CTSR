@@ -29,6 +29,7 @@ resilience:
   design_revision_timeout_s: 300   # soft cap: a revision past it keeps the earlier design
   design_salvage_s: 1000   # first pass: past it the finished records form the design
   fail_fast_on_quota: true   # a spent plan quota ends the run instead of being retried
+  run_model_call_ceiling: 20   # per case; a clean run makes about 13 calls, a board revision ~5 more
 
 review:
   max_debate_rounds: 1   # one board revision of the design
@@ -42,6 +43,11 @@ design:
     compute_infra: [edge]
     ai_platform: [ai_governance]
   compact_sources: true   # prompts list only the pages; source_map_lookup gives the rest
+  pipeline: synthesis   # fetch evidence in code, then one structured call per batch of areas
+  synthesis_batches:   # related groups designed together; one call each
+    platform: [foundation, identity_access, edge, compute_infra, integration, security_compliance]
+    data_ai: [data, ai_platform, ai_governance]
+    operations: [non_functional_targets, delivery, quality, output, operations, resilience]
 
 cache:   # keep model requests small: old results become a note naming the call that re-reads them
   compact_keep_recent_tools: 2

@@ -67,6 +67,10 @@ class NS:
         return (org, "evidence", project)
 
     @staticmethod
+    def evidence_pack(org: str, project: str, run_seq: int | str) -> tuple[str, ...]:
+        return (org, "evidence_pack", project, str(run_seq))
+
+    @staticmethod
     def version_idem(org: str, project: str) -> tuple[str, ...]:
         return (org, "version_idem", project)
 

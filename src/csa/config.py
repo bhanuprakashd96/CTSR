@@ -231,17 +231,33 @@ class Design(_Frozen):
     compact_sources: bool = False
     # the lead fixes an architecture outline, checked in code, before any specialist starts
     outline_first: bool = False
+    # agents: research-and-write agent loops; synthesis: evidence fetched in code, then one
+    # structured call per batch of areas, tool-free grounded stages and a single board call
+    pipeline: Literal["agents", "synthesis"] = "agents"
+    # synthesis batch -> coverage groups it designs in one call; unlisted groups form one more
+    synthesis_batches: dict[str, tuple[str, ...]] = {}
+    pack_max_pages: int = Field(default=40, ge=1)  # pages fetched into the evidence pack
 
     @field_validator("specialist_merges")
     @classmethod
     def _known_groups(cls, merges: dict[str, tuple[str, ...]]) -> dict[str, tuple[str, ...]]:
         named = [g for absorber, absorbed in merges.items() for g in (absorber, *absorbed)]
-        unknown = sorted(set(named) - set(COVERAGE_GROUPS))
-        if unknown:
-            raise ValueError(f"unknown coverage groups: {unknown}")
-        if len(named) != len(set(named)):
-            raise ValueError("a coverage group may appear in only one merge, once")
+        _check_groups(named, "merge")
         return merges
+
+    @field_validator("synthesis_batches")
+    @classmethod
+    def _batch_groups(cls, batches: dict[str, tuple[str, ...]]) -> dict[str, tuple[str, ...]]:
+        _check_groups([g for groups in batches.values() for g in groups], "batch")
+        return batches
+
+
+def _check_groups(named: list[str], what: str) -> None:
+    unknown = sorted(set(named) - set(COVERAGE_GROUPS))
+    if unknown:
+        raise ValueError(f"unknown coverage groups: {unknown}")
+    if len(named) != len(set(named)):
+        raise ValueError(f"a coverage group may appear in only one {what}, once")
 
 
 class Settings(_Frozen):

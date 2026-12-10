@@ -77,6 +77,7 @@ CASE_METRICS = (
     "fmea_recall",
     "service_recall",
     "answer_consistency",
+    "call_budget",
 )
 AUTO_ANSWERS: dict[str, Any] = {
     "missing_facts": "No further detail is available: assume sensible defaults and record each "
@@ -116,6 +117,7 @@ class CaseOutcome:
     answer_consistency: float | None = None
     error: str | None = None
     tokens: dict[str, int] = field(default_factory=dict)
+    call_ceiling: int | None = None  # the run's model-call ceiling; more calls fail the case
     judgement: dict[str, float] = field(default_factory=dict)
     judge_notes: Sequence[str] = ()
 
@@ -154,7 +156,15 @@ def _structural_defects(o: CaseOutcome, design: CloudDesign) -> dict[str, list[s
         "diagram_readability": checks.check_diagram_readability(design),
         "traceability": checks.check_traceability(design, o.requirements),
         "conformance": checks.check_conformance(design, o.library, o.assessments, o.exceptions),
+        "call_budget": _over_budget(o),
     }
+
+
+def _over_budget(o: CaseOutcome) -> list[str]:
+    calls = o.tokens.get("model_calls")
+    if o.call_ceiling is None or calls is None or calls <= o.call_ceiling:
+        return []
+    return [f"{calls} model calls; the ceiling is {o.call_ceiling}"]
 
 
 def score_case(case: GoldenCase, outcome: CaseOutcome) -> CaseScore:
@@ -433,6 +443,7 @@ async def _collect(
         model_catalog=await tools_for(ctx, case.cloud).catalog_models(),
         answer_consistency=consistency,
         tokens=await _run_tokens(ctx, store, config, state),
+        call_ceiling=ctx.settings.resilience.run_model_call_ceiling,
         judgement=judgement,
         judge_notes=notes,
     )

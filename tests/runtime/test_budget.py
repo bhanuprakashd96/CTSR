@@ -58,8 +58,8 @@ async def test_concurrent_charges_lose_nothing(s: Settings) -> None:
     assert got["by_role"]["r0"]["calls"] == 10
 
 
-async def test_summary_sums_more_than_one_page_of_records(s: Settings) -> None:
-    store, b = InMemoryStore(), CallBudget(s)
+async def test_summary_sums_more_than_one_page_of_records(default_yaml, full_env) -> None:  # type: ignore[no-untyped-def]
+    store, b = InMemoryStore(), budget_with(default_yaml, full_env, run_model_call_ceiling="5000")
     for i in range(1203):
         await store.aput(NS.budget(ORG, "t", 1), f"k{i}", {"role": "lead", "usd": 1.0, "calls": 1})
     got = await b.summary(store, ORG, "t", 1)

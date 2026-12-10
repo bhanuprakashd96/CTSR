@@ -11,6 +11,7 @@ from langgraph.config import get_config, get_store
 from langgraph.store.base import BaseStore
 from langgraph.types import Command
 
+from csa.cloud.pack import synthesis
 from csa.cloud.profiles import cloud_agnostic_library, library_for_cloud
 from csa.context import RunContext
 from csa.graph.routing import cloud_note, select_cloud
@@ -149,7 +150,8 @@ async def framing_node(state: DesignState, *, ctx: RunContext) -> Command[Any]:
     )
     previous = state.get("brief") if state.get("clarified") else None
     tools: list[BaseTool] = []
-    if previous is None:  # a re-frame after a clarification only folds the answer in
+    # a re-frame after a clarification only folds the answer in; synthesis frames without tools
+    if previous is None and not synthesis(ctx):
         tools = [load_skill_tool(skill_paths)] if skill_paths else []
         box = ctx.tools.get(design_cloud(state))
         tools += [box[name] for name in OPTIONAL_TOOLS if box is not None and name in box]

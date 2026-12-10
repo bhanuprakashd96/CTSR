@@ -12,7 +12,7 @@ import asyncio
 import hashlib
 import json
 import re
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Sequence
 from decimal import Decimal, InvalidOperation
 from typing import Any, Literal
 
@@ -342,29 +342,29 @@ async def _verdicts(
     return list(out.verdicts)
 
 
-async def fact_check_review(state: DesignState, ctx: RunContext) -> list[Objection]:
-    """The model pass, in batches: does each quote entail its claim exactly. Any verdict but
-    `supported`, and any claim left without a verdict, is a `must` objection; when a claim gets
-    several verdicts the worst stands. No model call when nothing qualifies."""
+Pair = tuple[str, DecisionRecord, Evidence]
+
+
+def claim_items(state: DesignState, ctx: RunContext) -> tuple[list[Pair], list[dict[str, str]]]:
+    """The quoted claims the model must judge, and the same as prompt items."""
     tools = ctx.tools.get(design_cloud(state)) if ctx.tools else None
     pairs = _pairs(state, _api_hosts(tools))
-    items = [{"id": pid, "claim": e.claim, "quote": e.quote, "url": str(e.source_url)}
+    items = [{"id": pid, "claim": e.claim, "quote": e.quote or "", "url": str(e.source_url)}
              for pid, _, e in pairs]  # fmt: skip
-    verdicts: dict[str, ClaimVerdict] = {}
-    batches = await asyncio.gather(
-        *(
-            _verdicts(state, ctx, start // VERDICT_BATCH, items[start : start + VERDICT_BATCH])
-            for start in range(0, len(items), VERDICT_BATCH)
-        )
-    )
-    for batch_verdicts in batches:
-        for v in batch_verdicts:
-            held = verdicts.get(v.id)
-            if held is None or VERDICT_RANK[v.verdict] > VERDICT_RANK[held.verdict]:
-                verdicts[v.id] = v
+    return pairs, items
+
+
+def verdict_objections(pairs: Sequence[Pair], verdicts: Iterable[ClaimVerdict]) -> list[Objection]:
+    """Any verdict but `supported`, and any claim left without a verdict, is a `must`
+    objection; when a claim gets several verdicts the worst stands."""
+    worst: dict[str, ClaimVerdict] = {}
+    for v in verdicts:
+        held = worst.get(v.id)
+        if held is None or VERDICT_RANK[v.verdict] > VERDICT_RANK[held.verdict]:
+            worst[v.id] = v
     found: list[Objection] = []
     for pid, r, e in pairs:
-        ruled = verdicts.get(pid)
+        ruled = worst.get(pid)
         if ruled is None:
             found.append(_objection(f"{r.id}: the fact checker gave no verdict on '{e.claim}'",
                                     record_id=r.id))  # fmt: skip
@@ -372,6 +372,19 @@ async def fact_check_review(state: DesignState, ctx: RunContext) -> list[Objecti
             text = f"{r.id}: claim '{e.claim}' is {ruled.verdict} by its quote from {e.source_url}"
             found.append(_objection(text, record_id=r.id, detail=ruled.reason))
     return found
+
+
+async def fact_check_review(state: DesignState, ctx: RunContext) -> list[Objection]:
+    """The model pass, in batches: does each quote entail its claim exactly (see
+    `verdict_objections`). No model call when nothing qualifies."""
+    pairs, items = claim_items(state, ctx)
+    batches = await asyncio.gather(
+        *(
+            _verdicts(state, ctx, start // VERDICT_BATCH, items[start : start + VERDICT_BATCH])
+            for start in range(0, len(items), VERDICT_BATCH)
+        )
+    )
+    return verdict_objections(pairs, [v for batch in batches for v in batch])
 
 
 def _cell(text: str) -> str:

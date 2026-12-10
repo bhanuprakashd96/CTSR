@@ -15,6 +15,8 @@ class OutlineComponent(Frozen):
     service: str  # the managed service or product, e.g. "Cloud Run"
     area: CoverageArea
     purpose: str = ""
+    product: str = ""  # the slug filling `{product}` in the source map's page patterns
+    query: str = ""  # the fact to confirm on the service's official pages
 
 
 class ArchitectureOutline(Frozen):

@@ -35,6 +35,7 @@ from csa.cloud.collector import (
     seed_files,
 )
 from csa.cloud.outline import draft_outline, mismatch_defects
+from csa.cloud.pack import design_pack, synthesis
 from csa.cloud.profiles import library_for_cloud, profile_for, source_map_for, tools_for
 from csa.cloud.specialists import (
     SPECIALIST_SKILLS,
@@ -50,6 +51,7 @@ from csa.cloud.specialists import (
     skill_source,
     specialist_specs,
 )
+from csa.cloud.synthesis import SynthesisDesigner
 from csa.context import RunContext
 from csa.deliverables.diagram_agent import generate_design_diagrams
 from csa.graph.routing import next_stage
@@ -465,17 +467,31 @@ async def cloud_design_node(state: DesignState, *, ctx: RunContext) -> Command[s
             outline_notes = [f"{STAGE}: outline: {d}" for d in unfixed]
         except MalformedModelOutput:
             outline_notes = [f"{STAGE}: outline: unreadable model output; designed without one"]
-    agent = ctx.design_agent_factory(
-        ctx,
-        cloud,
-        areas,
-        profile=profile,
-        library=library,
-        shared=shared,
-        revising=revising,
-        outline=outline.markdown() if outline else None,
+    synth = synthesis(ctx)
+    agent = (
+        SynthesisDesigner(
+            ctx,
+            cloud,
+            areas,
+            profile=profile,
+            library=library,
+            shared=shared,
+            pages=await design_pack(ctx, state, outline),
+        )
+        if synth
+        else ctx.design_agent_factory(
+            ctx,
+            cloud,
+            areas,
+            profile=profile,
+            library=library,
+            shared=shared,
+            revising=revising,
+            outline=outline.markdown() if outline else None,
+        )
     )
-    seed = {**agent_skill_files(ctx, cloud, areas), **(seed_files(previous) if previous else {})}
+    skills = {} if synth else agent_skill_files(ctx, cloud, areas)
+    seed = {**skills, **(seed_files(previous) if previous else {})}
     ident = run_identity()
     resumed_files = (
         await load_design_files_checkpoint(
@@ -506,7 +522,8 @@ async def cloud_design_node(state: DesignState, *, ctx: RunContext) -> Command[s
             )
     task = HumanMessage(task_text)
     known = {r.id for r in state.get("requirements") or []}
-    require_diagrams = not (
+    # synthesis writes no view files: the views are drawn from the design's data
+    require_diagrams = not synth and not (
         ctx.settings.diagramming.enabled and isinstance(ctx.runner, LangChainAgentRunner)
     )
 

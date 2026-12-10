@@ -33,6 +33,8 @@ def s(default_yaml: Path, full_env: dict[str, str], tmp_path: Path) -> Settings:
         "CSA__PATHS__DOCS_MAP": str(tmp_path / "docs_map.sqlite"),
         # tests that script the outline call turn it on themselves
         "CSA__DESIGN__OUTLINE_FIRST": "false",
+        # the agent-loop tests script agents; synthesis tests turn the pipeline on themselves
+        "CSA__DESIGN__PIPELINE": "agents",
     }
     return load_settings(default_yaml, env)
 

@@ -14,14 +14,23 @@ from typing import Any, Literal
 
 from langgraph.types import Command
 
+from csa.cloud.pack import synthesis
 from csa.context import RunContext
-from csa.graph.state import DesignState, Reset
+from csa.graph.state import DesignState, Reset, effective_profile
 from csa.requirements.trace import TraceIndex
-from csa.review.critics import catalog_notes
-from csa.review.fact_check import FACT_CHECKER, fact_check_review
+from csa.review.critics import catalog_notes, library_of, make_objection
+from csa.review.fact_check import (
+    FACT_CHECKER,
+    ClaimVerdict,
+    claim_items,
+    fact_check_review,
+    verdict_objections,
+)
 from csa.review.stakeholders import (
     DEVILS_ADVOCATE,
     RACI,
+    RaisedObjection,
+    Stakeholder,
     active_stakeholders,
     records_json,
     role_tools,
@@ -35,9 +44,11 @@ from csa.schemas.design import REVIEW_RISK_SOURCES, AcceptedRisk, SignOff
 from csa.schemas.manifest import Objection, Ruling
 from csa.standards.conformance import ControlAssessment
 from csa.standards.guardrails import violation_rule
+from csa.standards.model import StandardsPack
 
 ARBITER = "arbiter"
 PROMPT = "arbiter"
+BOARD_PROMPT = "board"
 INDEPENDENT_REVIEWER = "independent_reviewer"
 MUST_RISK_OWNER = "enterprise_architect"
 # A critic's objections withhold its owner's sign-off.
@@ -408,24 +419,124 @@ async def independent_review(state: DesignState, ctx: RunContext) -> list[Object
     ]
 
 
+class RuledObjection(RaisedObjection):
+    ruling: Literal["upheld", "revise", "overruled"] = "upheld"
+    reasoning: str = ""
+
+
+class SeatReview(Frozen):
+    seat: str
+    objections: list[RuledObjection] = []
+    assessments: list[ControlAssessment] = []
+
+
+class BoardOutput(Frozen):
+    seats: list[SeatReview] = []
+    verdicts: list[ClaimVerdict] = []
+
+
+def _seat_lines(seats: Sequence[Stakeholder], owned: dict[str, list[StandardsPack]]) -> str:
+    lines = []
+    for s in seats:
+        controls = "".join(
+            f"\n  - {p.id}/{c.id} [{c.severity}]: {c.title}. {c.summary}"
+            for p in owned[s.key]
+            for c in p.controls
+        )
+        lines.append(f"- `{s.key}` ({s.title}): {s.responsibilities}{controls}")
+    return "## Seats (key, title, responsibilities, the controls each owns)\n" + "\n".join(lines)
+
+
+def _board_user(state: DesignState, items: Sequence[dict[str, str]]) -> str:
+    profile = effective_profile(state).model_dump_json(exclude_defaults=True)
+    parts = [
+        f"## Organisation profile\n{profile}",
+        f"## Decision records\n{records_json(state['design'])}",
+    ]
+    if cost := state.get("cost"):
+        parts.append(
+            f"## Cost estimate (monthly USD)\n{cost.model_dump_json(exclude={'evidence'})}"
+        )
+    if human := state.get("human_objections"):
+        parts.append(f"## Open human objections (cannot be overruled)\n{_objections_json(human)}")
+    if items:
+        parts.append(f"## Claims to check\n{json.dumps(items, separators=(',', ':'))}")
+    return "\n\n".join(parts)
+
+
+async def board_call(
+    seats: Sequence[Stakeholder], state: DesignState, ctx: RunContext
+) -> tuple[list[Objection], list[ControlAssessment], dict[str, Ruling]]:
+    """The synthesis pipeline's board: every seat's objections and control assessments, the
+    chair's ruling on each objection and the fact checker's verdicts, in one call. Returns the
+    objections (fact-check ones included), the assessments kept for the packs each seat owns,
+    and the rulings by objection id."""
+    library = await library_of(ctx, state)
+    owned = {s.key: [p for p in library if s.owns(p)] for s in seats}
+    pairs, items = claim_items(state, ctx)
+    system = "\n\n".join(
+        [*(ctx.prompts.get(p).text for p in (BOARD_PROMPT, "stakeholder", PROMPT, FACT_CHECKER)),
+         _seat_lines(seats, owned)]
+    )  # fmt: skip
+    user = _board_user(state, items)
+    out: BoardOutput = await cached_run(
+        ctx,
+        ARBITER,
+        unit_key=f"board:r{state.get('debate_round', 0)}:{payload_hash(user)[:12]}",
+        project_id=state["project_id"],
+        org_id=state["org_id"],
+        system=system,
+        user=user,
+        schema=BoardOutput,
+        run_fn=lambda: ctx.runner.run(ARBITER, system=system, user=user, schema=BoardOutput),
+    )
+    by_key = {s.key: s for s in seats}
+    objections: list[Objection] = []
+    assessments: list[ControlAssessment] = []
+    rulings: dict[str, Ruling] = {}
+    for review in out.seats:
+        seat = by_key.get(review.seat)
+        if seat is None:
+            continue
+        for o in review.objections:
+            made = make_objection(
+                seat.key, o.text, record_id=o.record_id, target=o.target, evidence=o.evidence
+            )
+            objections.append(made)
+            reasoning = o.reasoning or NO_RULING
+            rulings[made.id] = Ruling(objection_id=made.id, outcome=o.ruling, reasoning=reasoning)
+        packs = {p.id for p in owned[seat.key]}
+        assessments += [a for a in review.assessments if a.pack_id in packs]
+    return [*objections, *verdict_objections(pairs, out.verdicts)], assessments, rulings
+
+
 async def review_board_node(state: DesignState, *, ctx: RunContext) -> Command[Any]:
     """One debate round. Revisions go back to design while `debate_round` is under the limit;
     otherwise the board settles and hands over to the external stakeholder."""
     debate_round = state.get("debate_round", 0)
     active, notes = active_stakeholders(state["design"], state.get("brief"))
     reviewers = [s for s in active if s.key != ARBITER] + [DEVILS_ADVOCATE]
-    reviews = await asyncio.gather(*(stakeholder_review(s, state, ctx) for s in reviewers))
-    raised = [o for objections, _ in reviews for o in objections]
-    assessments = [a for _, found in reviews for a in found]
+    given: dict[str, Ruling] | None = None
+    if synthesis(ctx):
+        raised, assessments, given = await board_call(reviewers, state, ctx)
+    else:
+        reviews = await asyncio.gather(*(stakeholder_review(s, state, ctx) for s in reviewers))
+        raised = [o for objections, _ in reviews for o in objections]
+        assessments = [a for _, found in reviews for a in found]
     reviewed: DesignState = {**state, "assessments": assessments}
     checks = [_run_critic(c, reviewed, ctx) for c in ctx.critics]
-    checks += [independent_review(reviewed, ctx), fact_check_review(reviewed, ctx)]
+    if given is None:
+        checks += [independent_review(reviewed, ctx), fact_check_review(reviewed, ctx)]
     found, catalog = await asyncio.gather(asyncio.gather(*checks), catalog_notes(reviewed, ctx))
     raised += [o for objections in found for o in objections]
     notes = [*notes, *catalog]
     agent = list({o.id: o for o in raised}.values())
     human = list(state.get("human_objections") or [])
-    rulings = await arbiter_rule(agent, state, ctx)
+    rulings = (
+        await arbiter_rule(agent, state, ctx)
+        if given is None
+        else [_enforce(o, given.get(o.id)) for o in agent]
+    )
     update: dict[str, Any] = {
         "objections": [*agent, *human],
         "rulings": rulings,

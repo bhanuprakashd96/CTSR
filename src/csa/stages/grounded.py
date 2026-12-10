@@ -11,6 +11,7 @@ from langchain_core.tools import BaseTool
 from langgraph.config import get_store
 from pydantic import BaseModel
 
+from csa.cloud.pack import pack_section, stage_pack, synthesis
 from csa.cloud.profiles import (
     cloud_section,
     library_for_cloud,
@@ -94,7 +95,12 @@ async def run_grounded(
     stage notes."""
     profile = effective_profile(state)
     library = await _library(ctx, state, profile)
-    system, tools, store = _system(ctx, state, role, library), _tools(ctx, state, role), get_store()
+    system, store = _system(ctx, state, role, library), get_store()
+    tools = [] if synthesis(ctx) else _tools(ctx, state, role)
+    if synthesis(ctx):
+        pages = await stage_pack(ctx, state)
+        chars = ctx.settings.grounding.page_passage_chars
+        user = f"{user}\n\n{pack_section(pages, page_chars=chars)}"
     exceptions = state.get("exceptions", [])
 
     async def defects(out: T) -> list[str]:

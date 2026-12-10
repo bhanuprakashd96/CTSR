@@ -1,0 +1,203 @@
+"""The synthesis pipeline's pieces: the evidence pack read in code and the designer that writes
+the design agent's files from one call per batch."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Collection
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+from deepagents.backends.utils import create_file_data
+from langchain_core.messages import HumanMessage
+
+from csa.cloud import pack
+from csa.cloud.collector import FMEA, THREATS, collect
+from csa.cloud.pack import FETCH_TOOL, PackPage, base_targets, outline_targets, pack_section
+from csa.cloud.synthesis import ArtefactsOutput, SynthesisDesigner, SynthesisOutput
+from csa.config import Settings
+from csa.grounding.source_map import SourceMap
+from csa.prompts import PromptRegistry
+from csa.runtime.runner import MalformedModelOutput
+from csa.schemas.outline import ArchitectureOutline, OutlineComponent
+from csa.schemas.profile import OrgProfile
+from tests.cloud.conftest import design_files, rec
+
+BATCHES = {"platform": ("compute_infra",), "data_ai": ("data",)}
+
+
+class Page:
+    def __init__(self, fail: Collection[str]) -> None:
+        self.fail = set(fail)
+
+    async def ainvoke(self, args: dict[str, str]) -> str:
+        if args["url"] in self.fail:
+            return json.dumps({"status": "UNVERIFIED", "error": "404"})
+        return json.dumps({"url": args["url"], "passages": [{"text": f"about {args['query']}"}]})
+
+
+class Tools:
+    def __init__(self, fail: Collection[str] = ()) -> None:
+        self.page = Page(fail)
+
+    def __contains__(self, name: object) -> bool:
+        return name == FETCH_TOOL
+
+    def __getitem__(self, name: str) -> Page:
+        return self.page
+
+
+def outline(product: str = "run") -> ArchitectureOutline:
+    api = OutlineComponent(
+        name="api", service="Cloud Run", area="compute_model", product=product, query="limits"
+    )
+    return ArchitectureOutline(components=[api], integration_style="sync")
+
+
+def test_base_pages_need_no_product_and_outline_pages_fill_it(gcp_map: SourceMap) -> None:
+    base = base_targets(gcp_map, "an HR bot")
+    assert base and all("{" not in t.url and t.area == "" for t in base)
+    assert len({t.url for t in base}) == len(base)
+    own = outline_targets(gcp_map, outline())
+    assert "https://cloud.google.com/run/docs" in {t.url for t in own}
+    assert {t.area for t in own} == {"compute_model"}
+    assert {t.query for t in own} == {"limits"}
+    assert outline_targets(gcp_map, outline(product="")) == []
+
+
+async def test_pages_are_read_in_code_ledgered_and_failures_left_out(
+    s: Settings, gcp_map: SourceMap, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ledgered: list[dict[str, str]] = []
+
+    async def record(entries: list[dict[str, str]]) -> None:
+        ledgered.extend(entries)
+
+    monkeypatch.setattr(pack, "record_evidence", record)
+    targets = outline_targets(gcp_map, outline())
+    ctx = SimpleNamespace(
+        tools={"gcp": Tools({targets[0].url})}, settings=s, source_maps={"gcp": gcp_map}
+    )
+
+    pages = await pack.fetch_pages(ctx, "gcp", targets, limit=3)  # type: ignore[arg-type]
+
+    assert [p.url for p in pages] == [t.url for t in targets[1:3]]
+    assert [e["url"] for e in ledgered] == [p.url for p in pages]
+    assert {e["tier"] for e in ledgered} == {"official"}
+    assert all(p.text == "about limits" for p in pages)
+
+
+async def test_no_page_tool_means_an_empty_pack(s: Settings, gcp_map: SourceMap) -> None:
+    ctx = SimpleNamespace(tools={}, settings=s, source_maps={"gcp": gcp_map})
+    targets = outline_targets(gcp_map, outline())
+    assert await pack.fetch_pages(ctx, "gcp", targets, limit=3) == []  # type: ignore[arg-type]
+
+
+def test_a_prompt_gets_shared_pages_and_only_its_own_areas_pages() -> None:
+    pages = [
+        PackPage(url="https://a/shared", kind="docs", text="s" * 5000),
+        PackPage(url="https://a/run", kind="docs", area="compute_model", text="run"),
+        PackPage(url="https://a/sql", kind="docs", area="operational_db", text="sql"),
+    ]
+    text = pack_section(pages, {"compute_model"}, page_chars=100)
+    assert "https://a/shared" in text and "https://a/run" in text
+    assert "https://a/sql" not in text
+    assert "s" * pack.SHARED_CHARS in text and "s" * (pack.SHARED_CHARS + 1) not in text
+    assert "UNVERIFIED" in pack_section([], page_chars=100)
+
+
+class Runner:
+    """Records each call's areas; a batch answers with one record per area."""
+
+    def __init__(self, fail: Collection[str] = ()) -> None:
+        self.calls: list[str] = []
+        self.users: list[str] = []
+        self.fail = set(fail)
+
+    async def run(self, role: str, *, schema: type[Any], user: str, **_: Any) -> Any:
+        self.users.append(user)
+        if schema is ArtefactsOutput:
+            self.calls.append("artefacts")
+            raw = design_files([rec("r", "compute_model")])
+            return ArtefactsOutput(fmea=json.loads(raw[FMEA]), threats=json.loads(raw[THREATS]))
+        areas = user.split("## Your areas\n", 1)[1].split("\n", 1)[0].split(", ")
+        self.calls.append(",".join(areas))
+        if self.fail & set(areas):
+            raise MalformedModelOutput(role, "bad json")
+        return SynthesisOutput(records=[rec(f"rec-{a}", a) for a in areas])
+
+
+def designer(s: Settings, runner: Runner, areas: Any = None) -> SynthesisDesigner:
+    design = s.design.model_copy(update={"pipeline": "synthesis", "synthesis_batches": BATCHES})
+    settings = s.model_copy(update={"design": design})
+    ctx = SimpleNamespace(settings=settings, prompts=PromptRegistry(), runner=runner)
+    return SynthesisDesigner(
+        ctx,  # type: ignore[arg-type]
+        "gcp",
+        areas,
+        profile=OrgProfile(),
+        library=[],
+        shared=[],
+        pages=[],
+    )
+
+
+def task(*fixes: str) -> dict[str, Any]:
+    return {"messages": [HumanMessage("task"), *(HumanMessage(f) for f in fixes)]}
+
+
+async def test_first_pass_runs_every_batch_once_then_the_artefacts(s: Settings) -> None:
+    runner = Runner()
+    out = await designer(s, runner).ainvoke({**task(), "files": {}})
+
+    assert len(runner.calls) == 4 and runner.calls[-1] == "artefacts"  # 2 named, 1 other
+    found = collect(out["files"], cloud="gcp", require_diagrams=False)
+    layers = {r.layer.value for r in found.records if r.layer}
+    assert {"compute_model", "operational_db", "api_gateway"} <= layers
+    assert all(r.stage == "cloud_design" for r in found.records)
+    assert FMEA in out["files"]
+
+
+async def test_a_reask_redoes_only_the_batch_the_defects_name(s: Settings) -> None:
+    runner = Runner()
+    d = designer(s, runner)
+    first = await d.ainvoke({**task(), "files": {}})
+    runner.calls.clear()
+
+    fix = "fix:\n- rec-compute_model: missing quota evidence"
+    out = await d.ainvoke({**task(fix), "files": first["files"]})
+
+    assert runner.calls == ["compute_model,networking,regions_residency"]
+    assert set(out["files"]) == set(first["files"])
+
+
+async def test_a_batch_with_unreadable_output_is_redone_on_the_reask(s: Settings) -> None:
+    runner = Runner(fail={"compute_model"})
+    d = designer(s, runner, areas=["compute_model", "operational_db"])
+    first = await d.ainvoke({**task(), "files": {}})
+    found = collect(first["files"], cloud="gcp", require_diagrams=False)
+    [defect] = [x for x in found.defects if "unfinished" in x]
+    runner.fail.clear()
+    runner.calls.clear()
+
+    out = await d.ainvoke({**task(f"fix:\n- {defect}"), "files": first["files"]})
+
+    assert runner.calls == ["compute_model"]
+    redone = collect(out["files"], cloud="gcp", require_diagrams=False)
+    assert not [x for x in redone.defects if "unfinished" in x]
+    assert {r.id for r in redone.records} == {"rec-compute_model", "rec-operational_db"}
+
+
+async def test_a_revision_designs_only_the_rerun_areas_and_sees_their_earlier_records(
+    s: Settings,
+) -> None:
+    runner = Runner()
+    old = create_file_data(json.dumps(rec("old-gateway", "api_gateway")))
+    d = designer(s, runner, areas=["api_gateway"])
+
+    await d.ainvoke({**task(), "files": {"/existing/decisions/old-gateway.json": old}})
+
+    assert runner.calls == ["api_gateway", "artefacts"]
+    assert "old-gateway" in runner.users[0]
+    assert "old-gateway" in runner.users[1]  # the artefacts cover the full merged record set

@@ -49,6 +49,8 @@ def test_deep_mode_keeps_three_review_rounds_and_no_revision_limit(
     assert (deep.cache.compact_tool_args, deep.cache.hidden_tools) == (False, ())
     assert deep.cache.summarize_trigger_tokens is None
     assert deep.design.outline_first is True
+    assert deep.design.pipeline == "agents"
+    assert deep.resilience.run_model_call_ceiling == 20000
 
 
 def test_smart_mode_keeps_model_requests_small(
@@ -61,13 +63,15 @@ def test_smart_mode_keeps_model_requests_small(
     assert smart.cache.compact_keep_recent_tools == 2
     assert smart.cache.summarize_trigger_tokens == 24000
     assert smart.design.outline_first is True
+    assert smart.design.pipeline == "synthesis"
+    assert smart.resilience.run_model_call_ceiling == 20
 
 
 def test_shipped_defaults(s: Settings) -> None:
     assert (s.review.max_debate_rounds, s.review.max_external_rounds) == (1, 1)  # smart mode
     assert s.review.max_clarification_rounds == 1  # smart mode
     assert s.grounding.max_evidence_age_days["price"] == 7
-    assert s.resilience.run_model_call_ceiling == 20000
+    assert s.resilience.run_model_call_ceiling == 20  # smart mode
     assert s.resilience.max_tool_turns == 12
     assert s.resilience.run_spend_limit_usd is None
     assert s.org_id == "default"
