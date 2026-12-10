@@ -99,6 +99,9 @@ cache:
   summarize_keep_messages: 6
   compact_batch: 4          # stale tool results are compacted this many at a time, so the prompt prefix stays cacheable between batches
 
+design:
+  outline_first: true   # one outline call fixes the architecture before specialists start
+
 diagramming:
   enabled: true
   use_mcp: true

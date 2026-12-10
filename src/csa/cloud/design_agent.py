@@ -34,6 +34,7 @@ from csa.cloud.collector import (
     collect,
     seed_files,
 )
+from csa.cloud.outline import draft_outline, mismatch_defects
 from csa.cloud.profiles import library_for_cloud, profile_for, source_map_for, tools_for
 from csa.cloud.specialists import (
     SPECIALIST_SKILLS,
@@ -56,7 +57,7 @@ from csa.graph.state import DesignState, design_cloud, effective_profile
 from csa.grounding.checks import DECISION_CRITICAL, evidence_defects, model_surface_defects
 from csa.observability import tracing_callbacks
 from csa.runtime.attempts import run_identity
-from csa.runtime.runner import LangChainAgentRunner
+from csa.runtime.runner import LangChainAgentRunner, MalformedModelOutput
 from csa.runtime.stage_cache import load_design_files_checkpoint, payload_hash, save_checkpoint
 from csa.schemas.cloud import Cloud
 from csa.schemas.decision import CoverageArea, DecisionRecord
@@ -106,10 +107,12 @@ def default_design_agent_factory(
     library: Sequence[StandardsPack],
     shared: Sequence[Any] = (),
     revising: bool = False,
+    outline: str | None = None,
 ) -> Any:
     """The lead Deep Agent over the specialists touching `areas`; `revising` narrows their tools
-    (see `specialist_specs`). It has no checkpointer: each
-    invocation is self-contained and the calling graph node is the unit of durability."""
+    (see `specialist_specs`) and `outline` is the fixed architecture every specialist follows.
+    It has no checkpointer: each invocation is self-contained and the calling graph node is the
+    unit of durability."""
     scope = _areas(areas)
     lead = profile_for(cloud).lead_role
     return create_deep_agent(
@@ -119,7 +122,14 @@ def default_design_agent_factory(
             ctx, cloud, scope, profile=profile, library=library, shared=shared
         ),
         subagents=specialist_specs(
-            ctx, cloud, scope, profile=profile, library=library, shared=shared, revising=revising
+            ctx,
+            cloud,
+            scope,
+            profile=profile,
+            library=library,
+            shared=shared,
+            revising=revising,
+            outline=outline,
         ),
         skills=[skill_source(lead)],
         middleware=[*agent_middleware(ctx, lead, "reasoning"), SpecialistFailureMiddleware()],
@@ -447,8 +457,23 @@ async def cloud_design_node(state: DesignState, *, ctx: RunContext) -> Command[s
     found = ctx.shared_decisions_for(state, ctx)
     shared = await found if inspect.isawaitable(found) else found
     revising = previous is not None
+    outline = state.get("outline")
+    outline_notes: list[str] = []
+    if not revising and ctx.settings.design.outline_first:
+        try:
+            outline, unfixed = await draft_outline(state, ctx, cloud, profile)
+            outline_notes = [f"{STAGE}: outline: {d}" for d in unfixed]
+        except MalformedModelOutput:
+            outline_notes = [f"{STAGE}: outline: unreadable model output; designed without one"]
     agent = ctx.design_agent_factory(
-        ctx, cloud, areas, profile=profile, library=library, shared=shared, revising=revising
+        ctx,
+        cloud,
+        areas,
+        profile=profile,
+        library=library,
+        shared=shared,
+        revising=revising,
+        outline=outline.markdown() if outline else None,
     )
     seed = {**agent_skill_files(ctx, cloud, areas), **(seed_files(previous) if previous else {})}
     ident = run_identity()
@@ -466,6 +491,8 @@ async def cloud_design_node(state: DesignState, *, ctx: RunContext) -> Command[s
         seed.update(resumed_files)
     reuse = revising and ctx.settings.resilience.revision_tools is not None
     task_text = _task_message(state, areas, revising, reuse)
+    if outline:
+        task_text += "\n\n" + outline.markdown()
     if resumed_files:
         recovered_decisions = sorted(
             p.removeprefix("/decisions/").removesuffix(".json")
@@ -484,17 +511,21 @@ async def cloud_design_node(state: DesignState, *, ctx: RunContext) -> Command[s
     )
 
     async def check(found: CollectResult) -> list[str]:
-        return found.defects + await precheck(
-            found.records,
-            ctx,
-            profile,
-            cloud=cloud,
-            library=library,
-            exceptions=exceptions,
-            requirement_ids=known,
-            store=store,
-            org_id=state["org_id"],
-            project_id=state["project_id"],
+        return (
+            found.defects
+            + mismatch_defects(found.records, outline)
+            + await precheck(
+                found.records,
+                ctx,
+                profile,
+                cloud=cloud,
+                library=library,
+                exceptions=exceptions,
+                requirement_ids=known,
+                store=store,
+                org_id=state["org_id"],
+                project_id=state["project_id"],
+            )
         )
 
     callbacks = tracing_callbacks(ctx.settings)
@@ -580,8 +611,12 @@ async def cloud_design_node(state: DesignState, *, ctx: RunContext) -> Command[s
     hard_defects = {_hard_defect(*h) for h in hard}
     update: dict[str, Any] = {
         "design": design,
+        "outline": outline,
         "rerun_areas": None,
         "start_stage": None,
-        "stage_notes": [f"{STAGE}: {d}" for d in defects if d not in hard_defects],
+        "stage_notes": [
+            *outline_notes,
+            *(f"{STAGE}: {d}" for d in defects if d not in hard_defects),
+        ],
     }
     return _routed(state, update, hard)

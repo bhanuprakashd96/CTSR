@@ -27,7 +27,7 @@ STAGES = (
 # approach record mean "build only" (see ideation `_is_build_only`).
 STAGE_OUTPUTS: dict[str, dict[str, Any]] = {
     "feasibility": {"feasibility_records": [], "complexity": None},
-    "cloud_design": {"design": None},
+    "cloud_design": {"design": None, "outline": None},
     "cost_review": {"cost": None, "pillar_review": []},
     "planning": {"plan": None},
     "composer": {"package_path": None, "manifest": None},

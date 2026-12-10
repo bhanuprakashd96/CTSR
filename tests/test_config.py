@@ -48,6 +48,7 @@ def test_deep_mode_keeps_three_review_rounds_and_no_revision_limit(
     assert deep.design.compact_sources is False
     assert (deep.cache.compact_tool_args, deep.cache.hidden_tools) == (False, ())
     assert deep.cache.summarize_trigger_tokens is None
+    assert deep.design.outline_first is True
 
 
 def test_smart_mode_keeps_model_requests_small(
@@ -59,6 +60,7 @@ def test_smart_mode_keeps_model_requests_small(
     assert set(smart.cache.hidden_tools) == {"ls", "glob", "grep"}
     assert smart.cache.compact_keep_recent_tools == 2
     assert smart.cache.summarize_trigger_tokens == 24000
+    assert smart.design.outline_first is True
 
 
 def test_shipped_defaults(s: Settings) -> None:

@@ -229,6 +229,8 @@ class Design(_Frozen):
     specialist_merges: dict[str, tuple[str, ...]] = {}
     # list only each area's official pages; source_map_lookup gives their tools and holdings
     compact_sources: bool = False
+    # the lead fixes an architecture outline, checked in code, before any specialist starts
+    outline_first: bool = False
 
     @field_validator("specialist_merges")
     @classmethod

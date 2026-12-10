@@ -28,7 +28,12 @@ def full_env() -> dict[str, str]:
 
 @pytest.fixture
 def s(default_yaml: Path, full_env: dict[str, str], tmp_path: Path) -> Settings:
-    env = {**full_env, "CSA__PATHS__DOCS_MAP": str(tmp_path / "docs_map.sqlite")}
+    env = {
+        **full_env,
+        "CSA__PATHS__DOCS_MAP": str(tmp_path / "docs_map.sqlite"),
+        # tests that script the outline call turn it on themselves
+        "CSA__DESIGN__OUTLINE_FIRST": "false",
+    }
     return load_settings(default_yaml, env)
 
 

@@ -91,6 +91,7 @@ class DesignState(TypedDict, total=False):
     feasibility_records: list[DecisionRecord]
     # Design and cost
     design: CloudDesign
+    outline: Any  # ArchitectureOutline the first design pass fixed
     rerun_areas: list[str]
     start_stage: str | None
     cost: CostEstimate

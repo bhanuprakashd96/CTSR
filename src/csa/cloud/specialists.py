@@ -244,6 +244,7 @@ def specialist_specs(
     library: Sequence[StandardsPack],
     shared: Sequence[Any] = (),
     revising: bool = False,
+    outline: str | None = None,
 ) -> list[SubAgent]:
     """One Deep Agents subagent per specialist group touching `areas` (all groups when None).
     When `revising` and `resilience.revision_tools` is set, specialists only get those tools:
@@ -265,6 +266,7 @@ def specialist_specs(
             ctx.prompts.get("grounding_rules").text,
             profile_section(profile),
             shared_section(shared),
+            outline or "",
             f"## Your coverage group: {group}\nAreas: {', '.join(a.value for a in members)}",
             sources_section(source_map, members, compact=ctx.settings.design.compact_sources),
             guardrails_for(library, stage=STAGE, areas=members),

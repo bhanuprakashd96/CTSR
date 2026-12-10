@@ -321,3 +321,9 @@ def test_compact_sources_lists_pages_and_points_to_the_lookup(
     assert len(short) < len(full)
     for entry in gcp.entries_for(areas[0]):
         assert entry.url_pattern in short
+
+
+def test_every_specialist_gets_the_outline(make_ctx: Callable[..., RunContext]) -> None:
+    found = specs(make_ctx(), ["operational_db"], outline="## Architecture outline\n- db")
+    assert found and all("## Architecture outline" in sp["system_prompt"] for sp in found)
+    assert all("## Architecture outline" not in sp["system_prompt"] for sp in specs(make_ctx()))
