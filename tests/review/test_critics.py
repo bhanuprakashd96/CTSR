@@ -22,6 +22,7 @@ from csa.review.critics import (
     profile_critic,
     research_completeness_critic,
     right_sizing_critic,
+    right_sizing_defects,
     standards_critic,
     traceability_critic,
 )
@@ -501,7 +502,7 @@ async def test_standards_critic_skips_packs_whose_owner_is_inactive(
 
 async def test_right_sizing_critic(make_ctx: MakeCtx, store: InMemoryStore) -> None:
     ctx = make_ctx()
-    many = design(*(rec(f"r{i}", chosen=f"Service {i}") for i in range(12)))
+    many = design(*(rec(f"r{i}", catalog_ids=[f"Service {i}"]) for i in range(12)))
     got = await run_critic(right_sizing_critic, ctx, store, design=many, complexity="simple")
     assert texts(got) == ["design: 12 services exceed 8 for a simple design"]
     cost = CostEstimate(list_price_monthly_usd={"expected": 5000.0}, by_record={}, evidence=[])
@@ -513,6 +514,21 @@ async def test_right_sizing_critic(make_ctx: MakeCtx, store: InMemoryStore) -> N
         await run_critic(right_sizing_critic, ctx, store, design=many, complexity="complex") == []
     )
     assert await run_critic(right_sizing_critic, ctx, store, design=many) == []
+
+
+def test_right_sizing_counts_billed_and_third_party_services_not_decisions() -> None:
+    one_service = [
+        rec(f"cfg{i}", chosen=f"Setting {i} of the web app", catalog_ids=["Azure App Service"])
+        for i in range(10)
+    ]
+    configuration = [rec(f"pol{i}", chosen=f"Policy {i}", catalog_ids=[]) for i in range(10)]
+    vendor = rec("v1", chosen="Auth0", provider="third_party", vendor="Okta", catalog_ids=[])
+    limits = {"max_services": 2}
+    mixed = design(*one_service, *configuration, vendor)
+    assert right_sizing_defects(mixed, "simple", limits, None) == []
+    third = rec("v2", chosen="Datadog", provider="third_party", vendor="Datadog", catalog_ids=[])
+    got = right_sizing_defects(design(*one_service, vendor, third), "simple", limits, None)
+    assert got == ["design: 3 services exceed 2 for a simple design"]
 
 
 def test_default_critic_panel_lists_every_process_critic() -> None:

@@ -24,7 +24,7 @@ from csa.review.fact_check import fact_check_critic
 from csa.schemas.cloud import Cloud
 from csa.schemas.decision import CoverageArea, DecisionRecord, Evidence
 from csa.schemas.design import CloudDesign
-from csa.schemas.diagram import DiagramView
+from csa.schemas.diagram import DiagramView, is_navigation
 from csa.schemas.failure import FailureCategory
 from csa.schemas.manifest import Objection
 from csa.stages.cost_review import expected_monthly_usd
@@ -263,7 +263,11 @@ def _view_defects(view: DiagramView, view_ids: set[str], record_ids: set[str]) -
     ]
     linked = {x for e in view.edges for x in (e.src, e.dst)}
     if len(view.nodes) > 1:
-        out += [f"{view.id}/{n.id}: {ORPHAN}" for n in view.nodes if n.id not in linked]
+        out += [
+            f"{view.id}/{n.id}: {ORPHAN}"
+            for n in view.nodes
+            if n.id not in linked and not is_navigation(n)
+        ]
     return out
 
 
@@ -333,7 +337,9 @@ def _fmea_gaps(design: CloudDesign) -> list[str]:
     component_targets = {f.target for f in design.failure_modes if f.target_kind == "component"}
     connection_targets = {f.target for f in design.failure_modes if f.target_kind == "connection"}
     out: list[str] = []
-    components = {n.id: n for v in design.views for n in v.nodes if not n.external}
+    components = {
+        n.id: n for v in design.views for n in v.nodes if not (n.external or is_navigation(n))
+    }
     for n in components.values():
         if not {n.id, n.label, *n.record_ids} & component_targets:
             out.append(f"{n.id}: component has no failure mode")
@@ -466,6 +472,20 @@ def _over(limit: Any, value: float) -> bool:
     return limit is not None and value > float(limit)
 
 
+def design_services(design: CloudDesign) -> set[str]:
+    """The services the design runs: each billed catalog service, and the vendor of each
+    third-party or open-source choice. A record that only configures them (environments,
+    tagging, policy) adds none."""
+    active = _active(design)
+    billed = {cid.strip().lower() for r in active for cid in r.catalog_ids}
+    external = {
+        (r.vendor or r.chosen).strip().lower()
+        for r in active
+        if not r.catalog_ids and r.provider in ("third_party", "oss")
+    }
+    return billed | external
+
+
 def right_sizing_defects(
     design: CloudDesign,
     complexity: str | None,
@@ -477,8 +497,7 @@ def right_sizing_defects(
     if not limits:
         return []
     out: list[str] = []
-    services = len({r.chosen.strip().lower() for r in _active(design)
-                    if r.provider != "none"})  # fmt: skip
+    services = len(design_services(design))
     if _over(limits.get("max_services"), services):
         out.append(
             f"design: {services} services exceed {limits['max_services']} for a {complexity} design"

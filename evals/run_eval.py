@@ -26,7 +26,7 @@ from langchain_core.messages import HumanMessage
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command
 
-from csa.cloud.profiles import profile_for, source_map_for, tools_for
+from csa.cloud.profiles import library_for_cloud, profile_for, source_map_for, tools_for
 from csa.config import RUN_MODES, load_settings, load_thresholds
 from csa.context import RunContext
 from csa.graph.build import build_graph, production_context
@@ -36,6 +36,7 @@ from csa.grounding.source_map import SourceMap
 from csa.memory.store import NS, make_store
 from csa.requirements.model import Requirement
 from csa.requirements.registry import RequirementRegistry
+from csa.schemas.cloud import Cloud
 from csa.schemas.design import AcceptedRisk, CloudDesign, ExceptionApproval
 from csa.schemas.profile import OrgProfile
 from csa.stages.cost_review import expected_monthly_usd
@@ -44,7 +45,7 @@ from csa.standards.conformance import ControlAssessment
 from csa.standards.guardrails import violation_rule
 from csa.standards.model import StandardsPack
 from evals import checks
-from evals.build_golden import GoldenCase, load_golden
+from evals.build_golden import GoldenCase, load_golden, run_in_graph
 from evals.judge import judge_design
 
 EVALS_DIR = Path(__file__).parent
@@ -421,9 +422,13 @@ async def save_audit(store: Any, settings: Any, thread_id: str) -> Path:
     return path
 
 
-async def _library(ctx: RunContext, store: Any, profile: OrgProfile) -> list[StandardsPack]:
+async def _library(
+    ctx: RunContext, store: Any, profile: OrgProfile, cloud: Cloud
+) -> list[StandardsPack]:
+    """The packs the run was reviewed against: the org's library with its own cloud's framework
+    only, as the design stages load it."""
     loaded = ctx.library_for(store, profile, ctx.settings.org_id)
-    return list(await loaded if inspect.isawaitable(loaded) else loaded)
+    return library_for_cloud(await loaded if inspect.isawaitable(loaded) else loaded, cloud)
 
 
 async def _collect(
@@ -450,7 +455,14 @@ async def _collect(
         consistency = await checks.check_answer_consistency(
             graph, config["configurable"]["thread_id"], why_not_questions(design)
         )
-        judgement, notes = await judge_design(ctx, case, design, monthly)
+        thread = config["configurable"]["thread_id"]
+        identity = {"thread_id": f"{thread}-judge", "project_id": state["project_id"]}
+        judgement, notes = await run_in_graph(
+            ctx,
+            lambda: judge_design(ctx, case, design, monthly),
+            store=store,
+            identity=identity,
+        )
     return CaseOutcome(
         design=design,
         source_map=source_map_for(ctx, case.cloud),
@@ -459,7 +471,7 @@ async def _collect(
         complexity=complexity,
         right_sizing_limits=load_thresholds(ctx.settings).get("right_sizing", {}).get(complexity),
         expected_monthly_usd=monthly,
-        library=await _library(ctx, store, profile),
+        library=await _library(ctx, store, profile, case.cloud),
         assessments=state.get("assessments") or [],
         exceptions=state.get("exceptions") or [],
         accepted_risks=state.get("accepted_risks") or [],

@@ -29,17 +29,21 @@ from tests.graph.conftest import (
     sql_record,
 )
 from tests.stages.conftest import framed
+from tests.standards.conftest import pack
 
 ALTERNATIVES = [
     Alternative(name="GKE", why_rejected="needs a platform team nobody here has"),
     Alternative(name="GCE", why_rejected="no scale to zero for the nightly batch"),
 ]
 
+FRAMEWORKS = ("google-well-architected", "aws-well-architected", "azure-well-architected")
+
 
 def golden() -> GoldenCase:
     return GoldenCase(
         cloud="gcp",
-        requirement="Build an HR question bot",
+        requirement="Build an HR question bot that answers employee policy questions from our "
+        "handbook with citations",
         complexity="simple",
         reference_url="https://cloud.google.com/architecture/a",
         reference_services=["Cloud Run"],
@@ -120,11 +124,13 @@ async def test_case_runs_on_the_azure_cloud(
             "gcp": SourceMap.load(REPO_ROOT / "config" / "sources" / "gcp.yaml"),
             "azure": azure_map,
         },
+        library_for=lambda *_: [pack(p, []) for p in FRAMEWORKS],
     )
     outcome = await run_case_live(ctx, case, None)
     assert outcome.design is not None and outcome.design.cloud == "azure"
     assert outcome.source_map is azure_map
     assert any("Azure" in user for user in runner.users[:2])
+    assert [p.id for p in outcome.library] == ["azure-well-architected"]
 
 
 async def test_run_case_live_answers_missing_facts_and_runs_on(
@@ -226,3 +232,23 @@ async def test_a_crashed_case_becomes_an_error_outcome_even_if_its_audit_cannot_
     monkeypatch.setattr(run_eval, "save_audit", broken_audit)
     outcome = await run_case_live(make_ctx(Crashing()), golden(), None)
     assert outcome.design is None and outcome.error == "RuntimeError: provider exploded"
+
+
+async def test_the_judge_runs_with_the_store_and_a_run_identity_of_its_own(
+    make_ctx: MakeCtx, stubs: Stubs, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stubs.design_records = lambda: [run_record(alternatives=ALTERNATIVES)]
+    seen: dict[str, Any] = {}
+
+    async def judge(ctx: Any, case: GoldenCase, design: CloudDesign, monthly: Any) -> Any:
+        from langgraph.config import get_config, get_store
+
+        await get_store().aput(("judge",), "k", {"v": 1})  # what the audit hook does
+        seen.update(get_config()["configurable"])
+        return {"judge_overall": 1.0}, []
+
+    monkeypatch.setattr(run_eval, "judge_design", judge)
+    script = [answer(RUN)] * 3
+    outcome = await run_case_live(make_ctx(SchemaRunner({"refine": script})), golden(), None)
+    assert outcome.judgement == {"judge_overall": 1.0} and outcome.judge_notes == []
+    assert seen["thread_id"].endswith("-judge") and seen["org_id"] and seen["project_id"]

@@ -15,7 +15,7 @@ from csa.deliverables.package import _description, _figure_size
 from csa.review import critics
 from csa.schemas.decision import CoverageArea
 from csa.schemas.design import CloudDesign
-from csa.schemas.diagram import DiagramEdge, DiagramNode, DiagramView, is_async
+from csa.schemas.diagram import NAVIGATION_GROUP, DiagramEdge, DiagramNode, DiagramView, is_async
 from tests.deliverables.conftest import rec
 
 
@@ -134,3 +134,22 @@ def test_tco_shows_the_horizon_in_years_not_under_usd() -> None:
     text = _tco_md({"build": 1000.0, "years": 3.0, "monthly_list": 10.0, "total_list": 1360.0})
     assert text.startswith("Planning horizon: 3 years.")
     assert "| Item | USD |" in text and "years" not in text.split("\n\n", 1)[1]
+
+
+def test_a_navigation_node_is_neither_an_orphan_nor_a_component_needing_a_failure_mode() -> None:
+    records = [rec(CoverageArea.compute_model, id="R1")]
+    box = node("box", "App", ["R1"])
+    portal = DiagramNode(
+        id="view_flow", label="View: Flow", record_ids=["R1"], expands_to="flow",
+        group=NAVIGATION_GROUP,
+    )  # fmt: skip
+    client = DiagramNode(id="client", label="Client", record_ids=[], external=True)
+    overview = DiagramView(
+        id="ov", title="ov", kind="overview", nodes=[client, box, portal],
+        edges=[DiagramEdge(src="client", dst="box", label="GET /")],
+    )  # fmt: skip
+    flow_box = node("f1", "App", ["R1"])
+    flow = DiagramView(id="flow", title="f", kind="flow", nodes=[flow_box], edges=[])
+    design = CloudDesign(cloud="gcp", records=records, views=[overview, flow])
+    assert not [d for d in critics.diagram_defects(design) if "view_flow" in d]
+    assert not [d for d in critics.fmea_defects(design) if d.startswith("view_flow")]

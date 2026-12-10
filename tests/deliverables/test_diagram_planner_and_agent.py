@@ -21,15 +21,15 @@ from csa.deliverables.diagram_planner import (
     fallback_diagram_plan,
     plan_diagrams,
 )
-from csa.deliverables.diagram_views import interactions
+from csa.deliverables.diagram_views import fallback_views_from_plan, interactions
 from csa.deliverables.drawio import to_drawio
-from csa.deliverables.layout import readability_defects
+from csa.deliverables.layout import MAX_LABEL_CHARS, readability_defects
 from csa.deliverables.package import write_package
 from csa.prompts import PromptRegistry
 from csa.review.critics import ORPHAN, diagram_defects
 from csa.schemas.decision import CoverageArea, DecisionRecord
 from csa.schemas.design import CloudDesign
-from csa.schemas.diagram import DiagramEdge, DiagramNode, DiagramView
+from csa.schemas.diagram import DiagramEdge, DiagramNode, DiagramView, is_navigation
 from csa.schemas.failure import Threat
 from csa.schemas.implementation import (
     ApiEndpoint,
@@ -335,3 +335,43 @@ def test_smart_mode_draws_diagrams_without_model_calls(s: Settings) -> None:
     result = asyncio.run(generate_design_diagrams(ctx, _rich_gcp_design()))
     assert result.views and is_valid_drawio_xml(result.drawio_xml)
     assert runner.calls == []
+
+
+def _service_design() -> CloudDesign:
+    long = "Single pilot environment only (no separate dev, staging or prod), reviewed quarterly"
+    records = [
+        rec(CoverageArea.compute_model, id="compute-1", chosen="Azure App Service (B1 Linux)",
+            catalog_ids=["Azure App Service"]),
+        rec(CoverageArea.ci_cd, id="cicd-1", chosen="GitHub Actions zip deploy to App Service",
+            catalog_ids=["Azure App Service"]),
+        rec(CoverageArea.operational_db, id="db-1", chosen="Azure SQL Database serverless",
+            catalog_ids=["SQL Database"]),
+        rec(CoverageArea.environments, id="env-1", chosen=long),
+        rec(CoverageArea.tagging_cost_governance, id="tag-1", chosen="Mandatory resource tags"),
+        rec(CoverageArea.runbooks, id="runbook-1", chosen="Markdown runbooks in the repo"),
+    ]  # fmt: skip
+    endpoint = ApiEndpoint(
+        id="API-01", method="GET", path="/items", auth="Entra ID", request_schema="-",
+        response_schema="items:list", error_codes=["401"], idempotency="n/a",
+        rate_limit="n/a", record_ids=["compute-1", "db-1"], requirement_ids=["R-1"],
+    )  # fmt: skip
+    return CloudDesign(cloud="azure", records=records, api_endpoints=[endpoint])
+
+
+def test_views_draw_one_box_per_service_and_keep_practices_on_the_platform() -> None:
+    design = _service_design()
+    plan = fallback_diagram_plan(design, max_views=6)
+    views, _ = fallback_views_from_plan(plan, design)
+    practices = {"env-1", "tag-1", "runbook-1"}
+    structural = [v for v in views if v.kind not in ("context", "sequence")]
+    assert structural and all(
+        not set(n.record_ids) & practices for v in structural for n in v.nodes
+    )
+    overview = next(v for v in views if v.kind == "overview")
+    app = [n for n in overview.nodes if "compute-1" in n.record_ids and not is_navigation(n)]
+    assert len(app) == 1 and "cicd-1" in app[0].record_ids
+    context = next(v for v in views if v.kind == "context")
+    assert practices <= {r for n in context.nodes for r in n.record_ids}
+    drawn = design.model_copy(update={"views": views})
+    assert not [d for d in diagram_defects(drawn) if "appears in no diagram view" in d]
+    assert all(len(n.label) <= MAX_LABEL_CHARS for v in views for n in v.nodes)

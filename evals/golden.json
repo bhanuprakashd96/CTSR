@@ -29,10 +29,36 @@
   },
   {
     "cloud": "azure",
-    "requirement": "placeholder",
+    "requirement": "We are moving our customer-facing web application from pilot to production and it must stay available through the loss of a datacenter within the region. Scope and constraints: steady business-hours traffic from external customers with seasonal peaks; a single public HTTPS entry point that blocks common web attacks such as SQL injection and cross-site scripting; users sign in with our Microsoft Entra ID tenant; the relational database, file storage and secrets must not be reachable from the public internet; application secrets and the TLS certificate are held in a managed vault and accessed without stored passwords; outbound traffic must leave through a stable, allowlistable address; deployments run from inside the private network without downtime; and the operations team needs application monitoring, health checks and alerting.",
     "complexity": "complex",
     "reference_url": "https://learn.microsoft.com/azure/architecture/web-apps/app-service/architectures/baseline-zone-redundant",
-    "reference_services": [],
-    "reference_failure_modes": []
+    "reference_services": [
+      "Azure App Service",
+      "Azure Application Gateway",
+      "Azure Web Application Firewall",
+      "Azure Key Vault",
+      "Azure Virtual Network",
+      "Azure Private Link",
+      "Azure DNS",
+      "Azure SQL Database",
+      "Azure Storage",
+      "Microsoft Entra ID",
+      "Managed identities for Azure resources",
+      "Azure Firewall",
+      "Azure Monitor",
+      "Application Insights",
+      "Azure Pipelines"
+    ],
+    "reference_failure_modes": [
+      "An availability zone fails; without instances spread across zones for Application Gateway, App Service, SQL Database and Storage, the application goes down with it.",
+      "An Application Gateway instance fails and its replacement can take up to seven minutes to create, so too low a minimum instance count leaves the gateway short of capacity.",
+      "Public network access left enabled on App Service, SQL Database, Key Vault or Storage exposes the data and management planes to the internet instead of only private endpoints.",
+      "Without the Web Application Firewall in Prevention mode, attacks such as cross-site scripting and SQL injection reach App Service.",
+      "Outbound traffic shares a public IP pool, so downstream systems cannot allowlist the workload unless egress goes through a firewall with a stable address.",
+      "Key Vault access policies grant broad permissions; without RBAC, secrets and the TLS private key are exposed to more identities than need them.",
+      "With a single App Service instance, health checks cannot route requests away from an unhealthy instance.",
+      "Because public access is denied, deployments from outside the virtual network fail unless self-hosted build agents run inside it.",
+      "System-assigned managed identities can make infrastructure deployments fail from race conditions; user-assigned identities avoid this."
+    ]
   }
 ]

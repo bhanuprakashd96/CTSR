@@ -14,7 +14,8 @@ from tests.grounding.conftest import record
 
 CASE = GoldenCase(
     cloud="gcp",
-    requirement="Serve a public API at 2,000 requests per second",
+    requirement="Serve a public API at 2,000 requests per second with low latency for our "
+    "mobile app users",
     complexity="moderate",
     reference_url="https://cloud.google.com/architecture/x",
     reference_services=["Cloud Run", "Cloud SQL"],

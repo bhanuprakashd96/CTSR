@@ -32,12 +32,17 @@ class Tools:
         return []
 
 
+REQUIREMENT_BODY = (
+    "a small team needs a web app with sign-in, a relational store and basic monitoring"
+)
+
+
 def case(
     name: str, complexity: str = "moderate", url: str = "ignored", cloud: str = "gcp"
 ) -> GoldenCase:
     return GoldenCase(
         cloud=cloud,  # type: ignore[arg-type]
-        requirement=f"Requirement {name}",
+        requirement=f"Requirement {name}: {REQUIREMENT_BODY}",
         complexity=complexity,  # type: ignore[arg-type]
         reference_url=url,
         reference_services=["Cloud Run"],
@@ -245,7 +250,7 @@ async def test_run_in_graph_runs_the_work_under_a_run_identity(
         assert configurable["org_id"] == s.org_id and configurable["project_id"] == "eval-golden"
         return [case("a", "simple", PAGE.format("a"))]
 
-    assert [c.requirement for c in await bg.run_in_graph(ctx, work)] == ["Requirement a"]
+    assert [c.requirement for c in await bg.run_in_graph(ctx, work)] == [case("a").requirement]
 
 
 def test_main_skips_without_live_mode(
@@ -255,3 +260,13 @@ def test_main_skips_without_live_mode(
     assert bg.main(["--count", "3", "--out", str(tmp_path / "g.json")]) == 0
     assert "SKIPPED" in capsys.readouterr().out
     assert not (tmp_path / "g.json").exists()
+
+
+def test_a_case_whose_requirement_is_a_placeholder_is_rejected() -> None:
+    fields = {**case("a").model_dump(), "requirement": "placeholder"}
+    with pytest.raises(ValueError):
+        GoldenCase.model_validate(fields)
+
+
+def test_the_shipped_golden_set_loads() -> None:
+    assert load_golden(bg.DEFAULT_OUT)

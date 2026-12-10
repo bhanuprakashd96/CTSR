@@ -7,6 +7,9 @@ from typing import Literal
 
 from csa.schemas.base import Frozen
 
+# Nodes in this group only link to a detail view: navigation, not a part of the system.
+NAVIGATION_GROUP = "Architecture Views"
+
 
 class DiagramNode(Frozen):
     id: str
@@ -15,6 +18,10 @@ class DiagramNode(Frozen):
     expands_to: str | None = None
     external: bool = False
     group: str | None = None
+
+
+def is_navigation(node: DiagramNode) -> bool:
+    return node.group == NAVIGATION_GROUP and node.expands_to is not None
 
 
 class DiagramEdge(Frozen):

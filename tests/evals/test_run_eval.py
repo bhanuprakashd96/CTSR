@@ -32,7 +32,7 @@ GCP = SourceMap.load(REPO_ROOT / "config" / "sources" / "gcp.yaml")
 def golden(name: str = "a", services: tuple[str, ...] = ("pick compute_model",)) -> GoldenCase:
     return GoldenCase(
         cloud="gcp",
-        requirement=f"Requirement {name}",
+        requirement=f"Requirement {name}: a small team needs a web app with sign-in and a database",
         complexity="simple",
         reference_url=f"https://cloud.google.com/architecture/{name}",
         reference_services=list(services),
@@ -286,7 +286,7 @@ async def test_repeat_runs_each_case_n_times_and_reports_the_spread() -> None:
         return dataclasses.replace(got, tokens={"model_calls": 5}, call_ceiling=4 if over else 20)
 
     result = await evaluate([golden("a"), golden("b")], run, repeat=2)
-    assert [r[-1] for r, p in runner.calls if p is None] == ["a", "a", "b", "b"]
+    assert [r.split(":")[0][-1] for r, p in runner.calls if p is None] == ["a", "a", "b", "b"]
     assert len(result.cases) == 4
     assert result.scores["call_budget"] == 0.75
     assert result.spread["call_budget"] == 0.5  # case a: 1 vs 0; case b: 1 vs 1

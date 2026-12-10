@@ -210,7 +210,7 @@ def test_right_sizing_passes_within_limits() -> None:
 
 
 def test_right_sizing_fails_over_service_count_or_cost() -> None:
-    design = design_of(*(record(id=f"r{i}", chosen=f"svc {i}") for i in range(3)))
+    design = design_of(*(record(id=f"r{i}", catalog_ids=[f"svc {i}"]) for i in range(3)))
     defects = check_right_sizing(design, "simple", LIMITS, 5000.0)
     assert [d.split(":")[0] for d in defects] == ["design", "cost"]
 

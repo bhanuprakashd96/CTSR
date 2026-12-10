@@ -9,10 +9,16 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from csa.deliverables.diagram_planner import DiagramPlan, PlannedDiagram, active_records
+from csa.deliverables.diagram_planner import (
+    DiagramPlan,
+    PlannedDiagram,
+    active_records,
+    component_records,
+)
+from csa.deliverables.layout import MAX_LABEL_CHARS
 from csa.schemas.decision import COVERAGE_GROUPS, CoverageArea, DecisionRecord
 from csa.schemas.design import CloudDesign
-from csa.schemas.diagram import DiagramEdge, DiagramNode, DiagramView
+from csa.schemas.diagram import NAVIGATION_GROUP, DiagramEdge, DiagramNode, DiagramView
 from csa.schemas.implementation import ApiEndpoint, EventContract
 
 CLIENT_ID = "client"
@@ -76,9 +82,25 @@ def service_name(record: DecisionRecord) -> str:
     return chosen
 
 
+def _clip(text: str, limit: int) -> str:
+    return text if len(text) <= limit else text[: max(limit - 1, 0)].rstrip() + "…"
+
+
 def record_label(record: DecisionRecord) -> str:
     area = record.layer.value.replace("_", " ").title() if record.layer else record.stage
-    return f"{service_name(record)}\n[{record.id}: {area}]"
+    tag = f"[{record.id}: {area}]"
+    return f"{_clip(service_name(record), MAX_LABEL_CHARS - len(tag) - 1)}\n{tag}"
+
+
+def _service_key(record: DecisionRecord) -> str:
+    """Records choosing the same billed service share one box; any other record is its own."""
+    return record.catalog_ids[0].strip().lower() if record.catalog_ids else f"record:{record.id}"
+
+
+def _box_label(members: Sequence[DecisionRecord]) -> str:
+    if len(members) == 1:
+        return record_label(members[0])
+    return _clip(members[0].catalog_ids[0].strip(), MAX_LABEL_CHARS)
 
 
 def group_label(record: DecisionRecord) -> str:
@@ -127,9 +149,9 @@ def match_record(name: str, records: Sequence[DecisionRecord]) -> str | None:
     return within[0] if len(within) == 1 else None
 
 
-def _api_hops(e: ApiEndpoint, live: set[str]) -> tuple[list[Hop], list[str]]:
+def _api_hops(e: ApiEndpoint, live: set[str], drawn: set[str]) -> tuple[list[Hop], list[str]]:
     gaps = [f"{e.id}: names unknown record {rid}" for rid in e.record_ids if rid not in live]
-    path = [rid for rid in e.record_ids if rid in live]
+    path = [rid for rid in e.record_ids if rid in drawn]
     if not path:
         return [], [*gaps, f"{e.id}: {e.method} {e.path} names no serving record"]
     protocol = _PROTOCOL_OF_METHOD.get(e.method, "https")
@@ -168,13 +190,13 @@ def _event_hops(
 
 def interactions(design: CloudDesign) -> Interactions:
     """Every interaction step the design states, in order: API request paths, then events."""
-    records = active_records(design)
-    live = {r.id for r in records}
+    records = component_records(design)
+    live = {r.id for r in active_records(design)}
     hops: list[Hop] = []
     gaps: list[str] = []
     externals: dict[str, str] = {}
     for e in design.api_endpoints:
-        h, g = _api_hops(e, live)
+        h, g = _api_hops(e, live, {r.id for r in records})
         hops += h
         gaps += g
     for ev in design.event_contracts:
@@ -324,20 +346,27 @@ def _structural_view(
     acts: Interactions,
     portals: dict[str, list[str]],
 ) -> DiagramView:
-    """Overview, deployment, security and flow views: one box per record, grouped by function;
-    connections only where a stated interaction joins two parts of this view."""
-    ordered = sorted(selected, key=lambda r: (tier_index(r), r.id))
-    ends = {r.id: _record_node_id(planned.id, r.id) for r in ordered}
+    """Overview, deployment, security and flow views: one box per service (the records that
+    choose the same billed service share it), grouped by function; connections only where a
+    stated interaction joins two parts of this view."""
+    boxes: dict[str, list[DecisionRecord]] = {}
+    for r in sorted(selected, key=lambda r: (tier_index(r), r.id)):
+        boxes.setdefault(_service_key(r), []).append(r)
+    ends = {
+        r.id: _record_node_id(planned.id, members[0].id)
+        for members in boxes.values()
+        for r in members
+    }
     detail = list(portals) if planned.kind == "overview" else []
     nodes = [
         DiagramNode(
-            id=ends[r.id],
-            label=record_label(r),
-            record_ids=[r.id],
+            id=ends[members[0].id],
+            label=_box_label(members),
+            record_ids=[r.id for r in members],
             expands_to=detail[i] if i < len(detail) else None,
-            group=group_label(r),
+            group=group_label(members[0]),
         )
-        for i, r in enumerate(ordered)
+        for i, members in enumerate(boxes.values())
     ]
     nodes += [
         DiagramNode(
@@ -345,9 +374,9 @@ def _structural_view(
             label=f"View: {did.title()}",
             record_ids=portals[did],
             expands_to=did,
-            group="Architecture Views",
+            group=NAVIGATION_GROUP,
         )
-        for did in detail[len(ordered) :]
+        for did in detail[len(boxes) :]
     ]
     edges: list[DiagramEdge] = []
     own = set(ends)
@@ -364,7 +393,7 @@ def _structural_view(
                 node = _external_node(end, acts.externals[end])
                 nodes.append(node)
                 ends[end] = node.id
-        if h.src in ends and h.dst in ends and h.src != h.dst:
+        if h.src in ends and h.dst in ends and ends[h.src] != ends[h.dst]:
             edges.append(
                 DiagramEdge(src=ends[h.src], dst=ends[h.dst], label=h.label, protocol=h.protocol)
             )
@@ -388,14 +417,15 @@ def _view_from_plan(
     acts: Interactions,
     portals: dict[str, list[str]],
 ) -> DiagramView | None:
-    by_id = {r.id: r for r in active_records(design)}
+    by_id = {r.id: r for r in component_records(design)}
     selected = [by_id[rid] for rid in planned.record_ids if rid in by_id]
     if planned.kind == "sequence":
         return _sequence_view(planned, by_id, acts) if _planned_hops(planned, acts.hops) else None
+    if planned.kind == "context":
+        live = active_records(design)
+        return _context_view(planned, design, live, acts) if live else None
     if not selected:
         return None
-    if planned.kind == "context":
-        return _context_view(planned, design, selected, acts)
     return _structural_view(planned, selected, acts, portals)
 
 
@@ -405,7 +435,7 @@ def fallback_views_from_plan(
     """Views for every planned diagram the design has content for, and the gaps found: planned
     views with nothing to show, interactions naming unknown parts, unconnected records."""
     acts = interactions(design)
-    live = {r.id for r in active_records(design)}
+    live = {r.id for r in component_records(design)}
     gaps = list(acts.gaps)
     if not acts.hops:
         gaps.append("design: no API endpoints or event contracts state how components interact")
@@ -500,7 +530,7 @@ def _link_unreachable(views: list[DiagramView], ov_idx: int) -> list[DiagramNode
                     label=f"View: {v.title}",
                     record_ids=sorted({rid for n in v.nodes for rid in n.record_ids}),
                     expands_to=v.id,
-                    group="Architecture Views",
+                    group=NAVIGATION_GROUP,
                 )
             )
     return ov_nodes

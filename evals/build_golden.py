@@ -18,10 +18,12 @@ import sys
 import uuid
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from pathlib import Path
-from typing import Any, TypedDict
+from typing import Any, TypedDict, TypeVar
 from urllib.parse import urlsplit
 
 from langgraph.graph import END, START, StateGraph
+from langgraph.store.base import BaseStore
+from pydantic import field_validator
 
 from csa.cloud.profiles import PROFILES, cloud_section, tools_for
 from csa.config import load_settings
@@ -45,6 +47,8 @@ ARCHITECTURE_PATHS: Mapping[Cloud, str] = {
     "azure": "/azure/architecture/",
 }
 DEFAULT_COUNT = 15
+MIN_REQUIREMENT_WORDS = 12
+T = TypeVar("T")
 DEFAULT_OUT = Path(__file__).parent / "golden.json"
 CANDIDATE_OVERSAMPLE = 2
 MIX_REQUIRED: tuple[ComplexityClass, ...] = ("simple", "complex")
@@ -52,12 +56,24 @@ log = logging.getLogger(__name__)
 
 
 class GoldenCase(Frozen):
+    """One scored case: a business requirement and the published design that answers it."""
+
     cloud: Cloud
     requirement: str
     complexity: ComplexityClass
     reference_url: str
     reference_services: list[str]
     reference_failure_modes: list[str]
+
+    @field_validator("requirement")
+    @classmethod
+    def _is_a_requirement(cls, text: str) -> str:
+        if len(text.split()) < MIN_REQUIREMENT_WORDS:
+            raise ValueError(
+                f"requirement has fewer than {MIN_REQUIREMENT_WORDS} words; "
+                "state the business need the reference design answers"
+            )
+        return text
 
 
 class Candidates(Frozen):
@@ -149,31 +165,39 @@ async def build_golden(
 
 
 class _State(TypedDict, total=False):
-    cases: list[dict[str, Any]]
+    done: bool
 
 
 async def run_in_graph(
-    ctx: RunContext, work: Callable[[], Awaitable[list[GoldenCase]]]
-) -> list[GoldenCase]:
+    ctx: RunContext,
+    work: Callable[[], Awaitable[T]],
+    *,
+    store: BaseStore | None = None,
+    identity: Mapping[str, Any] | None = None,
+) -> T:
     """Run `work` as the only node of a one-node graph, so the hooks of the agent runner find the
-    run identity and the store they read from the runnable config."""
+    run identity and the store they read from the runnable config. `identity` overrides the
+    default golden-set run identity; `store` defaults to a fresh one from the settings."""
+    results: list[T] = []
 
     async def node(state: _State) -> _State:
-        return {"cases": [c.model_dump(mode="json") for c in await work()]}
+        results.append(await work())
+        return {"done": True}
 
     builder = StateGraph(_State)
-    builder.add_node("golden", node)
-    builder.add_edge(START, "golden")
-    builder.add_edge("golden", END)
-    graph = builder.compile(store=make_store(ctx.settings))
-    identity = {
+    builder.add_node("work", node)
+    builder.add_edge(START, "work")
+    builder.add_edge("work", END)
+    graph = builder.compile(store=store if store is not None else make_store(ctx.settings))
+    configurable = {
         "thread_id": f"golden-{uuid.uuid4().hex[:8]}",
         "org_id": ctx.settings.org_id,
         "project_id": "eval-golden",
         "run_seq": 0,
+        **(identity or {}),
     }
-    result = await graph.ainvoke({}, {"configurable": identity})
-    return [GoldenCase.model_validate(c) for c in result["cases"]]
+    await graph.ainvoke({}, {"configurable": configurable})
+    return results[0]
 
 
 def load_golden(path: Path) -> list[GoldenCase]:
