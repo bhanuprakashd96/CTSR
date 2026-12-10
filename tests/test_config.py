@@ -11,9 +11,10 @@ def test_missing_models_are_all_named(default_yaml: Path, tmp_path: Path) -> Non
     bare = tmp_path / "csa.yaml"  # no modes/ beside it, so no mode supplies the models
     bare.write_text(default_yaml.read_text())
     with pytest.raises(ConfigError) as e:
-        load_settings(bare, {})
+        load_settings(bare, {"CSA__MODELS__CLAUDE_CODE": "false"})
     assert "models.reasoning" in str(e.value) and "models.fast" in str(e.value)
     assert "GOOGLE_API_KEY" not in str(e.value) and "embedding" not in str(e.value)
+    assert load_settings(bare, {}).models.claude_code  # the flag needs no model ids
 
 
 def test_chat_models_alone_are_enough_to_start(default_yaml: Path) -> None:
@@ -231,3 +232,23 @@ def test_a_missing_mode_file_is_a_config_error(
     bare.write_text(default_yaml.read_text())
     with pytest.raises(ConfigError, match="modes/deep.yaml"):
         load_settings(bare, {**full_env, "CSA_RUN_MODE": "deep"})
+
+
+def test_the_claude_code_flag_runs_every_tier_on_claude_code(
+    default_yaml: Path, full_env: dict[str, str]
+) -> None:
+    flag = {"CSA__MODELS__CLAUDE_CODE": "true"}
+    on = load_settings(
+        default_yaml, {**full_env, **flag, "CSA__MODELS__OVERRIDES": "{ideation: opencode:x}"}
+    )
+    assert on.models.reasoning == "claude-code:claude-sonnet-5-5"
+    assert on.models.fast == "claude-code:claude-haiku-5-5"
+    assert on.models.overrides == {} and on.models.fallbacks == {}
+    assert model_for(on, "ideation", "reasoning") == "claude-code:claude-sonnet-5-5"
+    fast = {"CSA__MODELS__CLAUDE_CODE_MODELS__FAST": "claude-code:claude-sonnet-5-5"}
+    picked = load_settings(default_yaml, {**full_env, **flag, **fast})
+    assert picked.models.fast == "claude-code:claude-sonnet-5-5"
+    off = load_settings(default_yaml, full_env)
+    assert not off.models.claude_code and off.models.reasoning == full_env["CSA__MODELS__REASONING"]
+    shipped = load_settings(default_yaml, {})
+    assert shipped.models.claude_code and shipped.models.reasoning.startswith("claude-code:")

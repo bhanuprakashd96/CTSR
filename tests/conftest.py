@@ -22,6 +22,8 @@ def full_env() -> dict[str, str]:
         "CSA__MODELS__FAST": "google_genai:fast-x",
         "CSA__MODELS__EMBEDDING_MODEL": "google_genai:embed-x",
         "CSA__MODELS__EMBEDDING_DIMS": "768",
+        # the shipped config runs on Claude Code; tests pin the scripted model ids above
+        "CSA__MODELS__CLAUDE_CODE": "false",
         "CSA__RESILIENCE__RETRY_BACKOFF_S": "0",
     }
 

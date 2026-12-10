@@ -10,7 +10,15 @@ from pathlib import Path
 from typing import Annotated, Any, Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SecretStr,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 
 from csa.schemas.decision import COVERAGE_GROUPS
 from sitemapper.models import MapConfig
@@ -24,6 +32,10 @@ MODES_DIR = "modes"
 RunMode = Literal["smart", "deep"]
 TIERS = ("reasoning", "fast")
 REQUIRED_PARAMS = ("models.reasoning", "models.fast")
+CLAUDE_CODE_MODELS = {
+    "reasoning": "claude-code:claude-sonnet-5-5",
+    "fast": "claude-code:claude-haiku-5-5",
+}
 WEB_SEARCH_KEY = "CSA_WEB_SEARCH_API_KEY"
 
 
@@ -48,6 +60,18 @@ class Models(_Frozen):
     # tool: the answer is a tool call (any tool-calling model); provider: the provider enforces
     # the JSON schema, for models whose long tool-call JSON comes back malformed
     structured_output: Literal["tool", "provider"] = "tool"
+    # true: every role runs on the Claude Code CLI with `claude_code_models` per tier; role
+    # overrides and fallbacks (other providers) are ignored
+    claude_code: bool = False
+    claude_code_models: dict[str, str] = CLAUDE_CODE_MODELS
+
+    @model_validator(mode="before")
+    @classmethod
+    def _use_claude_code(cls, data: Any) -> Any:
+        if not (isinstance(data, dict) and data.get("claude_code")):
+            return data
+        chosen = {**CLAUDE_CODE_MODELS, **(data.get("claude_code_models") or {})}
+        return {**data, **{t: chosen[t] for t in TIERS}, "overrides": {}, "fallbacks": {}}
 
 
 class Review(_Frozen):
@@ -392,7 +416,9 @@ def load_settings(
     secrets = _secrets_from_env(env)
 
     problems = [
-        f"unset required parameter: {p}" for p in REQUIRED_PARAMS if _lookup(data, p) in (None, "")
+        f"unset required parameter: {p}"
+        for p in REQUIRED_PARAMS
+        if _lookup(data, p) in (None, "") and not _lookup(data, "models.claude_code")
     ]
     if _lookup(data, "models.embedding_model") and not _lookup(data, "models.embedding_dims"):
         problems.append("unset required parameter: models.embedding_dims (embedding_model is set)")

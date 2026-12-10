@@ -5,6 +5,10 @@ models:   # fast models with reliable tool calls and schema-valid output; hidden
   reasoning_effort: {reasoning: low, fast: none}
 
 resilience:
+  role_timeouts:   # a synthesis batch writes up to ~20k tokens: 80-125 s on Sonnet 5.5
+    gcp_lead: 300
+    aws_lead: 300
+    azure_lead: 300
   role_tool_turns:   # research-turn caps; a role not listed gets max_tool_turns
     framing: 3
     ideation: 5

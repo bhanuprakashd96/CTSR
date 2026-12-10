@@ -12,6 +12,10 @@ models:
     fast: []
   embedding_model: ~
   embedding_dims: ~
+  # true: run every role on the signed-in Claude Code CLI (no API key); reasoning/fast,
+  # overrides and fallbacks above and in the mode files are then ignored
+  claude_code: true
+  claude_code_models: {reasoning: "claude-code:claude-sonnet-5-5", fast: "claude-code:claude-haiku-5-5"}
 
 review:
   max_debate_rounds: 3

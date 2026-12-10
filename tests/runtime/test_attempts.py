@@ -718,8 +718,9 @@ def test_a_relay_model_gets_its_tiers_reasoning_effort(
 def test_shipped_modes_pick_fast_models_for_smart_and_strong_ones_for_deep(
     default_yaml: Any,
 ) -> None:
-    smart = load_settings(default_yaml, {}).models
-    deep = load_settings(default_yaml, {"CSA_RUN_MODE": "deep"}).models
+    off = {"CSA__MODELS__CLAUDE_CODE": "false"}  # the mode files' own models, not Claude Code
+    smart = load_settings(default_yaml, off).models
+    deep = load_settings(default_yaml, {**off, "CSA_RUN_MODE": "deep"}).models
     assert smart.reasoning == "opencode:gpt-6-luna"
     assert smart.fast == "opencode:claude-haiku-5-5"
     assert smart.reasoning_effort == {"reasoning": "low", "fast": "none"}
