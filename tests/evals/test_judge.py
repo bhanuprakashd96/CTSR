@@ -42,7 +42,7 @@ async def test_judge_scores_each_dimension_from_zero_to_one_blind_to_the_source(
 ) -> None:
     runner = FakeAgentRunner({ROLE: [_judgement(4)]})
     scores, notes = await judge_design(_ctx(s, runner), CASE, design_of(record(id="r1")), 950.0)
-    assert notes == []
+    assert notes == [f"{d} 4/5: r1 shows {d} is handled well" for d in DIMENSIONS]
     assert scores == {**{f"judge_{d}": 0.75 for d in DIMENSIONS}, "judge_overall": 0.75}
     role, _, user, _, tools = runner.calls[0]
     assert role == ROLE and tools == []

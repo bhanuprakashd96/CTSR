@@ -62,7 +62,7 @@ from csa.graph.routing import next_stage
 from csa.graph.state import DesignState, design_cloud, effective_profile
 from csa.grounding.checks import DECISION_CRITICAL, evidence_defects, model_surface_defects
 from csa.observability import tracing_callbacks
-from csa.review.critics import fmea_uncovered
+from csa.review.critics import fmea_category_gaps, fmea_uncovered
 from csa.review.fact_check import quote_defects
 from csa.runtime.attempts import run_identity
 from csa.runtime.runner import LangChainAgentRunner, MalformedModelOutput
@@ -243,7 +243,8 @@ async def precheck(
 def drawn_view_defects(design: CloudDesign, max_views: int) -> list[str]:
     """What the views the package draws from this design's data still lack: a stated
     connection for each drawn component, and a failure mode for each component and
-    connection, each naming the record or exact target to write."""
+    connection, each naming the record or exact target to write; and the failure
+    categories the FMEA leaves open."""
     views, _ = fallback_views_from_plan(fallback_diagram_plan(design, max_views=max_views), design)
     drawn = design.model_copy(update={"views": views})
     orphans = [
@@ -261,7 +262,8 @@ def drawn_view_defects(design: CloudDesign, max_views: int) -> list[str]:
         f"{FMEA}: add a {kind} failure mode with target `{target}`"
         for _, kind, target in fmea_uncovered(drawn)
     ]
-    return list(dict.fromkeys([*orphans, *fmea]))
+    categories = [f"{FMEA}: {gap}" for gap in fmea_category_gaps(design)]
+    return list(dict.fromkeys([*orphans, *fmea, *categories]))
 
 
 def merge_records(

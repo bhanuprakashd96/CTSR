@@ -184,6 +184,11 @@ def score_case(case: GoldenCase, outcome: CaseOutcome) -> CaseScore:
     scores |= {name: 0.0 if found else 1.0 for name, found in defects.items()}
     scores["fmea_recall"] = checks.fmea_recall(design, case.reference_failure_modes)
     scores["service_recall"] = checks.service_recall(design, case.reference_services)
+    misses = {
+        "fmea_recall": checks.missed_failure_modes(design, case.reference_failure_modes),
+        "service_recall": checks.missed_services(design, case.reference_services),
+    }
+    defects |= {name: [f"missed: {m}" for m in found] for name, found in misses.items() if found}
     if outcome.answer_consistency is not None:
         scores["answer_consistency"] = outcome.answer_consistency
     scores |= outcome.judgement

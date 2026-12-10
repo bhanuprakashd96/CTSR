@@ -70,6 +70,11 @@ async def judge_design(
     given = {s.dimension: (s.score - MIN_SCORE) / (MAX_SCORE - MIN_SCORE) for s in out.scores}
     scores = {f"judge_{d}": given[d] for d in DIMENSIONS if d in given}
     notes = [f"judge gave no score for {d}" for d in DIMENSIONS if d not in given]
+    notes += [
+        f"{s.dimension} {s.score}/{MAX_SCORE}: {s.evidence}"
+        for s in out.scores
+        if s.score < MAX_SCORE
+    ]
     if scores:
         scores["judge_overall"] = round(statistics.fmean(scores.values()), 4)
     return scores, notes

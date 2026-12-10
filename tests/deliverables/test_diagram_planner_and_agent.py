@@ -406,10 +406,13 @@ def test_drawn_view_defects_name_the_targets_the_drawn_views_still_need() -> Non
             evidence=[],
         )  # fmt: skip
         for i, (kind, target) in enumerate(
-            (g.split(" failure mode")[0].rsplit(" ", 1)[1], g.split("`")[1]) for g in gaps
+            (g.split(" failure mode")[0].rsplit(" ", 1)[1], g.split("`")[1])
+            for g in gaps
+            if "failure mode with target" in g
         )
     ]
-    assert drawn_view_defects(design.model_copy(update={"failure_modes": covered}), 6) == []
+    left = drawn_view_defects(design.model_copy(update={"failure_modes": covered}), 6)
+    assert left and all("category" in g for g in left)
 
 
 def test_stated_links_connect_components_outside_any_api_path() -> None:
@@ -472,3 +475,11 @@ def test_an_architecture_view_draws_one_connector_per_pair_of_boxes() -> None:
     assert any(e.label == "GET /items (+1 more)" for e in overview.edges)
     sequence = [v for v in views if v.kind == "sequence"]
     assert all(len(v.edges) > len({frozenset((e.src, e.dst)) for e in v.edges}) for v in sequence)
+
+
+def test_drawn_view_defects_name_failure_categories_left_uncovered() -> None:
+    from csa.cloud.collector import FMEA
+    from csa.cloud.design_agent import drawn_view_defects
+
+    gaps = drawn_view_defects(_service_design(), max_views=6)
+    assert f"{FMEA}: category credential_leak is neither covered nor marked not applicable" in gaps

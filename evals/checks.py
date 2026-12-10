@@ -192,12 +192,10 @@ def check_consistency(state: Any) -> list[str]:
     return consistency_defects(state)
 
 
-def fmea_recall(design: CloudDesign, reference_failure_modes: Sequence[str]) -> float:
-    """Share of the reference architecture's documented failure modes that some FMEA entry
-    covers: the entry's text (category, target, trigger, blast radius, detection, mitigation)
-    holds at least `RECALL_OVERLAP` of the reference's significant word stems."""
-    if not reference_failure_modes:
-        return 1.0
+def missed_failure_modes(design: CloudDesign, reference_failure_modes: Sequence[str]) -> list[str]:
+    """The reference architecture's documented failure modes no FMEA entry covers: none of the
+    entries' text (category, target, trigger, blast radius, detection, mitigation) holds
+    `RECALL_OVERLAP` of the reference's significant word stems."""
     names = {r.id: " ".join((r.chosen, *r.catalog_ids)) for r in design.records}
 
     def target(text: str) -> str:
@@ -219,18 +217,25 @@ def fmea_recall(design: CloudDesign, reference_failure_modes: Sequence[str]) -> 
         )
         for f in design.failure_modes
     ]
-    found = sum(
-        any(_covered(ref, stems, RECALL_OVERLAP) for stems in entry_stems)
+    return [
+        ref
         for ref in reference_failure_modes
-    )
-    return found / len(reference_failure_modes)
+        if not any(_covered(ref, stems, RECALL_OVERLAP) for stems in entry_stems)
+    ]
 
 
-def service_recall(design: CloudDesign, reference_services: Sequence[str]) -> float:
-    """Share of the reference architecture's services that some live record chose: every
-    significant word stem of the service name, vendor prefix aside, is in the record's choice."""
-    if not reference_services:
+def fmea_recall(design: CloudDesign, reference_failure_modes: Sequence[str]) -> float:
+    """Share of the reference architecture's documented failure modes some FMEA entry covers
+    (see `missed_failure_modes`)."""
+    if not reference_failure_modes:
         return 1.0
+    missed = missed_failure_modes(design, reference_failure_modes)
+    return 1 - len(missed) / len(reference_failure_modes)
+
+
+def missed_services(design: CloudDesign, reference_services: Sequence[str]) -> list[str]:
+    """The reference architecture's services no live record chose: no record's choice holds
+    every significant word stem of the service name, vendor prefix aside."""
     vendor = _stems("amazon aws azure microsoft google gcp")
     chosen = [_stems(r.chosen) - vendor for r in _active(design)]
 
@@ -238,7 +243,15 @@ def service_recall(design: CloudDesign, reference_services: Sequence[str]) -> fl
         wanted = _stems(service) - vendor
         return bool(wanted) and any(wanted <= c for c in chosen)
 
-    return sum(found(s) for s in reference_services) / len(reference_services)
+    return [s for s in reference_services if not found(s)]
+
+
+def service_recall(design: CloudDesign, reference_services: Sequence[str]) -> float:
+    """Share of the reference architecture's services some live record chose (see
+    `missed_services`)."""
+    if not reference_services:
+        return 1.0
+    return 1 - len(missed_services(design, reference_services)) / len(reference_services)
 
 
 def check_diagram_readability(design: CloudDesign) -> list[str]:

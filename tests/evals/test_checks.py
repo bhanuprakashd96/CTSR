@@ -23,6 +23,8 @@ from evals.checks import (
     check_sources,
     check_traceability,
     fmea_recall,
+    missed_failure_modes,
+    missed_services,
     service_recall,
 )
 from langchain_core.messages import AIMessage
@@ -292,6 +294,7 @@ def test_fmea_recall_is_the_share_of_reference_failure_modes_found() -> None:
         "Regional outage takes the database offline",
     ]
     assert fmea_recall(_recall_design(), reference) == 0.5
+    assert missed_failure_modes(_recall_design(), reference) == [reference[1]]
 
 
 def test_fmea_recall_is_full_for_an_empty_reference_and_zero_for_a_miss() -> None:
@@ -502,6 +505,7 @@ def test_service_recall_counts_reference_services_some_record_chose() -> None:
     )
     refs = ["Cloud Run", "Cloud SQL for PostgreSQL", "Cloud Storage", "Amazon S3"]
     assert service_recall(design, refs) == 0.5
+    assert missed_services(design, refs) == ["Cloud Storage", "Amazon S3"]
     assert service_recall(design, []) == 1.0
 
 

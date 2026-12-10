@@ -363,15 +363,19 @@ def _fmea_gaps(design: CloudDesign) -> list[str]:
         f"{where}: {CONNECTION_GAP if kind == 'connection' else 'component has no failure mode'}"
         for where, kind, _ in fmea_uncovered(design)
     ]
+    return out + [f"fmea: {gap}" for gap in fmea_category_gaps(design)]
+
+
+def fmea_category_gaps(design: CloudDesign) -> list[str]:
+    """Each failure category the FMEA neither covers nor marks not applicable."""
     covered = {f.category for f in design.failure_modes} | {
         n.category for n in design.not_applicable
     }
-    out += [
-        f"fmea: category {c.value} is neither covered nor marked not applicable"
+    return [
+        f"category {c.value} is neither covered nor marked not applicable"
         for c in FailureCategory
         if c not in covered
     ]
-    return out
 
 
 def fmea_defects(design: CloudDesign) -> list[str]:
