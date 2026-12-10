@@ -63,6 +63,7 @@ from csa.graph.state import DesignState, design_cloud, effective_profile
 from csa.grounding.checks import DECISION_CRITICAL, evidence_defects, model_surface_defects
 from csa.observability import tracing_callbacks
 from csa.review.critics import fmea_uncovered
+from csa.review.fact_check import quote_defects
 from csa.runtime.attempts import run_identity
 from csa.runtime.runner import LangChainAgentRunner, MalformedModelOutput
 from csa.runtime.stage_cache import (
@@ -235,6 +236,7 @@ async def precheck(
         )
         defects += model_surface_defects(r, source_map, cloud)
         defects += _record_defects(r, requirement_ids)
+        defects += [d for e in r.evidence for d in quote_defects(r.id, e)]
     return list(dict.fromkeys(defects))
 
 

@@ -220,3 +220,16 @@ def test_a_connector_that_skips_a_box_is_routed_around_it() -> None:
     page = ET.fromstring(to_drawio([view])).find("diagram")
     assert page is not None
     assert not [d for d in page_defects("v", page, False) if "runs through" in d]
+
+
+def test_the_drawn_page_is_never_more_tangled_than_the_stated_order() -> None:
+    from csa.deliverables.drawio import _page
+    from csa.deliverables.layout import tangle
+
+    nodes = [dv.DiagramNode(id=f"n{i}", label=f"n{i}", record_ids=[], group=f"g{i % 3}")
+             for i in range(9)]  # fmt: skip
+    edges = [DiagramEdge(src=f"n{i}", dst=f"n{(i * 4 + 1) % 9}", label=str(i)) for i in range(9)]
+    view = DiagramView(id="v", title="v", kind="flow", nodes=nodes, edges=edges)
+    page = ET.fromstring(to_drawio([view])).find("diagram")
+    assert page is not None
+    assert tangle(page) <= tangle(_page(view, 0))

@@ -200,6 +200,19 @@ def _length(points: Sequence[Point]) -> float:
     return sum(math.dist(p, q) for p, q in _segments(points))
 
 
+def tangle(page: ET.Element) -> tuple[int, int]:
+    """How tangled a page's connectors are: connector-through-box passes, then crossings."""
+    boxes, labels = _boxes(page)
+    routes = _routes(page, boxes)
+    through = sum(
+        1
+        for s, t, points in routes
+        for n in labels
+        if n not in (s, t) and any(_through(seg, _shrunk(boxes[n])) for seg in _segments(points))
+    )
+    return through, _crossings(routes)
+
+
 def page_defects(view_id: str, page: ET.Element, sequence: bool) -> list[str]:
     """Layout defects of one draw.io page."""
     boxes, labels = _boxes(page)

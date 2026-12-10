@@ -271,6 +271,20 @@ def _client_node(*, grouped: bool = True) -> DiagramNode:
     )
 
 
+def _merged(edges: list[DiagramEdge]) -> list[DiagramEdge]:
+    """One connector per pair of boxes, in the direction first stated, labelled with the
+    first interaction and how many more share it; the sequence view keeps every step."""
+    groups: dict[frozenset[str], list[DiagramEdge]] = {}
+    for e in _unique(edges):
+        groups.setdefault(frozenset((e.src, e.dst)), []).append(e)
+    out = []
+    for same in groups.values():
+        more = len({e.label for e in same}) - 1
+        label = same[0].label + (f" (+{more} more)" if more else "")
+        out.append(same[0].model_copy(update={"label": label}))
+    return out
+
+
 def _unique(edges: list[DiagramEdge]) -> list[DiagramEdge]:
     seen: set[tuple[str, str, str]] = set()
     out: list[DiagramEdge] = []
@@ -379,10 +393,12 @@ def _structural_view(
     selected: list[DecisionRecord],
     acts: Interactions,
     portals: dict[str, list[str]],
+    components: dict[str, DecisionRecord],
 ) -> DiagramView:
     """Overview, deployment, security and flow views: one box per service (the records that
     choose the same billed service share it), grouped by function; connections only where a
-    stated interaction joins two parts of this view."""
+    stated interaction touches this view, drawing the component at its far end when that
+    component belongs to another view."""
     boxes: dict[str, list[DecisionRecord]] = {}
     for r in sorted(selected, key=lambda r: (tier_index(r), r.id)):
         boxes.setdefault(_service_key(r), []).append(r)
@@ -414,13 +430,27 @@ def _structural_view(
     ]
     edges: list[DiagramEdge] = []
     own = set(ends)
+    by_service = {_service_key(members[0]): ends[members[0].id] for members in boxes.values()}
     for h in acts.hops:
         if not {h.src, h.dst} & own:
             continue
         for end in (h.src, h.dst):
             if end in ends:
                 continue
-            if end == CLIENT_ID:
+            if end in components:
+                key = _service_key(components[end])
+                if key not in by_service:
+                    by_service[key] = _record_node_id(planned.id, end)
+                    nodes.append(
+                        DiagramNode(
+                            id=by_service[key],
+                            label=_box_label([components[end]]),
+                            record_ids=[end],
+                            group=group_label(components[end]),
+                        )
+                    )
+                ends[end] = by_service[key]
+            elif end == CLIENT_ID:
                 nodes.insert(0, _client_node())
                 ends[end] = CLIENT_ID
             elif end in acts.externals:
@@ -441,7 +471,7 @@ def _structural_view(
         purpose=planned.purpose,
         direction=planned.layout_direction,
         nodes=nodes,
-        edges=_unique(edges),
+        edges=_merged(edges),
     )
 
 
@@ -460,7 +490,7 @@ def _view_from_plan(
         return _context_view(planned, design, live, acts) if live else None
     if not selected:
         return None
-    return _structural_view(planned, selected, acts, portals)
+    return _structural_view(planned, selected, acts, portals, by_id)
 
 
 def fallback_views_from_plan(

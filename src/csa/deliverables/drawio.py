@@ -4,6 +4,7 @@ swimlane trust-boundary containers for grouped views and page links for drill-do
 from __future__ import annotations
 
 import base64
+import functools
 import html
 import math
 import re
@@ -14,7 +15,7 @@ from typing import TYPE_CHECKING
 from urllib.parse import unquote
 from xml.etree import ElementTree as ET
 
-from csa.deliverables.layout import Box, Point, clear_route, label_height, node_boxes
+from csa.deliverables.layout import Box, Point, clear_route, label_height, node_boxes, tangle
 from csa.schemas.diagram import DiagramEdge, DiagramNode, DiagramView, is_async
 
 if TYPE_CHECKING:
@@ -205,7 +206,37 @@ def _edge_style(edge: DiagramEdge) -> str:
     return EDGE_STYLE
 
 
-def _add_grouped_nodes(root: ET.Element, view: DiagramView, layers: dict[str, int]) -> None:
+ORDERING_SWEEPS = 4
+
+
+def _barycentre_order(
+    groups: list[tuple[str, list[DiagramNode]]], edges: Sequence[DiagramEdge], sweeps: int
+) -> list[tuple[str, list[DiagramNode]]]:
+    """The zones with each zone's members reordered so a box sits near the boxes it connects
+    to (the barycentre heuristic), which keeps connectors short and uncrossed."""
+    neighbours: dict[str, list[str]] = defaultdict(list)
+    for e in edges:
+        if e.src != e.dst:
+            neighbours[e.src].append(e.dst)
+            neighbours[e.dst].append(e.src)
+    out = [(name, list(members)) for name, members in groups]
+    for _ in range(sweeps):
+        place = {n.id: i for i, n in enumerate(n for _, ms in out for n in ms)}
+        key = functools.partial(_mean_place, neighbours=neighbours, place=place)
+        out = [(name, sorted(members, key=key)) for name, members in out]
+    return out
+
+
+def _mean_place(
+    node: DiagramNode, *, neighbours: dict[str, list[str]], place: dict[str, int]
+) -> float:
+    near = [place[x] for x in neighbours[node.id] if x in place]
+    return sum(near) / len(near) if near else float(place[node.id])
+
+
+def _add_grouped_nodes(
+    root: ET.Element, view: DiagramView, layers: dict[str, int], sweeps: int = 0
+) -> None:
     """Layout nodes inside clean swimlane trust-boundary containers ordered topologically."""
     groups: dict[str, list[DiagramNode]] = {}
     for n in view.nodes:
@@ -216,7 +247,7 @@ def _add_grouped_nodes(root: ET.Element, view: DiagramView, layers: dict[str, in
         cols = [layers[n.id] for n in items[1]]
         return sum(cols) / len(cols) if cols else 0.0
 
-    ordered_groups = sorted(groups.items(), key=group_rank)
+    ordered_groups = _barycentre_order(sorted(groups.items(), key=group_rank), view.edges, sweeps)
     cursor_x, cursor_y, row_max_h = 40, 40, 0
     max_canvas_x = 1280
     for g_idx, (g_name, members) in enumerate(ordered_groups):
@@ -290,13 +321,23 @@ def _add_flat_nodes(root: ET.Element, view: DiagramView, layers: dict[str, int])
 
 
 def _add_page(mxfile: ET.Element, view: DiagramView) -> None:
-    page = ET.SubElement(mxfile, "diagram", id=view.id, name=view.title)
+    """The view's page, laid out both in stated order and with members placed near their
+    neighbours, keeping whichever is less tangled."""
+    grouped = any(n.group for n in view.nodes) and view.kind != "sequence"
+    pages = [_page(view, sweeps) for sweeps in (range(ORDERING_SWEEPS + 1) if grouped else (0,))]
+    mxfile.append(min(pages, key=tangle))
+
+
+def _page(view: DiagramView, sweeps: int) -> ET.Element:
+    """One laid-out draw.io page of the view; `sweeps` reorders zone members (see
+    `_barycentre_order`)."""
+    page = ET.Element("diagram", id=view.id, name=view.title)
     root = ET.SubElement(ET.SubElement(page, "mxGraphModel"), "root")
     ET.SubElement(root, "mxCell", id="0")
     ET.SubElement(root, "mxCell", {"id": "1", "parent": "0"})
     layers = _topological_layers(view.nodes, view.edges)
     if any(n.group for n in view.nodes) and view.kind != "sequence":
-        _add_grouped_nodes(root, view, layers)
+        _add_grouped_nodes(root, view, layers, sweeps)
     else:
         _add_flat_nodes(root, view, layers)
     known = {n.id for n in view.nodes}
@@ -321,6 +362,7 @@ def _add_page(mxfile: ET.Element, view: DiagramView) -> None:
             array = ET.SubElement(geometry, "Array", {"as": "points"})
             for x, y in routes[index]:
                 ET.SubElement(array, "mxPoint", {"x": str(x), "y": str(y)})
+    return page
 
 
 ROUTING_PASSES = 2  # the second pass lets early connectors avoid later ones

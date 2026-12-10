@@ -120,8 +120,8 @@ async def test_precheck_flags_model_record_without_model_page_evidence(
         evidence=[
             ev("docs"),
             ev("launch_stage"),
-            ev("model", VERTEX_PAGE, surface="vertex_ai"),
-            ev("model", GEMINI_PAGE, surface="gemini_api"),
+            ev("model", VERTEX_PAGE, surface="vertex_ai", quote="Gemini 2.5 Flash"),
+            ev("model", GEMINI_PAGE, surface="gemini_api", quote="Gemini 2.5 Flash"),
         ],
     )
     assert await check(make_ctx(), [both], store=store) == []
@@ -160,3 +160,15 @@ async def test_precheck_flags_a_rejection_reason_too_thin_to_explain_the_choice(
         "D-r: why_rejected for 'Wiki pages only' is too thin; name the requirement, "
         "constraint or cost it fails"
     ]
+
+
+async def test_precheck_sends_back_a_page_fact_cited_without_a_quote(
+    make_ctx: Callable[..., RunContext],
+) -> None:
+    page = "https://learn.microsoft.com/en-us/azure/reliability/regions-list"
+    region = ev("region", page, claim="westeurope has availability zones")
+    r = record("D-z", "regions_residency", evidence=[ev("docs"), ev("launch_stage"), region])
+    defects = await check(make_ctx(), [r])
+    assert any(
+        d.startswith("D-z: factual claim") and "without a verbatim quote" in d for d in defects
+    )

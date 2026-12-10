@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import shutil
 from pathlib import Path
 from xml.etree import ElementTree as ET
@@ -146,6 +147,7 @@ def test_fallback_diagram_plan_and_views_satisfy_all_c4_invariants(s: Settings) 
     for view in result.views:
         for edge in view.edges:
             label = edge.label.split(". ", 1)[1] if view.kind == "sequence" else edge.label
+            label = re.sub(r" \(\+\d+ more\)$", "", label)
             assert label in stated, (view.id, edge)
     sequence = next(v for v in result.views if v.kind == "sequence")
     assert {"R-02", "R-07"} <= {r for n in sequence.nodes for r in n.record_ids}
@@ -433,3 +435,40 @@ def test_stated_links_connect_components_outside_any_api_path() -> None:
         for (s, d), label in ends.items()
     )
     assert not any(g.startswith(orphan) for g in drawn_view_defects(linked, max_views=6))
+
+
+def test_a_view_draws_the_component_its_records_connect_to_from_outside_it() -> None:
+    from csa.schemas.implementation import ComponentLink
+
+    design = _service_design()
+    kv = rec(CoverageArea.secrets, id="kv-1", chosen="Azure Key Vault", catalog_ids=["Key Vault"])
+    link = ComponentLink(src="compute-1", dst="kv-1", purpose="reads secrets")
+    linked = design.model_copy(update={"records": [*design.records, kv], "links": [link]})
+    plan = DiagramPlan(
+        rationale="r",
+        diagrams=[
+            PlannedDiagram(id="overview", title="o", kind="overview", purpose="p",
+                           record_ids=[r.id for r in linked.records]),
+            PlannedDiagram(id="security", title="s", kind="security", purpose="p",
+                           record_ids=["kv-1"]),
+        ],
+    )  # fmt: skip
+    views, _ = fallback_views_from_plan(plan, linked)
+    security = next(v for v in views if v.id == "security")
+    defects = diagram_defects(linked.model_copy(update={"views": views}))
+    assert not [d for d in defects if d.startswith("security/") and ORPHAN in d]
+    drawn = {rid for n in security.nodes for rid in n.record_ids}
+    assert {"kv-1", "compute-1"} <= drawn and security.edges
+
+
+def test_an_architecture_view_draws_one_connector_per_pair_of_boxes() -> None:
+    design = _service_design()
+    second = design.api_endpoints[0].model_copy(update={"id": "API-02", "path": "/orders"})
+    busy = design.model_copy(update={"api_endpoints": [*design.api_endpoints, second]})
+    views, _ = fallback_views_from_plan(fallback_diagram_plan(busy), busy)
+    overview = next(v for v in views if v.kind == "overview")
+    pairs = [frozenset((e.src, e.dst)) for e in overview.edges]
+    assert len(pairs) == len(set(pairs))
+    assert any(e.label == "GET /items (+1 more)" for e in overview.edges)
+    sequence = [v for v in views if v.kind == "sequence"]
+    assert all(len(v.edges) > len({frozenset((e.src, e.dst)) for e in v.edges}) for v in sequence)
