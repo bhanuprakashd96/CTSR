@@ -62,7 +62,7 @@ def test_base_pages_need_no_product_and_outline_pages_fill_it(gcp_map: SourceMap
     own = outline_targets(gcp_map, outline())
     assert "https://cloud.google.com/run/docs" in {t.url for t in own}
     assert {t.area for t in own} == {"compute_model"}
-    assert {t.query for t in own} == {"limits"}
+    assert {t.query for t in own} == {"limits"} and {t.product for t in own} == {"run"}
     assert outline_targets(gcp_map, outline(product="")) == []
 
 
@@ -80,8 +80,10 @@ async def test_pages_are_read_in_code_ledgered_and_failures_left_out(
         tools={"gcp": Tools({targets[0].url})}, settings=s, source_maps={"gcp": gcp_map}
     )
 
-    pages = await pack.fetch_pages(ctx, "gcp", targets, limit=3)  # type: ignore[arg-type]
+    read = await pack.read_targets(ctx, "gcp", targets[:3])  # type: ignore[arg-type]
+    pages = [p for _, p in read if p is not None]
 
+    assert [t for t, _ in read] == targets[:3] and read[0][1] is None
     assert [p.url for p in pages] == [t.url for t in targets[1:3]]
     assert [e["url"] for e in ledgered] == [p.url for p in pages]
     assert {e["tier"] for e in ledgered} == {"official"}
@@ -91,7 +93,7 @@ async def test_pages_are_read_in_code_ledgered_and_failures_left_out(
 async def test_no_page_tool_means_an_empty_pack(s: Settings, gcp_map: SourceMap) -> None:
     ctx = SimpleNamespace(tools={}, settings=s, source_maps={"gcp": gcp_map})
     targets = outline_targets(gcp_map, outline())
-    assert await pack.fetch_pages(ctx, "gcp", targets, limit=3) == []  # type: ignore[arg-type]
+    assert await pack.read_targets(ctx, "gcp", targets) == []  # type: ignore[arg-type]
 
 
 def test_a_prompt_gets_shared_pages_and_only_its_own_areas_pages() -> None:
@@ -201,3 +203,48 @@ async def test_a_revision_designs_only_the_rerun_areas_and_sees_their_earlier_re
     assert runner.calls == ["api_gateway", "artefacts"]
     assert "old-gateway" in runner.users[0]
     assert "old-gateway" in runner.users[1]  # the artefacts cover the full merged record set
+
+
+async def test_lessons_skip_dead_pages_and_name_readable_products(
+    s: Settings, gcp_map: SourceMap
+) -> None:
+    from langgraph.graph import END, START, StateGraph
+    from langgraph.store.memory import InMemoryStore
+
+    from csa.cloud.lessons import dead_pages, product_hints
+    from csa.graph.state import DesignState
+
+    store = InMemoryStore()
+    targets = outline_targets(gcp_map, outline())
+    dead = targets[0].url
+    tools = Tools({dead})
+    asked: list[str] = []
+    real = tools.page.ainvoke
+
+    async def counted(args: dict[str, str]) -> str:
+        asked.append(args["url"])
+        return await real(args)
+
+    tools.page.ainvoke = counted  # type: ignore[method-assign]
+    ctx = SimpleNamespace(tools={"gcp": tools}, settings=s, source_maps={"gcp": gcp_map})
+
+    async def node(state: DesignState) -> dict[str, Any]:
+        await pack._pages(ctx, state, "gcp", targets)  # type: ignore[arg-type]
+        return {}
+
+    graph = StateGraph(DesignState)
+    graph.add_node("n", node)
+    graph.add_edge(START, "n")
+    graph.add_edge("n", END)
+    run = graph.compile(store=store)
+    counts = []
+    for _ in range(3):
+        before = len(asked)
+        await run.ainvoke({"org_id": "o", "project_id": "p"})
+        counts.append(len(asked) - before)
+    assert counts[1] == counts[0] and counts[2] == counts[0] - 1  # skipped after two failures
+    assert await dead_pages(store, "o", "gcp") == {dead}
+    assert await dead_pages(store, "other-org", "gcp") == set()
+    hints = await product_hints(store, "o", "gcp")
+    assert "- compute_model: run" in hints
+    assert await product_hints(store, "o", "aws") == ""

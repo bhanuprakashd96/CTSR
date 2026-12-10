@@ -46,10 +46,12 @@ async def test_draft_outline_repairs_once_and_reports_what_remains(
 ) -> None:
     runner = FakeAgentRunner({"gcp_lead": [outline("Cloud Functions"), outline()]})
     ctx = make_ctx(runner=runner)
-    got, defects = await draft_outline({"requirement": "FAQ bot"}, ctx, "gcp", PROFILE)
+    lessons = "## Lessons from earlier runs\n- compute_model: run"
+    got, defects = await draft_outline({"requirement": "FAQ bot"}, ctx, "gcp", PROFILE, lessons)
     assert got == outline() and defects == []
     assert len(runner.calls) == 2
     assert "Cloud Functions is a banned service" in runner.calls[1][2]
+    assert all(lessons in call[2] for call in runner.calls)
 
     runner = FakeAgentRunner({"gcp_lead": [outline("Cloud Functions")] * 2})
     _, defects = await draft_outline({}, make_ctx(runner=runner), "gcp", PROFILE)

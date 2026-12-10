@@ -14,6 +14,7 @@ from typing import Any, NamedTuple
 
 from langgraph.config import get_store
 
+from csa.cloud.lessons import Read, dead_pages, record_reads
 from csa.cloud.profiles import source_map_for
 from csa.context import RunContext
 from csa.graph.state import DesignState, design_cloud
@@ -54,14 +55,15 @@ class Target(NamedTuple):
     query: str
     kind: str
     area: str
+    product: str = ""
 
 
-def _target(entry: SourceEntry, area: str, query: str) -> Target | None:
+def _target(entry: SourceEntry, area: str, query: str, product: str = "") -> Target | None:
     if entry.tool not in FETCHABLE or "{" in entry.url_pattern:
         return None
     own = next((q for q in entry.queries if "{" not in q), "")
     asked = (query or own or FALLBACK_QUERY)[:QUERY_CHARS]
-    return Target(entry.url_pattern, asked, entry.evidence_kind, area)
+    return Target(entry.url_pattern, asked, entry.evidence_kind, area, product)
 
 
 def base_targets(source_map: SourceMap, query: str) -> list[Target]:
@@ -74,7 +76,7 @@ def base_targets(source_map: SourceMap, query: str) -> list[Target]:
 def outline_targets(source_map: SourceMap, outline: ArchitectureOutline) -> list[Target]:
     """Each outline component's product pages, read for the component's own question."""
     found = (
-        _target(e, c.area.value, c.query)
+        _target(e, c.area.value, c.query, c.product)
         for c in outline.components
         if c.product
         for e in source_map.entries_for(c.area, c.product)
@@ -110,32 +112,47 @@ def _ledger_entry(url: str, data: dict[str, Any], tier: str, now: str) -> dict[s
     }
 
 
-async def fetch_pages(
-    ctx: RunContext, cloud: Cloud, targets: Sequence[Target], limit: int
-) -> list[PackPage]:
-    """Read up to `limit` targets concurrently through the cloud's page tool and record each
-    page read in the evidence ledger; no model call is made."""
+async def read_targets(
+    ctx: RunContext, cloud: Cloud, targets: Sequence[Target]
+) -> list[tuple[Target, PackPage | None]]:
+    """Read the targets concurrently through the cloud's page tool and record each page read in
+    the evidence ledger; no model call is made. Each target comes back with its page, or None
+    when it could not be read; nothing comes back when the cloud has no page tool."""
     box = ctx.tools.get(cloud) if ctx.tools else None
     if box is None or FETCH_TOOL not in box:
         return []
     gate = asyncio.Semaphore(CONCURRENCY)
-    chosen = list(targets)[:limit]
-    read = await asyncio.gather(*(_fetch(box[FETCH_TOOL], t, gate) for t in chosen))
+    read = await asyncio.gather(*(_fetch(box[FETCH_TOOL], t, gate) for t in targets))
     strip = ctx.settings.grounding.strip_query_params
     official = official_hosts(ctx.source_maps)
     now = datetime.now(UTC).isoformat()
-    pages: list[PackPage] = []
+    out: list[tuple[Target, PackPage | None]] = []
     entries: list[dict[str, str]] = []
-    for target, data in zip(chosen, read, strict=True):
+    for target, data in zip(targets, read, strict=True):
         if data is None:
+            out.append((target, None))
             continue
         url = canonical_url(str(data.get("url") or target.url), strip)
         tier = "official" if host_allowed(url, official) else "vendor"
-        pages.append(PackPage(url=url, kind=target.kind, area=target.area, text=data["text"]))
+        page = PackPage(url=url, kind=target.kind, area=target.area, text=data["text"])
+        out.append((target, page))
         entries.append(_ledger_entry(url, data, tier, now))
     if entries:
         await record_evidence(entries)
-    return pages
+    return out
+
+
+async def _pages(
+    ctx: RunContext, state: DesignState, cloud: Cloud, targets: Sequence[Target]
+) -> list[PackPage]:
+    """Read the targets, skipping pages earlier runs could not read, and learn from the reads."""
+    store, org = get_store(), state["org_id"]
+    dead = await dead_pages(store, org, cloud)
+    chosen = [t for t in targets if t.url not in dead][: ctx.settings.design.pack_max_pages]
+    read = await read_targets(ctx, cloud, chosen)
+    reads = [Read(t.url, t.area, t.product, page is not None) for t, page in read]
+    await record_reads(store, org, cloud, reads)
+    return [page for _, page in read if page is not None]
 
 
 def _ns(state: DesignState) -> tuple[str, ...]:
@@ -161,7 +178,7 @@ async def stage_pack(ctx: RunContext, state: DesignState) -> list[PackPage]:
     if base is None:
         cloud = design_cloud(state)
         targets = base_targets(source_map_for(ctx, cloud), str(state.get("requirement") or ""))
-        base = await fetch_pages(ctx, cloud, targets, ctx.settings.design.pack_max_pages)
+        base = await _pages(ctx, state, cloud, targets)
         await _keep(state, BASE, base)
     return [*base, *(await _stored(state, DESIGN) or [])]
 
@@ -174,8 +191,7 @@ async def design_pack(
     if outline is not None and await _stored(state, DESIGN) is None:
         cloud = design_cloud(state)
         targets = outline_targets(source_map_for(ctx, cloud), outline)
-        limit = ctx.settings.design.pack_max_pages
-        await _keep(state, DESIGN, await fetch_pages(ctx, cloud, targets, limit))
+        await _keep(state, DESIGN, await _pages(ctx, state, cloud, targets))
     return await stage_pack(ctx, state)
 
 

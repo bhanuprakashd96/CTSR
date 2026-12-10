@@ -134,6 +134,8 @@ class EvalResult:
     scores: dict[str, float]
     cases: list[CaseScore]
     usage: dict[str, float] = field(default_factory=dict)
+    # with repeated runs: per metric, the mean over cases of (max - min) across a case's runs
+    spread: dict[str, float] = field(default_factory=dict)
 
 
 CaseRunner = Callable[[GoldenCase, OrgProfile | None], Awaitable[CaseOutcome]]
@@ -220,18 +222,33 @@ def _aggregate(
     return {name: round(statistics.fmean(v), 4) for name, v in sorted(by_metric.items())}
 
 
-async def evaluate(cases: Sequence[GoldenCase], runner: CaseRunner) -> EvalResult:
-    """Run every case, and the first case that names a reference service once more with a
-    deliberately conflicting profile, all concurrently."""
+async def evaluate(cases: Sequence[GoldenCase], runner: CaseRunner, repeat: int = 1) -> EvalResult:
+    """Run every case `repeat` times, and the first case that names a reference service once
+    more with a deliberately conflicting profile, all concurrently. Scores are means over every
+    run; with `repeat` > 1 the result also reports each metric's run-to-run spread."""
     conflicting = next(((c, p) for c in cases if (p := conflict_profile(c)) is not None), None)
-    runs = [runner(case, None) for case in cases]
+    repeated = [case for case in cases for _ in range(repeat)]
+    runs = [runner(case, None) for case in repeated]
     if conflicting is not None:
         runs.append(runner(*conflicting))
     results = await asyncio.gather(*runs)
-    outcomes = list(results[: len(cases)])
-    scored = [score_case(case, o) for case, o in zip(cases, outcomes, strict=True)]
-    profile_scores = [_profile_flagged(o) for o in results[len(cases) :]]
-    return EvalResult(_aggregate(scored, profile_scores), scored, mean_tokens(outcomes))
+    outcomes = list(results[: len(repeated)])
+    scored = [score_case(case, o) for case, o in zip(repeated, outcomes, strict=True)]
+    profile_scores = [_profile_flagged(o) for o in results[len(repeated) :]]
+    spread = run_spread(scored, repeat) if repeat > 1 else {}
+    return EvalResult(_aggregate(scored, profile_scores), scored, mean_tokens(outcomes), spread)
+
+
+def run_spread(scored: Sequence[CaseScore], repeat: int) -> dict[str, float]:
+    """Per metric, the mean over cases of (max - min) across each case's `repeat` runs; the
+    runs of one case are adjacent in `scored`."""
+    gaps: dict[str, list[float]] = {}
+    for start in range(0, len(scored), repeat):
+        runs = scored[start : start + repeat]
+        for name in sorted({n for r in runs for n in r.scores}):
+            values = [r.scores[name] for r in runs if name in r.scores]
+            gaps.setdefault(name, []).append(max(values) - min(values))
+    return {name: round(statistics.fmean(v), 4) for name, v in gaps.items()}
 
 
 def mean_tokens(outcomes: Sequence[CaseOutcome]) -> dict[str, float]:
@@ -279,6 +296,10 @@ def render_report(
     for name, value in result.scores.items():
         base = f"{baseline[name]:.3f}" if name in baseline else "-"
         lines.append(f"| {name} | {base} | {value:.3f} |")
+    if result.spread:
+        lines += ["", "## Run-to-run spread (mean max - min per case)", "",
+                  "| metric | spread |", "|---|---|"]  # fmt: skip
+        lines += [f"| {k} | {v:.3f} |" for k, v in result.spread.items()]
     if result.usage:
         lines += ["", "## Token usage (mean per case)", "", "| kind | value |", "|---|---|"]
         lines += [f"| {k} | {v} |" for k, v in result.usage.items()]
@@ -309,6 +330,7 @@ def write_outputs(
         "run_mode": run_mode,
         "scores": result.scores,
         "usage": result.usage,
+        "spread": result.spread,
         "cases": [
             {"reference_url": c.reference_url, "scores": c.scores, "defects": c.defects}
             for c in result.cases
@@ -479,7 +501,7 @@ async def _main(args: argparse.Namespace, factory: RunnerFactory) -> int:
         return EXIT_NO_GOLDEN
     runner, configured = await factory()
     tolerance = configured if args.tolerance is None else args.tolerance
-    result = await evaluate(load_golden(args.golden), runner)
+    result = await evaluate(load_golden(args.golden), runner, repeat=args.repeat)
     baseline, baseline_usage = _load_baseline(args.baseline)
     regressions = (
         []
@@ -507,7 +529,13 @@ def main(argv: Sequence[str] | None = None, factory: RunnerFactory = live_runner
     parser.add_argument("--tolerance", type=float, default=None)
     parser.add_argument("--token-tolerance", type=float, default=TOKEN_TOLERANCE)
     parser.add_argument("--write-baseline", action="store_true")
-    return asyncio.run(_main(parser.parse_args(argv), factory))
+    parser.add_argument(
+        "--repeat", type=int, default=1, help="run each case N times and report the spread"
+    )
+    args = parser.parse_args(argv)
+    if args.repeat < 1:
+        parser.error("--repeat must be at least 1")
+    return asyncio.run(_main(args, factory))
 
 
 if __name__ == "__main__":

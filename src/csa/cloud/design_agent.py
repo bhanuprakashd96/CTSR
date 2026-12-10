@@ -34,6 +34,7 @@ from csa.cloud.collector import (
     collect,
     seed_files,
 )
+from csa.cloud.lessons import product_hints
 from csa.cloud.outline import draft_outline, mismatch_defects
 from csa.cloud.pack import design_pack, synthesis
 from csa.cloud.profiles import library_for_cloud, profile_for, source_map_for, tools_for
@@ -463,7 +464,8 @@ async def cloud_design_node(state: DesignState, *, ctx: RunContext) -> Command[s
     outline_notes: list[str] = []
     if not revising and ctx.settings.design.outline_first:
         try:
-            outline, unfixed = await draft_outline(state, ctx, cloud, profile)
+            hints = await product_hints(store, state["org_id"], cloud) if synthesis(ctx) else ""
+            outline, unfixed = await draft_outline(state, ctx, cloud, profile, hints)
             outline_notes = [f"{STAGE}: outline: {d}" for d in unfixed]
         except MalformedModelOutput:
             outline_notes = [f"{STAGE}: outline: unreadable model output; designed without one"]

@@ -54,15 +54,15 @@ def _user(state: DesignState) -> str:
 
 
 async def draft_outline(
-    state: DesignState, ctx: RunContext, cloud: Cloud, profile: OrgProfile
+    state: DesignState, ctx: RunContext, cloud: Cloud, profile: OrgProfile, lessons: str = ""
 ) -> tuple[ArchitectureOutline, list[str]]:
     """The lead's outline, repaired once when code finds a banned service or region; returns
-    the outline and whatever defects remain."""
+    the outline and whatever defects remain. `lessons` is a prompt section from earlier runs."""
     role = profile_for(cloud).lead_role
     system = "\n\n".join(
         [ctx.prompts.get(PROMPT).text, cloud_section(cloud), profile_section(profile)]
     )
-    user = _user(state)
+    user = "\n\n".join(p for p in (_user(state), lessons) if p)
     outline = await ctx.runner.run(role, system=system, user=user, schema=ArchitectureOutline)
     defects = outline_defects(outline, profile)
     if defects:

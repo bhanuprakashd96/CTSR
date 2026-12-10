@@ -274,3 +274,29 @@ def test_outputs_record_the_run_mode(tmp_path: Path) -> None:
     ev.write_outputs(EvalResult({"fmea": 1.0}, []), "# report\n", tmp_path, run_mode="deep")
     assert json.loads((tmp_path / "report.json").read_text())["run_mode"] == "deep"
     assert (tmp_path / "report.md").read_text().startswith("# report\n\nRun mode: deep")
+
+
+async def test_repeat_runs_each_case_n_times_and_reports_the_spread() -> None:
+    runner = Recorder()
+    flaky = iter([1.0, 0.0, 1.0, 1.0])
+
+    async def run(case: GoldenCase, profile: OrgProfile | None) -> CaseOutcome:
+        got = await runner(case, profile)
+        over = next(flaky, 1.0) == 0.0  # this run went past its call ceiling
+        return dataclasses.replace(got, tokens={"model_calls": 5}, call_ceiling=4 if over else 20)
+
+    result = await evaluate([golden("a"), golden("b")], run, repeat=2)
+    assert [r[-1] for r, p in runner.calls if p is None] == ["a", "a", "b", "b"]
+    assert len(result.cases) == 4
+    assert result.scores["call_budget"] == 0.75
+    assert result.spread["call_budget"] == 0.5  # case a: 1 vs 0; case b: 1 vs 1
+    assert result.spread["coverage"] == 0.0
+    report = render_report(result, {}, 0.05, [])
+    assert "## Run-to-run spread" in report and "| call_budget | 0.500 |" in report
+    single = await evaluate([golden("a")], Recorder())
+    assert single.spread == {}
+
+
+def test_repeat_below_one_is_rejected() -> None:
+    with pytest.raises(SystemExit):
+        ev.main(["--repeat", "0"])

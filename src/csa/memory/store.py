@@ -71,6 +71,10 @@ class NS:
         return (org, "evidence_pack", project, str(run_seq))
 
     @staticmethod
+    def lessons(org: str, cloud: str) -> tuple[str, ...]:
+        return (org, "lessons", cloud)
+
+    @staticmethod
     def version_idem(org: str, project: str) -> tuple[str, ...]:
         return (org, "version_idem", project)
 
