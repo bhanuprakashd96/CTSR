@@ -223,6 +223,9 @@ async def register_requirements_node(state: DesignState, *, ctx: RunContext) -> 
     if brief.ai_risk_tier != "none":
         tier = f"ai_risk_tier: {brief.ai_risk_tier}: {brief.ai_risk_reason}".rstrip(": ")
         items.append((tier, "non_functional", "ai_risk_tier"))
+    request = str(state.get("requirement") or "").strip()
+    if not items and request:  # every design must trace to something: at least the request itself
+        items = [(request, "functional", None)]
     registry = RequirementRegistry(state["org_id"])
     store = get_store()
     registered = []

@@ -298,3 +298,14 @@ async def test_a_reframe_not_caused_by_a_clarification_researches_again(
 
     _, _, user, _, tools = runner.calls[0]
     assert tools == ["load_skill"] and "## Previous brief" not in user
+
+
+async def test_an_empty_brief_registers_the_request_itself_as_the_requirement(
+    make_ctx: MakeCtx, store: InMemoryStore
+) -> None:
+    empty = {"functional": [], "non_functional": {}}
+    runner = FakeAgentRunner({"framing": [framed(brief_over=empty)]})
+    done = await build_graph(make_ctx(runner), store).ainvoke(human("Build it"), cfg())
+    [only] = done["requirements"]
+    assert (only.text, only.kind) == ("Build it", "functional")
+    assert await RequirementRegistry("default").list(store) == [only]
