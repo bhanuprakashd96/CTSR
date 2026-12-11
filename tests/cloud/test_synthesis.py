@@ -13,7 +13,7 @@ from deepagents.backends.utils import create_file_data
 from langchain_core.messages import HumanMessage
 
 from csa.cloud import pack
-from csa.cloud.collector import FMEA, THREATS, collect, file_text
+from csa.cloud.collector import FMEA, LINKS, THREATS, collect, file_text
 from csa.cloud.pack import FETCH_TOOL, PackPage, base_targets, outline_targets, pack_section
 from csa.cloud.synthesis import ArtefactsOutput, SynthesisDesigner, SynthesisOutput
 from csa.config import Settings
@@ -407,3 +407,58 @@ async def test_an_artefacts_reask_that_answers_only_the_fix_extends_the_files(
     targets = [m["target"] for m in after["failure_modes"]]
     assert targets == [*(m["target"] for m in before["failure_modes"]), "a->b"]
     assert after["not_applicable"] == before["not_applicable"]
+
+
+class RewritesThreatsRunner(ArtefactFixOnlyRunner):
+    """Answers an FMEA fix and also rewrites the threats, which the fix did not name."""
+
+    async def run(self, role: str, *, schema: type[Any], user: str, **kw: Any) -> Any:
+        out = await super().run(role, schema=schema, user=user, **kw)
+        if "## Fix these defects" in user and schema is ArtefactsOutput:
+            return out.model_copy(update={"threats": [{"id": "T-partial"}]})
+        return out
+
+
+async def test_an_artefacts_reask_leaves_the_files_its_defects_do_not_name(s: Settings) -> None:
+    d = designer(s, RewritesThreatsRunner())
+    first = await d.ainvoke({**task(), "files": {}})
+
+    gap = f"- {FMEA}: add a connection failure mode with target `a->b`"
+    out = await d.ainvoke({**task(f"fix:\n{gap}"), "files": first["files"]})
+
+    assert file_text(out["files"][THREATS]) == file_text(first["files"][THREATS])
+    assert "a->b" in file_text(out["files"][FMEA])
+
+
+class AddsOneLinkRunner(Runner):
+    """Writes two links first; answers a links fix with only the new link."""
+
+    async def run(self, role: str, *, schema: type[Any], user: str, **kw: Any) -> Any:
+        out = await super().run(role, schema=schema, user=user, **kw)
+        if schema is not ArtefactsOutput:
+            return out
+        if "## Fix these defects" in user:
+            return out.model_copy(update={"links": [link("rec-compute_model", "rec-api_gateway")]})
+        return out.model_copy(
+            update={"links": [link("rec-compute_model", "rec-operational_db"), link("x", "gone")]}
+        )
+
+
+def link(src: str, dst: str) -> dict[str, str]:
+    return {"src": src, "dst": dst, "purpose": "uses"}
+
+
+async def test_a_links_fix_adds_to_the_stated_links_and_drops_ones_naming_no_record(
+    s: Settings,
+) -> None:
+    d = designer(s, AddsOneLinkRunner())
+    first = await d.ainvoke({**task(), "files": {}})
+
+    gap = f"- {LINKS}: drawn component `rec-api_gateway` has no stated connection"
+    out = await d.ainvoke({**task(f"fix:\n{gap}"), "files": first["files"]})
+
+    links = [(k["src"], k["dst"]) for k in json.loads(file_text(out["files"][LINKS]))]
+    assert links == [
+        ("rec-compute_model", "rec-operational_db"),
+        ("rec-compute_model", "rec-api_gateway"),
+    ]

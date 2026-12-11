@@ -61,6 +61,13 @@ REQUIRED = {"threats": THREATS, "data_classes": DATA_CLASSES, "edge_cases": EDGE
 OPTIONAL = {"api_endpoints": APIS, "event_contracts": EVENTS, "state_transitions": STATE_MACHINE,
             "data_stores": DATA_MODELS, "iam_bindings": IAM_MATRIX, "slo_targets": SLOS,
             "verification_cases": TEST_PLAN, "links": LINKS}  # fmt: skip
+# what identifies one entry of an artefact file, so a fix's entry replaces the one it corrects
+ENTRY_KEYS: dict[str, tuple[str, ...]] = {
+    DATA_CLASSES: ("name",),
+    STATE_MACHINE: ("entity", "from_state", "trigger"),
+    IAM_MATRIX: ("principal", "resource"),
+    LINKS: ("src", "dst"),
+}
 RECORD_BRIEF = ("id", "layer", "chosen", "provider", "how", "requirement_ids", "not_needed")
 
 
@@ -190,30 +197,49 @@ def _current(files: Mapping[str, Any], path: str) -> Any:
         return None
 
 
+def _entry_key(entry: Any, keys: tuple[str, ...]) -> Any:
+    if isinstance(entry, dict) and any(entry.get(k) is not None for k in keys):
+        return tuple(entry.get(k) for k in keys)
+    return json.dumps(entry, sort_keys=True)
+
+
+def _merged(old: Any, new: Any, keys: tuple[str, ...]) -> list[Any]:
+    """`old` with `new` on top, one entry per key; a new entry replaces the old one."""
+    entries = [*(old if isinstance(old, list) else []), *(new if isinstance(new, list) else [])]
+    return list({_entry_key(e, keys): e for e in entries}.values())
+
+
 def _extended(answer: Mapping[str, Any], files: Mapping[str, Any]) -> dict[str, Any]:
-    """A fix's artefacts on top of the current ones: a file the fix leaves empty keeps its
-    content, and the FMEA gains the fix's entries (one per target and category) and its
-    not-applicable marks."""
-    out = {path: data if data else (_current(files, path) or data) for path, data in answer.items()}
-    current = _current(files, FMEA)
-    if not isinstance(current, dict) or not isinstance(answer.get(FMEA), dict):
-        return out
-    fix = answer[FMEA]
-
-    def merged(field: str, keys: tuple[str, ...]) -> list[Any]:
-        entries = [*current.get(field, []), *fix.get(field, [])]
-        by_key = {
-            tuple(e.get(k) for k in keys) if isinstance(e, dict) else id(e): e for e in entries
-        }
-        return list(by_key.values())
-
-    fmea = {
-        **current,
-        **fix,
-        "failure_modes": merged("failure_modes", ("target", "category")),
-        "not_applicable": merged("not_applicable", ("category",)),
-    }
-    return out | {FMEA: fmea}
+    """A fix's artefacts on top of the current ones, since a fix often answers with only what
+    it adds: list files gain the fix's entries (by `id`, or by `src`/`dst` for links), the FMEA
+    gains its failure modes (by target and category) and not-applicable marks, and a link that
+    names no record is dropped."""
+    out: dict[str, Any] = {}
+    for path, data in answer.items():
+        current = _current(files, path)
+        if path == FMEA and isinstance(current, dict) and isinstance(data, dict):
+            out[path] = {
+                **current,
+                **data,
+                "failure_modes": _merged(
+                    current.get("failure_modes"), data.get("failure_modes"), ("target", "category")
+                ),
+                "not_applicable": _merged(
+                    current.get("not_applicable"), data.get("not_applicable"), ("category",)
+                ),
+            }
+        elif isinstance(data, list) and isinstance(current, list):
+            out[path] = _merged(current, data, ENTRY_KEYS.get(path, ("id",)))
+        else:
+            out[path] = data or current or data
+    if isinstance(out.get(LINKS), list):
+        known = _record_ids(files)
+        out[LINKS] = [
+            k
+            for k in out[LINKS]
+            if not isinstance(k, dict) or {k.get("src"), k.get("dst")} <= known
+        ]
+    return out
 
 
 def _unfinished(name: str, areas: Sequence[CoverageArea], error: str) -> dict[str, Any]:
@@ -290,8 +316,9 @@ class SynthesisDesigner:
         before = _record_ids(files)
         for areas, written in zip(batches.values(), done, strict=True):
             files = self._replace(files, areas, written)
-        if not fixes or _named(fixes)[1] or before - _record_ids(files):
-            files |= await self._artefacts(task, fixes, files)
+        vanished = bool(before - _record_ids(files))
+        if not fixes or _named(fixes)[1] or vanished:
+            files |= await self._artefacts(task, fixes, files, rewrite=vanished)
         return {"files": files}
 
     def _to_redo(self, fixes: str, files: Mapping[str, Any]) -> dict[str, tuple[CoverageArea, ...]]:
@@ -390,7 +417,11 @@ class SynthesisDesigner:
             + "\n".join(lines)
         )
 
-    async def _artefacts(self, task: str, fixes: str, files: Mapping[str, Any]) -> dict[str, Any]:
+    async def _artefacts(
+        self, task: str, fixes: str, files: Mapping[str, Any], *, rewrite: bool = False
+    ) -> dict[str, Any]:
+        """The artefact files. A fix changes only the files its defects name (and files not
+        yet written), unless `rewrite`: records the artefacts cite were renamed or removed."""
         records = _brief(list(_decisions(files).values()))
         ids = {str(r.get("id")) for r in records}
         existing = _decisions(files, f"{EXISTING}{DECISIONS}").values()
@@ -430,4 +461,7 @@ class SynthesisDesigner:
         }
         if fixes:
             answer = _extended(answer, files)
+            if not rewrite:
+                named = set(_artefact_paths(fixes, files))
+                answer = {p: d for p, d in answer.items() if p in named or p not in files}
         return {path: _json(data) for path, data in answer.items()}

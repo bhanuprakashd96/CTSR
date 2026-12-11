@@ -776,3 +776,16 @@ def test_a_zero_line_costed_in_another_priced_line_needs_no_price_evidence() -> 
     )
     found = _line_defects(lines, CloudDesign(cloud="azure", records=[sql, scale, lone]), TIERS)
     assert found == [f"{BQ}: priced without price evidence"]
+
+
+def test_a_zero_line_that_names_the_line_it_is_costed_in_needs_no_price_evidence() -> None:
+    sql = stage_record("cloud_design", id=SQL, chosen="Azure SQL", catalog_ids=["SQL Database"])
+    ha = stage_record("cloud_design", id=RUN, chosen="zonal HA", catalog_ids=["NAT Gateway"])
+    zero = {t: 0.0 for t in TIERS}
+    lines = CostOutput(
+        lines=[
+            CostLine(record_id=SQL, service="SQL Database", monthly_usd=None, assumption="?"),
+            CostLine(record_id=RUN, service="HA", monthly_usd=zero, assumption=f"Costed in {SQL}."),
+        ]
+    )
+    assert _line_defects(lines, CloudDesign(cloud="azure", records=[sql, ha]), TIERS) == []
