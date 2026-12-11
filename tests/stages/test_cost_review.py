@@ -34,6 +34,7 @@ from csa.stages.cost_review import (
     CostOutput,
     PillarOutput,
     _billed_services,
+    _line_defects,
     apply_discounts,
     cost_driving_areas,
     cost_review_node,
@@ -674,3 +675,35 @@ async def test_price_facts_use_the_cloud_price_region_when_no_region_is_approved
     await run_node(cost_review_node, ctx, design=billed, cloud="azure", profile=OrgProfile())
     assert {region for _, region, _ in backend.asked} == {"eastus"}
     assert "region `eastus`" in runner.calls[0][2]
+
+
+def test_a_zero_line_needs_no_price_evidence_only_when_its_record_bills_nothing() -> None:
+    practice = stage_record("cloud_design", id=RUN, chosen="Polly retries", catalog_ids=[])
+    billed = stage_record("cloud_design", id=SQL, chosen="Azure SQL", catalog_ids=["SQL Database"])
+    zero = {t: 0.0 for t in TIERS}
+    lines = CostOutput(
+        lines=[
+            CostLine(record_id=RUN, service="Polly", monthly_usd=zero, assumption="library"),
+            CostLine(record_id=SQL, service="SQL Database", monthly_usd=zero, assumption="free"),
+        ]
+    )
+    found = _line_defects(lines, CloudDesign(cloud="azure", records=[practice, billed]), TIERS)
+    assert found == [f"{SQL}: priced without price evidence"]
+
+
+def test_a_sku_hint_also_tries_the_spaced_form_the_price_list_uses() -> None:
+    billed = CloudDesign(
+        cloud="azure",
+        records=[stage_record("cloud_design", id=RUN, chosen="Premium v3 P1v3, 3 instances",
+                              catalog_ids=["Azure App Service"])],
+    )  # fmt: skip
+    assert _billed_services(billed)["Azure App Service"][:2] == ["P1v3", "P1 v3"]
+
+
+async def test_finops_sees_which_records_bill_a_catalog_service(
+    make_grounded_ctx: MakeGroundedCtx, run_node: Callable[..., Any]
+) -> None:
+    _, runner = await review(
+        make_grounded_ctx, run_node, {"finops": [cost_out()], "solution_architect": [pillars()]}
+    )
+    assert '"catalog_ids":' in runner.calls[0][2]

@@ -30,6 +30,7 @@ WILDCARD = "*"
 DRIVER_SHARE = 0.8
 PILLARS: tuple[str, ...] = get_args(PillarFinding.model_fields["pillar"].annotation)
 SKU_HINT = re.compile(r"\b[A-Z]{1,3}\d{1,3}[a-z0-9]*\b")
+SKU_VERSION = re.compile(r"^([A-Z]{1,3}\d{1,3}[a-z]*)(v\d+)$")
 TIER_HINT = re.compile(
     r"\b(free|basic|standard|premium|serverless|consumption|provisioned)\b", re.I
 )
@@ -93,14 +94,16 @@ def _line_defects(out: CostOutput, design: CloudDesign, tiers: tuple[str, ...]) 
         for r in design.records
         if not r.not_needed and r.id not in ids
     ]
+    bills_nothing = {r.id for r in design.records if not r.catalog_ids}
     for ln in out.lines:
         if ln.monthly_usd is None:
             continue
+        free = ln.record_id in bills_nothing and not any(ln.monthly_usd.values())
         if set(ln.monthly_usd) != set(tiers):
             found.append(f"{ln.record_id}: tiers must be exactly {list(tiers)}")
         if any(v < 0 for v in ln.monthly_usd.values()):
             found.append(f"{ln.record_id}: negative cost")
-        if all(e.kind != "price" for e in ln.evidence):
+        if not free and all(e.kind != "price" for e in ln.evidence):
             found.append(f"{ln.record_id}: priced without price evidence")
     return found
 
@@ -197,6 +200,7 @@ def _records_json(design: CloudDesign) -> list[dict[str, Any]]:
         "chosen",
         "provider",
         "vendor",
+        "catalog_ids",
         "launch_stage",
         "cost_impact",
         "not_needed",
@@ -209,7 +213,14 @@ def _hints(service: str, chosen: str) -> list[str]:
     products the service name does not already say (Log Analytics under Azure Monitor)."""
     products = [p for p in PRODUCT_HINT.findall(chosen) if p.casefold() not in service.casefold()]
     tiers = [t.casefold() for t in TIER_HINT.findall(chosen)]
-    return [*SKU_HINT.findall(chosen), *tiers, *products]
+    skus = [form for sku in SKU_HINT.findall(chosen) for form in dict.fromkeys(_sku_forms(sku))]
+    return [*skus, *tiers, *products]
+
+
+def _sku_forms(sku: str) -> list[str]:
+    """`P1v3` and the `P1 v3` the Azure price list writes."""
+    spaced = SKU_VERSION.sub(r"\1 \2", sku)
+    return [sku, spaced] if spaced != sku else [sku]
 
 
 def _billed_services(design: CloudDesign) -> dict[str, list[str]]:
