@@ -129,9 +129,7 @@ class AzureBackend:
         async with asyncio.timeout(self._timeout_s):
             return {name for name in wanted if await self._has_service(name)}
 
-    async def _get_json(
-        self, url: str, *, params: dict[str, str] | None = None
-    ) -> dict[str, Any]:
+    async def _get_json(self, url: str, *, params: dict[str, str] | None = None) -> dict[str, Any]:
         for attempt in range(AZURE_RATE_LIMIT_RETRIES + 1):
             response = await self._client.get(url, params=params)
             if response.status_code == 429 and attempt < AZURE_RATE_LIMIT_RETRIES:
