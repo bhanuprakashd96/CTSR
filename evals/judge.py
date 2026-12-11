@@ -47,12 +47,14 @@ def _ruled_out(design: CloudDesign) -> str:
     return "\n".join(lines) or "- (none)"
 
 
-def _user(case: GoldenCase, design: CloudDesign, monthly_usd: float | None) -> str:
+def _user(case: GoldenCase, design: CloudDesign, monthly_usd: float | None, unpriced: int) -> str:
     reference = {
         "services": case.reference_services,
         "failure_modes": case.reference_failure_modes,
     }
     cost = "unknown" if monthly_usd is None else f"{monthly_usd:,.0f}"
+    if monthly_usd is not None and unpriced:
+        cost += f" for the priced lines only; {unpriced} billed lines have no verified price"
     built = design.model_copy(update={"records": [r for r in design.records if not r.not_needed]})
     return (
         f"## Requirement\n{case.requirement}\n\n"
@@ -66,7 +68,12 @@ def _user(case: GoldenCase, design: CloudDesign, monthly_usd: float | None) -> s
 
 
 async def judge_design(
-    ctx: RunContext, case: GoldenCase, design: CloudDesign, monthly_usd: float | None
+    ctx: RunContext,
+    case: GoldenCase,
+    design: CloudDesign,
+    monthly_usd: float | None,
+    *,
+    unpriced: int = 0,
 ) -> tuple[dict[str, float], list[str]]:
     """Scores `judge_<dimension>` and `judge_overall`, each from 0 (score 1) to 1 (score 5),
     and notes on what went wrong. A judge failure is a note, so it never stops the eval."""
@@ -74,7 +81,7 @@ async def judge_design(
         out: Judgement = await ctx.runner.run(
             ROLE,
             system=ctx.prompts.get(ROLE).text,
-            user=_user(case, design, monthly_usd),
+            user=_user(case, design, monthly_usd, unpriced),
             schema=Judgement,
         )
     except Exception as e:

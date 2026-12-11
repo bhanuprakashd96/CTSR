@@ -490,3 +490,25 @@ async def test_the_defects_a_pass_is_reasked_for_are_saved_for_diagnosis(
     await run(ctx)
     saved = intermediate_dir(ctx.settings, PROJECT, 0) / "cloud_design_reask.json"
     assert "D-db: unknown requirement id R-404" in _json.loads(saved.read_text())
+
+
+async def test_artefact_defects_left_after_the_reask_get_one_more_artefact_reask(
+    make_ctx: Callable[..., RunContext],
+) -> None:
+    first = design_files([rec("D-db", "operational_db", requirement_ids=["R-404"])])
+    fixed = design_files([rec("D-db", "operational_db")])
+    agent = SequencedDesignAgent(first, {**fixed, "/fmea.json": "{bad"}, fixed)
+    out = await run(make_ctx(design_agent_factory=Factory(agent)))
+    assert len(agent.inputs) == 3
+    assert "/fmea.json: invalid FMEA" in agent.inputs[2]["messages"][1].content
+    assert out["stage_notes"] == ["visited cost_review"]
+
+
+async def test_artefact_defects_the_reask_already_named_are_not_asked_again(
+    make_ctx: Callable[..., RunContext],
+) -> None:
+    broken = {**design_files([rec("D-db", "operational_db")]), "/fmea.json": "{bad"}
+    agent = SequencedDesignAgent(broken)
+    out = await run(make_ctx(design_agent_factory=Factory(agent)))
+    assert len(agent.inputs) == 2
+    assert any("/fmea.json: invalid FMEA" in n for n in out["stage_notes"])

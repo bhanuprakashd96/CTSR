@@ -84,6 +84,7 @@ LEAD_SKILLS = (*SPECIALIST_SKILLS, "c4-diagramming", "fmea", "stride-threat-mode
 COMPLIANCE_GATE = "compliance_gate"
 PREVIEW = "preview"
 REASK_FILE = "cloud_design_reask.json"  # the defects a pass was re-asked for
+MAX_REASKS = 2
 REASK = (
     "Your design has these defects. Fix ONLY the affected records and artefacts listed below — "
     "do NOT re-run unaffected specialists or rewrite valid files:\n"
@@ -264,6 +265,15 @@ def drawn_view_defects(design: CloudDesign, max_views: int) -> list[str]:
     ]
     categories = [f"{FMEA}: {gap}" for gap in fmea_category_gaps(design)]
     return list(dict.fromkeys([*_unknown_records(design), *orphans, *fmea, *categories]))
+
+
+def _may_reask(done: int, defects: Sequence[str], asked: Collection[str]) -> bool:
+    """The first re-ask fixes any defect; one more is spent only on new defects in the
+    artefact files (`/fmea.json: ...`), which a re-ask leaves when it restates those files.
+    Defects a re-ask already named and left are not asked again."""
+    if not defects or done >= MAX_REASKS:
+        return False
+    return done == 0 or (all(d.startswith("/") for d in defects) and not set(defects) <= set(asked))
 
 
 def _unknown_records(design: CloudDesign) -> list[str]:
@@ -647,11 +657,15 @@ async def cloud_design_node(state: DesignState, *, ctx: RunContext) -> Command[s
         salvaged = True
     found = collect(out["files"], cloud=cloud, require_diagrams=require_diagrams)
     defects = await check(found)
-    if defects and not salvaged and not deadline.passed():
+    reasks, asked = 0, set[str]()
+    while _may_reask(reasks, defects, asked) and not salvaged and not deadline.passed():
+        asked |= set(defects)
+        name = REASK_FILE if not reasks else REASK_FILE.replace(".json", f"_{reasks + 1}.json")
         write_intermediate(
-            ctx.settings, state["project_id"], state.get("run_seq", 0), REASK_FILE, defects
+            ctx.settings, state["project_id"], state.get("run_seq", 0), name, defects
         )
         reask = HumanMessage(REASK + "\n".join(f"- {d}" for d in defects))
+        reasks += 1
         try:
             out = await deadline.run(
                 agent.ainvoke({"messages": [task, reask], "files": out["files"]}, **invoke_kwargs)
@@ -663,7 +677,8 @@ async def cloud_design_node(state: DesignState, *, ctx: RunContext) -> Command[s
                 raise
             if revising:
                 return kept()
-    elif defects and revising:
+            break
+    if defects and revising and not reasks:
         return kept()
     if salvaged:
         missing = _uncovered(found.records, areas)

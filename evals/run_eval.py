@@ -37,6 +37,7 @@ from csa.memory.store import NS, make_store
 from csa.requirements.model import Requirement
 from csa.requirements.registry import RequirementRegistry
 from csa.schemas.cloud import Cloud
+from csa.schemas.decision import UNVERIFIED
 from csa.schemas.design import AcceptedRisk, CloudDesign, ExceptionApproval
 from csa.schemas.profile import OrgProfile
 from csa.stages.cost_review import expected_monthly_usd
@@ -453,6 +454,7 @@ async def _collect(
         store, project_id=state["project_id"]
     )
     monthly = None if cost is None or not cost.by_record else expected_monthly_usd(cost)
+    unpriced = 0 if cost is None else sum(e.source_url == UNVERIFIED for e in cost.evidence)
     consistency = None
     judgement: dict[str, float] = {}
     notes: list[str] = []
@@ -464,7 +466,7 @@ async def _collect(
         identity = {"thread_id": f"{thread}-judge", "project_id": state["project_id"]}
         judgement, notes = await run_in_graph(
             ctx,
-            lambda: judge_design(ctx, case, design, monthly),
+            lambda: judge_design(ctx, case, design, monthly, unpriced=unpriced),
             store=store,
             identity=identity,
         )

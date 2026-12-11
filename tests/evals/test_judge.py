@@ -76,3 +76,11 @@ async def test_judge_sees_ruled_out_areas_as_one_line_each_not_as_components(
     assert '"id":"r1"' in user and '"id":"r2"' not in user
     assert "## Areas ruled out" in user
     assert "- compute_model: no compute in scope" in user
+
+
+async def test_judge_is_told_a_cost_total_leaves_out_unpriced_lines(s: Settings) -> None:
+    runner = FakeAgentRunner({ROLE: [_judgement(4)]})
+    await judge_design(_ctx(s, runner), CASE, design_of(record(id="r1")), 81.0, unpriced=5)
+    user = runner.calls[0][2]
+    assert "Expected monthly cost (USD): 81 for the priced lines only" in user
+    assert "5 billed lines have no verified price" in user

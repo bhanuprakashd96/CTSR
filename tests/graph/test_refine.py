@@ -408,3 +408,20 @@ def test_refine_role_summarises_long_conversations(
     assert type(summarize).__name__ == "SummarizationMiddleware"
     assert summarize.trigger == ("tokens", settings.refinement.summarize_trigger_tokens)
     assert summarize.keep == ("messages", settings.refinement.summarize_keep_messages)
+
+
+async def test_a_challenge_reply_restates_the_records_rejections_and_flip_verbatim(
+    graph_for: Graph, stubs: Stubs
+) -> None:
+    asked = RefineOutput(kind="question", answer="It fits the load.", record_id=SQL)
+    graph = graph_for(SchemaRunner({"refine": [asked, asked]}))
+    await executed(graph, first_turn())
+
+    await executed(graph, turn("Why not GKE Autopilot here?"))
+    reply = last_text(await state_of(graph))
+    assert "It fits the load." in reply
+    assert f"Alternatives {SQL} rejected:\n- GKE Autopilot: x\n- Compute Engine: y" in reply
+    assert "It would flip when: f" in reply
+
+    await executed(graph, turn("What does it cost?"))
+    assert "rejected:" not in last_text(await state_of(graph))

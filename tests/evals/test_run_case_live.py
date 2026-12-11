@@ -240,7 +240,7 @@ async def test_the_judge_runs_with_the_store_and_a_run_identity_of_its_own(
     stubs.design_records = lambda: [run_record(alternatives=ALTERNATIVES)]
     seen: dict[str, Any] = {}
 
-    async def judge(ctx: Any, case: GoldenCase, design: CloudDesign, monthly: Any) -> Any:
+    async def judge(ctx: Any, case: GoldenCase, design: CloudDesign, monthly: Any, **_: Any) -> Any:
         from langgraph.config import get_config, get_store
 
         await get_store().aput(("judge",), "k", {"v": 1})  # what the audit hook does

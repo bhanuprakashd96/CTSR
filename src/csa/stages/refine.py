@@ -148,6 +148,19 @@ def _reasons(state: DesignState, record: DecisionRecord) -> list[str]:
     return lines
 
 
+def _rejections(record: DecisionRecord, kind: str, text: str) -> list[str]:
+    """The record's own rejected alternatives and flip condition, when the message challenges
+    the record or names one of its alternatives, so the defence never depends on wording."""
+    named = any(a.name.casefold() in text.casefold() for a in record.alternatives)
+    if not record.alternatives or (kind != "component_challenge" and not named):
+        return []
+    rejected = "\n".join(f"- {a.name}: {a.why_rejected}" for a in record.alternatives)
+    return [
+        f"Alternatives {record.id} rejected:\n{rejected}",
+        f"It would flip when: {record.flips_when}",
+    ]
+
+
 def _reply(text: str) -> Command[Any]:
     return Command(update={"messages": [AIMessage(content=text)]}, goto=END)
 
@@ -425,7 +438,7 @@ async def refine_node(state: DesignState, *, ctx: RunContext) -> Command[Any]:
     )
     if out.kind in ANSWERED:
         record = _record(state, out.record_id)
-        reasons = _reasons(state, record) if record else []
+        reasons = [*_rejections(record, out.kind, text), *_reasons(state, record)] if record else []
         return _reply("\n\n".join([out.answer.strip(), *reasons, *impacted]))
     if out.kind == "fork":
         return _reply(FORK_HINT)
