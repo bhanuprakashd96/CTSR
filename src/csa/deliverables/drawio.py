@@ -234,20 +234,25 @@ def _mean_place(
     return sum(near) / len(near) if near else float(place[node.id])
 
 
-def _add_grouped_nodes(
-    root: ET.Element, view: DiagramView, layers: dict[str, int], sweeps: int = 0
-) -> None:
-    """Layout nodes inside clean swimlane trust-boundary containers ordered topologically."""
+Zones = list[tuple[str, list[DiagramNode]]]
+
+
+def _zones(view: DiagramView) -> Zones:
+    """The view's zones with their members, ordered by the mean topological layer."""
+    layers = _topological_layers(view.nodes, view.edges)
     groups: dict[str, list[DiagramNode]] = {}
     for n in view.nodes:
-        key = n.group or "Core Components"
-        groups.setdefault(key, []).append(n)
+        groups.setdefault(n.group or "Core Components", []).append(n)
 
     def group_rank(items: tuple[str, list[DiagramNode]]) -> float:
         cols = [layers[n.id] for n in items[1]]
         return sum(cols) / len(cols) if cols else 0.0
 
-    ordered_groups = _barycentre_order(sorted(groups.items(), key=group_rank), view.edges, sweeps)
+    return sorted(groups.items(), key=group_rank)
+
+
+def _add_grouped_nodes(root: ET.Element, view: DiagramView, ordered_groups: Zones) -> None:
+    """Layout nodes inside clean swimlane trust-boundary containers, in the given order."""
     cursor_x, cursor_y, row_max_h = 40, 40, 0
     max_canvas_x = 1280
     for g_idx, (g_name, members) in enumerate(ordered_groups):
@@ -320,24 +325,55 @@ def _add_flat_nodes(root: ET.Element, view: DiagramView, layers: dict[str, int])
         _add_node(root, node, 60 + col * (NODE_W + GAP_X), 60 + tops[row])
 
 
+UNTANGLE_PASSES = 3
+
+
 def _add_page(mxfile: ET.Element, view: DiagramView) -> None:
-    """The view's page, laid out both in stated order and with members placed near their
-    neighbours, keeping whichever is less tangled."""
-    grouped = any(n.group for n in view.nodes) and view.kind != "sequence"
-    pages = [_page(view, sweeps) for sweeps in (range(ORDERING_SWEEPS + 1) if grouped else (0,))]
-    mxfile.append(min(pages, key=tangle))
+    """The view's page, with zones and their members in the least tangled order found."""
+    if not any(n.group for n in view.nodes) or view.kind == "sequence":
+        mxfile.append(_page(view, None))
+        return
+    base = _zones(view)
+    starts = [_barycentre_order(base, view.edges, sweeps) for sweeps in range(ORDERING_SWEEPS + 1)]
+    mxfile.append(_page(view, _untangled(view, starts)))
 
 
-def _page(view: DiagramView, sweeps: int) -> ET.Element:
-    """One laid-out draw.io page of the view; `sweeps` reorders zone members (see
-    `_barycentre_order`)."""
+def _swaps(order: Zones) -> list[Zones]:
+    """Each order one adjacent swap away: two members of a zone, or two zones after the first
+    (the entry zone stays first so the flow still reads from it)."""
+    out: list[Zones] = []
+    for z, (_, members) in enumerate(order):
+        for i in range(len(members) - 1):
+            swapped = [*members[:i], members[i + 1], members[i], *members[i + 2 :]]
+            out.append([*order[:z], (order[z][0], swapped), *order[z + 1 :]])
+    for z in range(1, len(order) - 1):
+        out.append([*order[:z], order[z + 1], order[z], *order[z + 2 :]])
+    return out
+
+
+def _untangled(view: DiagramView, starts: Sequence[Zones]) -> Zones:
+    """The least tangled of `starts`, improved by adjacent swaps while a swap measurably helps."""
+    scored = [(tangle(_page(view, order)), order) for order in starts]
+    score, best = min(scored, key=lambda item: item[0])
+    for _ in range(UNTANGLE_PASSES):
+        if score == (0, 0):
+            break
+        found = min(((tangle(_page(view, o)), o) for o in _swaps(best)), key=lambda i: i[0])
+        if found[0] >= score:
+            break
+        score, best = found
+    return best
+
+
+def _page(view: DiagramView, order: Zones | None) -> ET.Element:
+    """One laid-out draw.io page of the view, its zones in `order` (by layer when None)."""
     page = ET.Element("diagram", id=view.id, name=view.title)
     root = ET.SubElement(ET.SubElement(page, "mxGraphModel"), "root")
     ET.SubElement(root, "mxCell", id="0")
     ET.SubElement(root, "mxCell", {"id": "1", "parent": "0"})
     layers = _topological_layers(view.nodes, view.edges)
     if any(n.group for n in view.nodes) and view.kind != "sequence":
-        _add_grouped_nodes(root, view, layers, sweeps)
+        _add_grouped_nodes(root, view, order if order is not None else _zones(view))
     else:
         _add_flat_nodes(root, view, layers)
     known = {n.id for n in view.nodes}

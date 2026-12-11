@@ -1,0 +1,277 @@
+{
+ "id": "overview",
+ "title": "AZURE Solution Architecture Overview (C4 L2)",
+ "kind": "overview",
+ "c4_level": "L2",
+ "purpose": "Complete solution blueprint grouping all active capabilities into clear architectural tiers with drill-down links.",
+ "direction": "LR",
+ "nodes": [
+  {
+   "id": "client",
+   "label": "Client / User",
+   "record_ids": [],
+   "expands_to": null,
+   "external": true,
+   "group": "External Actors"
+  },
+  {
+   "id": "overview_apigw_1",
+   "label": "Virtual Network",
+   "record_ids": [
+    "apigw-1",
+    "net-pe-1",
+    "net-vnet-1"
+   ],
+   "expands_to": "context",
+   "external": false,
+   "group": "Edge & Delivery"
+  },
+  {
+   "id": "overview_ddos_1",
+   "label": "Azure DDoS Protection\n[ddos-1: Waf Ddos]",
+   "record_ids": [
+    "ddos-1"
+   ],
+   "expands_to": "deployment",
+   "external": false,
+   "group": "Edge & Delivery"
+  },
+  {
+   "id": "overview_rl_1",
+   "label": "Application Gateway",
+   "record_ids": [
+    "rl-1",
+    "waf-1",
+    "multizone-failover-01"
+   ],
+   "expands_to": "security",
+   "external": false,
+   "group": "Edge & Delivery"
+  },
+  {
+   "id": "overview_ac_1",
+   "label": "User-assigned managed identities per…\n[ac-1: Access Control]",
+   "record_ids": [
+    "ac-1"
+   ],
+   "expands_to": "sequence",
+   "external": false,
+   "group": "Identity & Access"
+  },
+  {
+   "id": "overview_audit_1",
+   "label": "Log Analytics",
+   "record_ids": [
+    "audit-1",
+    "monitoring-01"
+   ],
+   "expands_to": "flow",
+   "external": false,
+   "group": "Security & KMS"
+  },
+  {
+   "id": "overview_authn_1",
+   "label": "Microsoft Entra ID via App Servic…\n[authn-1: Authentication]",
+   "record_ids": [
+    "authn-1"
+   ],
+   "expands_to": null,
+   "external": false,
+   "group": "Identity & Access"
+  },
+  {
+   "id": "overview_enc_1",
+   "label": "TLS 1.2+ end to end\n[enc-1: Encryption]",
+   "record_ids": [
+    "enc-1"
+   ],
+   "expands_to": null,
+   "external": false,
+   "group": "Security & KMS"
+  },
+  {
+   "id": "overview_sec_1",
+   "label": "Azure Key Vault\n[sec-1: Secrets]",
+   "record_ids": [
+    "sec-1"
+   ],
+   "expands_to": null,
+   "external": false,
+   "group": "Identity & Access"
+  },
+  {
+   "id": "overview_comp_1",
+   "label": "Azure App Service, Premium v3 plan,…\n[comp-1: Compute Model]",
+   "record_ids": [
+    "comp-1"
+   ],
+   "expands_to": null,
+   "external": false,
+   "group": "Application Compute"
+  },
+  {
+   "id": "overview_net_nat_1",
+   "label": "Azure NAT Gateway Standard V2\n[net-nat-1: Networking]",
+   "record_ids": [
+    "net-nat-1"
+   ],
+   "expands_to": null,
+   "external": false,
+   "group": "Application Compute"
+  },
+  {
+   "id": "overview_db_opdb_001",
+   "label": "Azure SQL Database, zone-redu…\n[DB-OPDB-001: Operational Db]",
+   "record_ids": [
+    "DB-OPDB-001"
+   ],
+   "expands_to": null,
+   "external": false,
+   "group": "Data & Storage"
+  },
+  {
+   "id": "overview_db_stor_001",
+   "label": "Azure Storage account, StorageV2, ZR…\n[DB-STOR-001: Storage]",
+   "record_ids": [
+    "DB-STOR-001"
+   ],
+   "expands_to": null,
+   "external": false,
+   "group": "Data & Storage"
+  },
+  {
+   "id": "overview_alerting_01",
+   "label": "Azure Monitor metric/log alert rules\n[alerting-01: Alerting]",
+   "record_ids": [
+    "alerting-01"
+   ],
+   "expands_to": null,
+   "external": false,
+   "group": "Observability & Ops"
+  },
+  {
+   "id": "overview_ci_cd_01",
+   "label": "Azure Pipelines\n[ci-cd-01: Ci Cd]",
+   "record_ids": [
+    "ci-cd-01"
+   ],
+   "expands_to": null,
+   "external": false,
+   "group": "CI/CD & Platform"
+  },
+  {
+   "id": "overview_observability_01",
+   "label": "Application Insights\n[observability-01: Observability]",
+   "record_ids": [
+    "observability-01"
+   ],
+   "expands_to": null,
+   "external": false,
+   "group": "Observability & Ops"
+  }
+ ],
+ "edges": [
+  {
+   "src": "client",
+   "dst": "overview_apigw_1",
+   "label": "GET /healthz (+11 more)",
+   "protocol": "https"
+  },
+  {
+   "src": "overview_apigw_1",
+   "dst": "overview_comp_1",
+   "label": "GET /healthz (+6 more)",
+   "protocol": "https"
+  },
+  {
+   "src": "overview_comp_1",
+   "dst": "overview_rl_1",
+   "label": "GET /healthz (+6 more)",
+   "protocol": "https"
+  },
+  {
+   "src": "overview_comp_1",
+   "dst": "overview_db_opdb_001",
+   "label": "GET /healthz (+4 more)",
+   "protocol": "https"
+  },
+  {
+   "src": "overview_comp_1",
+   "dst": "overview_db_stor_001",
+   "label": "GET /healthz (+2 more)",
+   "protocol": "https"
+  },
+  {
+   "src": "overview_comp_1",
+   "dst": "overview_authn_1",
+   "label": "GET /.auth/login/aad/callback (+1 more)",
+   "protocol": "https"
+  },
+  {
+   "src": "overview_comp_1",
+   "dst": "overview_sec_1",
+   "label": "Web app reads secrets by Key Vault reference using id-app, over the private endpoint",
+   "protocol": "https"
+  },
+  {
+   "src": "overview_rl_1",
+   "dst": "overview_sec_1",
+   "label": "App Gateway reads the tls-public certificate by versionless secret ID through id-agw",
+   "protocol": "https"
+  },
+  {
+   "src": "overview_comp_1",
+   "dst": "overview_audit_1",
+   "label": "App Service diagnostic and audit logs go to the audit sink in Log Analytics",
+   "protocol": "https"
+  },
+  {
+   "src": "overview_comp_1",
+   "dst": "overview_net_nat_1",
+   "label": "All outbound internet traffic leaves through the NAT gateway static IP",
+   "protocol": "https"
+  },
+  {
+   "src": "overview_ci_cd_01",
+   "dst": "overview_comp_1",
+   "label": "In-VNet agents deploy to the staging slot and swap",
+   "protocol": "https"
+  },
+  {
+   "src": "overview_ddos_1",
+   "dst": "overview_apigw_1",
+   "label": "DDoS IP Protection is enabled on the entry public IP",
+   "protocol": "azure-platform"
+  },
+  {
+   "src": "overview_comp_1",
+   "dst": "overview_ac_1",
+   "label": "App obtains managed identity tokens for vault, storage and SQL",
+   "protocol": "https"
+  },
+  {
+   "src": "overview_comp_1",
+   "dst": "overview_enc_1",
+   "label": "TLS 1.2+ enforcement and platform-managed encryption at rest are applied to app traffic and data",
+   "protocol": "tls"
+  },
+  {
+   "src": "overview_comp_1",
+   "dst": "overview_observability_01",
+   "label": "OpenTelemetry telemetry and health-check results go to Application Insights",
+   "protocol": "https"
+  },
+  {
+   "src": "overview_observability_01",
+   "dst": "overview_audit_1",
+   "label": "Workspace-based Application Insights stores its data in Log Analytics",
+   "protocol": "azure-platform"
+  },
+  {
+   "src": "overview_audit_1",
+   "dst": "overview_alerting_01",
+   "label": "Log and metric alert rules evaluate workspace data and notify the action group",
+   "protocol": "azure-platform"
+  }
+ ]
+}

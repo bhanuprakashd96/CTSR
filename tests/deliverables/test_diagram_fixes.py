@@ -232,7 +232,7 @@ def test_the_drawn_page_is_never_more_tangled_than_the_stated_order() -> None:
     view = DiagramView(id="v", title="v", kind="flow", nodes=nodes, edges=edges)
     page = ET.fromstring(to_drawio([view])).find("diagram")
     assert page is not None
-    assert tangle(page) <= tangle(_page(view, 0))
+    assert tangle(page) <= tangle(_page(view, None))
 
 
 def test_a_connector_boxed_in_on_both_axes_takes_three_bends_through_free_channels() -> None:
@@ -247,3 +247,20 @@ def test_a_connector_boxed_in_on_both_axes_takes_three_bends_through_free_channe
     assert len(points) == 3
     path = _segments([(95.0, 37.0), *points, (635.0, 289.0)])
     assert not any(_through(seg, _shrunk(o)) for seg in path for o in others)
+
+
+def test_zones_and_members_are_reordered_until_a_tangled_overview_is_readable() -> None:
+    from pathlib import Path
+
+    from csa.deliverables.drawio import _add_page
+    from csa.deliverables.layout import tangle
+    from csa.schemas.diagram import DiagramView
+
+    fixture = Path(__file__).parent / "fixtures" / "tangled_overview.json"
+    view = DiagramView.model_validate_json(fixture.read_text())
+    mxfile = ET.Element("mxfile")
+    _add_page(mxfile, view)
+    page = mxfile[0]
+    assert tangle(page) == (0, 0)
+    zones = [c.get("value") for c in page.iter("mxCell") if c.get("id", "").startswith("zone:")]
+    assert zones[0] == "External Actors"
