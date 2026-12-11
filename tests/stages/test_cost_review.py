@@ -33,6 +33,7 @@ from csa.stages.cost_review import (
     CostLine,
     CostOutput,
     PillarOutput,
+    _billed_services,
     apply_discounts,
     cost_driving_areas,
     cost_review_node,
@@ -621,3 +622,55 @@ async def test_smart_finops_gets_price_facts_for_each_billed_service_without_too
     asked = {(svc, q) for svc, region, q in backend.asked if region == "eastus"}
     assert ("Azure App Service", "B1") in asked and ("SQL Database", None) in asked
     assert all(svc != "Azure Synapse" for svc, _, _ in backend.asked)
+
+
+def test_price_hints_name_skus_tiers_and_products_beyond_the_service() -> None:
+    billed = CloudDesign(
+        cloud="azure",
+        records=[
+            stage_record("cloud_design", id=RUN, chosen="App Service Basic B1 Linux",
+                         catalog_ids=["Azure App Service"]),
+            stage_record("cloud_design", id=SQL, chosen="Azure SQL (serverless, auto-pause)",
+                         catalog_ids=["SQL Database"]),
+            stage_record("cloud_design", id=BQ, chosen="Log Analytics workspace with a cap",
+                         catalog_ids=["Azure Monitor"]),
+        ],
+    )  # fmt: skip
+    hints = _billed_services(billed)
+    assert hints["Azure App Service"][0] == "B1" and "basic" in hints["Azure App Service"]
+    assert hints["SQL Database"] == ["serverless"]
+    assert hints["Azure Monitor"] == ["Log Analytics"]
+
+
+async def test_price_facts_use_the_cloud_price_region_when_no_region_is_approved(
+    s: Settings,
+    http: httpx.AsyncClient,
+    run_node: Callable[..., Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def no_pages(*_: Any) -> list[Any]:
+        return []
+
+    monkeypatch.setattr("csa.stages.grounded.stage_pack", no_pages)
+    backend = PriceRecorder(http, {("SQL Database", None): "S0"})
+    cloud_map = SourceMap.load(REPO_ROOT / "config" / "sources" / "azure.yaml")
+    box = GroundingTools(
+        s, cloud="azure", backend=backend, source_maps={"azure": cloud_map}, vendors=VENDORS,
+        client=http,
+    )  # fmt: skip
+    synth = s.model_copy(update={"design": s.design.model_copy(update={"pipeline": "synthesis"})})
+    only_sql = CostOutput(lines=[line(RUN, 300.0, "SQL Database")])
+    runner = FakeAgentRunner({"finops": [only_sql], "solution_architect": [pillars()]})
+    ctx = build_context(
+        synth, runner=runner, tools={"azure": box}, skills=SkillRegistry(synth),
+        prompts=PromptRegistry(), source_maps={"azure": cloud_map}, library_for=lambda *_: [],
+    )  # fmt: skip
+    billed = CloudDesign(
+        cloud="azure",
+        records=[
+            stage_record("cloud_design", id=RUN, chosen="Azure SQL", catalog_ids=["SQL Database"])
+        ],
+    )  # fmt: skip
+    await run_node(cost_review_node, ctx, design=billed, cloud="azure", profile=OrgProfile())
+    assert {region for _, region, _ in backend.asked} == {"eastus"}
+    assert "region `eastus`" in runner.calls[0][2]

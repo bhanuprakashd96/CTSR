@@ -30,11 +30,16 @@ WILDCARD = "*"
 DRIVER_SHARE = 0.8
 PILLARS: tuple[str, ...] = get_args(PillarFinding.model_fields["pillar"].annotation)
 SKU_HINT = re.compile(r"\b[A-Z]{1,3}\d{1,3}[a-z0-9]*\b")
+TIER_HINT = re.compile(
+    r"\b(free|basic|standard|premium|serverless|consumption|provisioned)\b", re.I
+)
+PRODUCT_HINT = re.compile(r"\b[A-Z][a-z]+(?: [A-Z][a-z]+)+\b")
 MAX_PRICED_SERVICES = 8
-MAX_SKU_HINTS = 2
+MAX_PRICE_HINTS = 3
 PRICE_FACT_ITEMS = 8
 PRICE_FACTS_HEADER = (
-    "## Price facts: the price tool's public list prices, read for you. Cite a fact's "
+    "## Price facts: the price tool's public list prices in region `{region}`, read for you. "
+    "Price in that region. Cite a fact's "
     "`source_url` with a quote copied exactly from its JSON; a price not listed here is "
     "`UNVERIFIED`."
 )
@@ -199,14 +204,25 @@ def _records_json(design: CloudDesign) -> list[dict[str, Any]]:
     return [r.model_dump(mode="json", include=set(keys)) for r in design.records]
 
 
+def _hints(service: str, chosen: str) -> list[str]:
+    """Price filters from a record's choice: SKU names (B1, P1v3), tier words, then named
+    products the service name does not already say (Log Analytics under Azure Monitor)."""
+    products = [p for p in PRODUCT_HINT.findall(chosen) if p.casefold() not in service.casefold()]
+    tiers = [t.casefold() for t in TIER_HINT.findall(chosen)]
+    return [*SKU_HINT.findall(chosen), *tiers, *products]
+
+
 def _billed_services(design: CloudDesign) -> dict[str, list[str]]:
-    """Each billed catalog id with the SKU-like names (B1, S0, P1v3) its records choose."""
-    hints: dict[str, set[str]] = defaultdict(set)
+    """Each billed catalog id with the price filters its records' choices suggest."""
+    hints: dict[str, list[str]] = defaultdict(list)
     for rec in design.records:
         if not rec.not_needed:
             for service in rec.catalog_ids:
-                hints[service].update(SKU_HINT.findall(rec.chosen))
-    return {k: sorted(v)[:MAX_SKU_HINTS] for k, v in list(hints.items())[:MAX_PRICED_SERVICES]}
+                hints[service] += _hints(service, rec.chosen)
+    return {
+        k: list(dict.fromkeys(v))[:MAX_PRICE_HINTS]
+        for k, v in list(hints.items())[:MAX_PRICED_SERVICES]
+    }
 
 
 def _has_items(text: str) -> bool:
@@ -231,11 +247,11 @@ async def price_facts(ctx: RunContext, state: DesignState) -> str:
         return ""
     lookup = tools_for(ctx, cloud)[profile_for(cloud).price_tool]
     regions = effective_profile(state).approved_regions
-    region = regions[0] if regions else None
+    region = regions[0] if regions else profile_for(cloud).price_region
     blocks = await asyncio.gather(
         *(_service_prices(lookup, svc, region, hints) for svc, hints in services.items())
     )
-    return "\n\n".join([PRICE_FACTS_HEADER, *blocks])
+    return "\n\n".join([PRICE_FACTS_HEADER.format(region=region), *blocks])
 
 
 def _cost_prompt(state: DesignState, tiers: tuple[str, ...]) -> str:

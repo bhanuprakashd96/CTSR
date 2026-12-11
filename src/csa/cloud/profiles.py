@@ -35,6 +35,7 @@ class CloudProfile(Frozen):
     framework_name: str
     model_surfaces: tuple[str, ...]
     price_catalog: str
+    price_region: str  # priced in when the org approves no region
     model_catalog: str
     model_page_entry: str | None = None
     has_model_catalog_api: bool = True
@@ -57,6 +58,7 @@ PROFILES: Mapping[Cloud, CloudProfile] = {
         framework_name="Google Cloud Well-Architected Framework",
         model_surfaces=("vertex_ai", "gemini_api"),
         price_catalog="billing catalog",
+        price_region="us-central1",
         model_catalog="Vertex AI model catalog",
     ),
     "aws": CloudProfile(
@@ -71,6 +73,7 @@ PROFILES: Mapping[Cloud, CloudProfile] = {
         framework_name="AWS Well-Architected Framework",
         model_surfaces=("bedrock",),
         price_catalog="price list",
+        price_region="us-east-1",
         model_catalog="Bedrock model catalog",
         model_page_entry="bedrock_models",
         model_id_rule=(
@@ -97,6 +100,7 @@ PROFILES: Mapping[Cloud, CloudProfile] = {
         framework_name="Azure Well-Architected Framework",
         model_surfaces=("azure_foundry",),
         price_catalog="retail price list",
+        price_region="eastus",
         model_catalog="Foundry model catalog",
         model_page_entry="foundry_models",
         has_model_catalog_api=False,
