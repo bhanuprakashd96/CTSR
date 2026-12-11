@@ -35,9 +35,9 @@ TIER_HINT = re.compile(
     r"\b(free|basic|standard|premium|serverless|consumption|provisioned)\b", re.I
 )
 PRODUCT_HINT = re.compile(r"\b[A-Z][a-z]+(?: [A-Z][a-z]+)+\b")
-MAX_PRICED_SERVICES = 8
+MAX_PRICED_SERVICES = 16
 MAX_PRICE_HINTS = 3
-PRICE_FACT_ITEMS = 8
+PRICE_FACT_ITEMS = 6
 PRICE_FACTS_HEADER = (
     "## Price facts: the price tool's public list prices in region `{region}`, read for you. "
     "Price in that region. Cite a fact's "
@@ -208,13 +208,13 @@ def _records_json(design: CloudDesign) -> list[dict[str, Any]]:
     return [r.model_dump(mode="json", include=set(keys)) for r in design.records]
 
 
-def _hints(service: str, chosen: str) -> list[str]:
-    """Price filters from a record's choice: SKU names (B1, P1v3), tier words, then named
+def _hints(service: str, chosen: str) -> tuple[list[str], list[str], list[str]]:
+    """Price filters from a record's choice: SKU names (B1, P1v3), tier words, and named
     products the service name does not already say (Log Analytics under Azure Monitor)."""
-    products = [p for p in PRODUCT_HINT.findall(chosen) if p.casefold() not in service.casefold()]
+    skus = [form for sku in SKU_HINT.findall(chosen) for form in _sku_forms(sku)]
     tiers = [t.casefold() for t in TIER_HINT.findall(chosen)]
-    skus = [form for sku in SKU_HINT.findall(chosen) for form in dict.fromkeys(_sku_forms(sku))]
-    return [*skus, *tiers, *products]
+    products = [p for p in PRODUCT_HINT.findall(chosen) if p.casefold() not in service.casefold()]
+    return skus, tiers, products
 
 
 def _sku_forms(sku: str) -> list[str]:
@@ -224,15 +224,17 @@ def _sku_forms(sku: str) -> list[str]:
 
 
 def _billed_services(design: CloudDesign) -> dict[str, list[str]]:
-    """Each billed catalog id with the price filters its records' choices suggest."""
-    hints: dict[str, list[str]] = defaultdict(list)
+    """Each billed catalog id with the price filters its records' choices suggest, SKU names
+    first, then tier words, then products."""
+    found: dict[str, tuple[list[str], list[str], list[str]]] = defaultdict(lambda: ([], [], []))
     for rec in design.records:
         if not rec.not_needed:
             for service in rec.catalog_ids:
-                hints[service] += _hints(service, rec.chosen)
+                for kept, new in zip(found[service], _hints(service, rec.chosen), strict=True):
+                    kept += new
     return {
-        k: list(dict.fromkeys(v))[:MAX_PRICE_HINTS]
-        for k, v in list(hints.items())[:MAX_PRICED_SERVICES]
+        service: list(dict.fromkeys([*skus, *tiers, *products]))[:MAX_PRICE_HINTS]
+        for service, (skus, tiers, products) in list(found.items())[:MAX_PRICED_SERVICES]
     }
 
 
@@ -244,11 +246,25 @@ def _has_items(text: str) -> bool:
 
 
 async def _service_prices(lookup: Any, service: str, region: str | None, hints: list[str]) -> str:
-    """The prices of the SKUs the records name, else the service's first listed prices."""
-    ask = {"service": service, "region": region, "limit": PRICE_FACT_ITEMS}
-    found = [await lookup.ainvoke({**ask, "query": q}) for q in hints]
-    found = [t for t in found if _has_items(t)] or [await lookup.ainvoke({**ask, "query": None})]
-    return "\n".join(f"### {service}\n{t}" for t in found)
+    """The prices of the SKUs and products the records name, else the service's first listed
+    prices. A product with no rows under the service is looked up as a service of its own
+    (Log Analytics is billed apart from Azure Monitor)."""
+
+    async def ask(name: str, query: str | None) -> str:
+        return str(
+            await lookup.ainvoke(
+                {"service": name, "region": region, "query": query, "limit": PRICE_FACT_ITEMS}
+            )
+        )
+
+    found: list[tuple[str, str]] = []
+    for hint in hints:
+        if _has_items(text := await ask(service, hint)):
+            found.append((service, text))
+        elif PRODUCT_HINT.fullmatch(hint) and _has_items(text := await ask(hint, None)):
+            found.append((hint, text))
+    found = found or [(service, await ask(service, None))]
+    return "\n".join(f"### {name}\n{text}" for name, text in found)
 
 
 async def price_facts(ctx: RunContext, state: DesignState) -> str:

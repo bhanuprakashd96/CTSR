@@ -35,6 +35,7 @@ from csa.stages.cost_review import (
     PillarOutput,
     _billed_services,
     _line_defects,
+    _service_prices,
     apply_discounts,
     cost_driving_areas,
     cost_review_node,
@@ -707,3 +708,55 @@ async def test_finops_sees_which_records_bill_a_catalog_service(
         make_grounded_ctx, run_node, {"finops": [cost_out()], "solution_architect": [pillars()]}
     )
     assert '"catalog_ids":' in runner.calls[0][2]
+
+
+def test_sku_hints_come_first_across_records_and_every_billed_service_is_priced() -> None:
+    records = [
+        stage_record("cloud_design", id=f"r{i}", chosen=f"Standard tier Product{i}",
+                     catalog_ids=[f"Service {i}"])
+        for i in range(12)
+    ] + [
+        stage_record("cloud_design", id="a", chosen="Basic serverless Log Analytics plan",
+                     catalog_ids=["Service 0"]),
+        stage_record("cloud_design", id="b", chosen="Premium v3 P1v3", catalog_ids=["Service 0"]),
+    ]  # fmt: skip
+    hints = _billed_services(CloudDesign(cloud="azure", records=records))
+    assert len(hints) == 12
+    assert hints["Service 0"][:2] == ["P1v3", "P1 v3"]
+
+
+async def test_a_product_hint_with_no_rows_is_looked_up_as_its_own_service(
+    s: Settings, http: httpx.AsyncClient
+) -> None:
+    backend = PriceRecorder(http, {("Log Analytics", None): "Analytics Logs"})
+    cloud_map = SourceMap.load(REPO_ROOT / "config" / "sources" / "azure.yaml")
+    box = GroundingTools(
+        s, cloud="azure", backend=backend, source_maps={"azure": cloud_map}, vendors=VENDORS,
+        client=http,
+    )  # fmt: skip
+    text = await _service_prices(
+        box["azure_price_lookup"], "Azure Monitor", "eastus", ["Log Analytics"]
+    )
+    assert '"skuName": "Analytics Logs"' in text
+    assert ("Azure Monitor", "eastus", "Log Analytics") in backend.asked
+
+
+async def test_the_defects_a_stage_is_revised_for_are_saved_for_diagnosis(
+    make_grounded_ctx: MakeGroundedCtx, run_node: Callable[..., Any], tmp_path: Any
+) -> None:
+    import dataclasses
+
+    from csa.runtime.stage_cache import intermediate_dir
+
+    no_evidence = CostLine(
+        record_id=RUN, service="Cloud Run", monthly_usd={t: 5.0 for t in TIERS}, assumption="a"
+    )
+    bad = CostOutput(lines=[no_evidence, line(SQL, 3.0), line(BQ, 3.0)])
+    ctx, _ = make_grounded_ctx({"finops": [bad, cost_out()], "solution_architect": [pillars()]})
+    cache = ctx.settings.cache.model_copy(update={"save_intermediate": True})
+    own = ctx.settings.model_copy(update={"cache": cache, "output_dir": str(tmp_path)})
+    ctx = dataclasses.replace(ctx, settings=own)
+    result = await run_node(cost_review_node, ctx, design=design())
+    saved = intermediate_dir(own, result.get("project_id") or "p1", 0)
+    files = list(saved.parent.parent.rglob("grounded_rev_finops_CostOutput_defects.json"))
+    assert files and f"{RUN}: priced without price evidence" in files[0].read_text()

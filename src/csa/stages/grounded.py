@@ -22,7 +22,7 @@ from csa.cloud.profiles import (
 from csa.context import RunContext
 from csa.graph.state import DesignState, design_cloud, effective_profile
 from csa.grounding.checks import evidence_defects
-from csa.runtime.stage_cache import cached_run, payload_hash
+from csa.runtime.stage_cache import cached_run, payload_hash, write_intermediate
 from csa.schemas.decision import DecisionRecord
 from csa.schemas.profile import OrgProfile
 from csa.skills.registry import load_skill_tool, skills_prompt_section
@@ -135,6 +135,13 @@ async def run_grounded(
     )
     found = await defects(out)
     if found:
+        write_intermediate(
+            ctx.settings,
+            state["project_id"],
+            state.get("run_seq", 0),
+            f"grounded_rev_{role}_{schema.__name__}_defects.json",
+            found,
+        )
         allowed = ctx.settings.resilience.revision_tools
         rev_tools = tools if allowed is None else [t for t in tools if t.name in allowed]
         revision = REVISION.format(
