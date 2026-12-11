@@ -13,7 +13,7 @@ from deepagents.backends.utils import create_file_data
 from langchain_core.messages import HumanMessage
 
 from csa.cloud import pack
-from csa.cloud.collector import FMEA, THREATS, collect
+from csa.cloud.collector import FMEA, THREATS, collect, file_text
 from csa.cloud.pack import FETCH_TOOL, PackPage, base_targets, outline_targets, pack_section
 from csa.cloud.synthesis import ArtefactsOutput, SynthesisDesigner, SynthesisOutput
 from csa.config import Settings
@@ -379,3 +379,31 @@ async def test_artefacts_are_redone_when_a_record_they_may_cite_disappears(s: Se
         {**task("fix:\n- rec-compute_model: missing quota evidence"), "files": first["files"]}
     )
     assert runner.calls[-1] == "artefacts"
+
+
+class ArtefactFixOnlyRunner(Runner):
+    """Answers an artefacts re-ask with just the failure mode it was told to add."""
+
+    async def run(self, role: str, *, schema: type[Any], user: str, **kw: Any) -> Any:
+        out = await super().run(role, schema=schema, user=user, **kw)
+        if "## Fix these defects" in user and schema is ArtefactsOutput:
+            added = {**out.fmea["failure_modes"][0], "id": "FM-new", "target": "a->b"}
+            return ArtefactsOutput(fmea={"failure_modes": [added]})
+        return out
+
+
+async def test_an_artefacts_reask_that_answers_only_the_fix_extends_the_files(
+    s: Settings,
+) -> None:
+    d = designer(s, ArtefactFixOnlyRunner())
+    first = await d.ainvoke({**task(), "files": {}})
+    before = json.loads(file_text(first["files"][FMEA]))
+
+    gap = f"- {FMEA}: add a connection failure mode with target `a->b`"
+    out = await d.ainvoke({**task(f"fix:\n{gap}"), "files": first["files"]})
+
+    assert file_text(out["files"][THREATS]) == file_text(first["files"][THREATS])
+    after = json.loads(file_text(out["files"][FMEA]))
+    targets = [m["target"] for m in after["failure_modes"]]
+    assert targets == [*(m["target"] for m in before["failure_modes"]), "a->b"]
+    assert after["not_applicable"] == before["not_applicable"]

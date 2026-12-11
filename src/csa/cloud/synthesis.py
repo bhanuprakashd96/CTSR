@@ -183,6 +183,39 @@ def _keep_ids(earlier: Mapping[str, dict[str, Any]], written: dict[str, Any]) ->
     return out
 
 
+def _current(files: Mapping[str, Any], path: str) -> Any:
+    try:
+        return json.loads(file_text(files[path])) if path in files else None
+    except ValueError:
+        return None
+
+
+def _extended(answer: Mapping[str, Any], files: Mapping[str, Any]) -> dict[str, Any]:
+    """A fix's artefacts on top of the current ones: a file the fix leaves empty keeps its
+    content, and the FMEA gains the fix's entries (one per target and category) and its
+    not-applicable marks."""
+    out = {path: data if data else (_current(files, path) or data) for path, data in answer.items()}
+    current = _current(files, FMEA)
+    if not isinstance(current, dict) or not isinstance(answer.get(FMEA), dict):
+        return out
+    fix = answer[FMEA]
+
+    def merged(field: str, keys: tuple[str, ...]) -> list[Any]:
+        entries = [*current.get(field, []), *fix.get(field, [])]
+        by_key = {
+            tuple(e.get(k) for k in keys) if isinstance(e, dict) else id(e): e for e in entries
+        }
+        return list(by_key.values())
+
+    fmea = {
+        **current,
+        **fix,
+        "failure_modes": merged("failure_modes", ("target", "category")),
+        "not_applicable": merged("not_applicable", ("category",)),
+    }
+    return out | {FMEA: fmea}
+
+
 def _unfinished(name: str, areas: Sequence[CoverageArea], error: str) -> dict[str, Any]:
     """A file the collector rejects, so the re-ask redoes the batch."""
     marker = {"id": f"{name}-unfinished", "layer": areas[0].value, "error": error}
@@ -390,8 +423,11 @@ class SynthesisDesigner:
         except MalformedModelOutput as err:  # the files stay missing, so the re-ask asks again
             log.warning("synthesis artefacts: unreadable output: %s", err)
             return {}
-        written = {FMEA: _json(out.fmea)}
-        written |= {path: _json(getattr(out, name)) for name, path in REQUIRED.items()}
-        return written | {
-            path: _json(getattr(out, name)) for name, path in OPTIONAL.items() if getattr(out, name)
+        answer: dict[str, Any] = {FMEA: out.fmea}
+        answer |= {path: getattr(out, name) for name, path in REQUIRED.items()}
+        answer |= {
+            path: getattr(out, name) for name, path in OPTIONAL.items() if getattr(out, name)
         }
+        if fixes:
+            answer = _extended(answer, files)
+        return {path: _json(data) for path, data in answer.items()}

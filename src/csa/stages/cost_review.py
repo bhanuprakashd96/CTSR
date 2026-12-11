@@ -94,11 +94,20 @@ def _line_defects(out: CostOutput, design: CloudDesign, tiers: tuple[str, ...]) 
         for r in design.records
         if not r.not_needed and r.id not in ids
     ]
-    bills_nothing = {r.id for r in design.records if not r.catalog_ids}
+    billed = {r.id: set(r.catalog_ids) for r in design.records}
+    priced = {
+        service
+        for ln in out.lines
+        if ln.monthly_usd and any(ln.monthly_usd.values())
+        and any(e.kind == "price" for e in ln.evidence)
+        for service in billed.get(ln.record_id, set())
+    }  # fmt: skip
     for ln in out.lines:
         if ln.monthly_usd is None:
             continue
-        free = ln.record_id in bills_nothing and not any(ln.monthly_usd.values())
+        services = billed.get(ln.record_id, set())
+        # a zero line bills nothing of its own, or its service is costed in a priced line
+        free = not any(ln.monthly_usd.values()) and (not services or bool(services & priced))
         if set(ln.monthly_usd) != set(tiers):
             found.append(f"{ln.record_id}: tiers must be exactly {list(tiers)}")
         if any(v < 0 for v in ln.monthly_usd.values()):

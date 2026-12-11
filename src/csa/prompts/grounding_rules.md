@@ -1,5 +1,5 @@
 ---
-version: 1.2.0
+version: 1.3.0
 ---
 ## Grounding rules (apply to every fact you state)
 
@@ -19,5 +19,8 @@ version: 1.2.0
    (at most 500 characters), that states it. A strict fact checker re-reads the page; a quote
    not on it, or a claim number missing from the quote, blocks the design. Write the claim no
    stronger than the quote: same number, unit, scope and region.
-6. Issue independent lookups (searches, page fetches, price lookups, claim checks) together as
+6. Every decision record carries `docs` evidence and `launch_stage` evidence (`n/a` picks
+   included), plus `price` evidence when it names billed `catalog_ids`. A kind no source
+   states is still listed, with source `UNVERIFIED`.
+7. Issue independent lookups (searches, page fetches, price lookups, claim checks) together as
    parallel tool calls in one turn, not one per turn.

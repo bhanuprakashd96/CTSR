@@ -760,3 +760,19 @@ async def test_the_defects_a_stage_is_revised_for_are_saved_for_diagnosis(
     saved = intermediate_dir(own, result.get("project_id") or "p1", 0)
     files = list(saved.parent.parent.rglob("grounded_rev_finops_CostOutput_defects.json"))
     assert files and f"{RUN}: priced without price evidence" in files[0].read_text()
+
+
+def test_a_zero_line_costed_in_another_priced_line_needs_no_price_evidence() -> None:
+    sql = stage_record("cloud_design", id=SQL, chosen="Azure SQL", catalog_ids=["SQL Database"])
+    scale = stage_record("cloud_design", id=RUN, chosen="same DB", catalog_ids=["SQL Database"])
+    lone = stage_record("cloud_design", id=BQ, chosen="Synapse", catalog_ids=["Azure Synapse"])
+    zero = {t: 0.0 for t in TIERS}
+    lines = CostOutput(
+        lines=[
+            line(SQL, 30.0, "SQL Database"),
+            CostLine(record_id=RUN, service="SQL Database", monthly_usd=zero, assumption="in SQL"),
+            CostLine(record_id=BQ, service="Azure Synapse", monthly_usd=zero, assumption="free"),
+        ]
+    )
+    found = _line_defects(lines, CloudDesign(cloud="azure", records=[sql, scale, lone]), TIERS)
+    assert found == [f"{BQ}: priced without price evidence"]
