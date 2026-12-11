@@ -11,3 +11,6 @@ standards/raw/
 standards/__pycache__/
 .langgraph_api/
 .csa/
+evals/claude-code/
+evals/report.json
+evals/report.md
